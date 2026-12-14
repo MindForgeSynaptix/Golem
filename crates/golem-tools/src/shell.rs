@@ -1,6 +1,7 @@
 //! Nástroj `shell` (docs/04 kap. 3): PowerShell na Windows, bash jinde.
-//! F1: neinteraktivní běh s časovým limitem, stdout+stderr, výstup v UTF-8.
-//! Později (F2): PTY (`portable-pty`), běh na pozadí, Job Objects pro sandbox.
+//! F1: neinteraktivní běh s časovým limitem, stdout+stderr, výstup v UTF-8, každý příkaz
+//! v Job Objectu (`sandbox`): konec/timeout/přerušení zabije celý strom procesů, limit paměti.
+//! Později (F2): PTY (`portable-pty`), běh na pozadí, AppContainer.
 
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -11,16 +12,21 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::process::Command;
 
+use crate::sandbox::{JobLimits, Sandbox};
 use crate::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec, parse_args, truncate_middle};
 
 const DEFAULT_TIMEOUT_S: u64 = 120;
 const MAX_TIMEOUT_S: u64 = 600;
 const MAX_OUTPUT_CHARS: usize = 12_000;
 
-pub struct ShellTool(ToolSpec);
+pub struct ShellTool(ToolSpec, JobLimits);
 
 impl ShellTool {
     pub fn new() -> Self {
+        Self::with_limits(JobLimits::default())
+    }
+
+    pub fn with_limits(limits: JobLimits) -> Self {
         let (shell, hint) = if cfg!(windows) {
             (
                 "PowerShell",
@@ -29,29 +35,33 @@ impl ShellTool {
         } else {
             ("bash", "Příkazy piš v syntaxi bash.")
         };
-        Self(ToolSpec {
-            name: "shell".into(),
-            description: format!(
-                "Spustí příkaz v {shell} v pracovní složce a vrátí exit code, stdout a stderr. \
-                 Neinteraktivní (žádné dotazy na vstup). {hint}"
-            ),
-            input_schema: json!({
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "příkaz ke spuštění"},
-                    "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S,
-                                  "description": "časový limit v sekundách (výchozí 120)"},
-                    "cwd": {"type": "string", "description": "pracovní složka (výchozí: projekt)"}
-                },
-                "required": ["command"]
-            }),
-            risk: Risk::High,
-            read_only: false,
-            taints_context: false,
-            core: true,
-            timeout_s: DEFAULT_TIMEOUT_S,
-            gpu_lease: None,
-        })
+        Self(
+            ToolSpec {
+                name: "shell".into(),
+                description: format!(
+                    "Spustí příkaz v {shell} v pracovní složce a vrátí exit code, stdout a stderr. \
+                 Neinteraktivní (žádné dotazy na vstup). Procesy spuštěné příkazem skončí s ním \
+                 (servery na pozadí nepřežijí). {hint}"
+                ),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "příkaz ke spuštění"},
+                        "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S,
+                                      "description": "časový limit v sekundách (výchozí 120)"},
+                        "cwd": {"type": "string", "description": "pracovní složka (výchozí: projekt)"}
+                    },
+                    "required": ["command"]
+                }),
+                risk: Risk::High,
+                read_only: false,
+                taints_context: false,
+                core: true,
+                timeout_s: DEFAULT_TIMEOUT_S,
+                gpu_lease: None,
+            },
+            limits,
+        )
     }
 }
 
@@ -136,9 +146,24 @@ impl Tool for ShellTool {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         let started = Instant::now();
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| ToolError::Failed(format!("nelze spustit shell: {e}")))?;
+        // Sandbox (Job Object + hlídač stromu); drop i při zrušení nástroje ukončí celý strom.
+        let sandbox = match child.id().map(|pid| Sandbox::attach(self.1, pid)) {
+            Some(Ok(sb)) => sb,
+            other => {
+                // fail closed: bez sandboxu se nespouští
+                let _ = child.start_kill();
+                let e = match other {
+                    Some(Err(e)) => e.to_string(),
+                    _ => "proces nemá PID".into(),
+                };
+                return Err(ToolError::Failed(format!(
+                    "nelze přiřadit proces do sandboxu: {e}"
+                )));
+            }
+        };
         let output = match tokio::time::timeout(
             Duration::from_secs(timeout),
             child.wait_with_output(),
@@ -147,9 +172,13 @@ impl Tool for ShellTool {
         {
             Ok(Ok(o)) => o,
             Ok(Err(e)) => return Err(ToolError::Failed(format!("běh příkazu selhal: {e}"))),
-            // Zahozením future se proces zabije (kill_on_drop).
-            Err(_) => return Err(ToolError::Timeout(timeout)),
+            Err(_) => {
+                sandbox.kill_all();
+                return Err(ToolError::Timeout(timeout));
+            }
         };
+        // ukončí i procesy, které příkaz nechal běžet na pozadí (v jobu i uniklé)
+        let stats = sandbox.finish();
         let code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -172,6 +201,27 @@ impl Tool for ShellTool {
         if stdout.trim().is_empty() && stderr.trim().is_empty() {
             text.push_str("(bez výstupu)\n");
         }
+        if let Some(limit) = self.1.memory_mb
+            && stats.peak_memory_mb * 100 >= limit * 95
+        {
+            text.push_str(&format!(
+                "⚠ sandbox: příkaz narazil na limit paměti {limit} MB (špička {} MB)\n",
+                stats.peak_memory_mb
+            ));
+        }
+        if stats.escaped_killed > 0 {
+            text.push_str(&format!(
+                "sandbox: ukončeno {} procesů mimo izolaci (aplikace spuštěné přes alias \
+                 WindowsApps, např. python ze Storu) – procesy nepřežijí příkaz\n",
+                stats.escaped_killed
+            ));
+        }
+        if stats.active_processes > 0 {
+            text.push_str(&format!(
+                "sandbox: ukončeno {} procesů, které příkaz nechal běžet na pozadí\n",
+                stats.active_processes
+            ));
+        }
         Ok(ToolOutput::text(code == 0, text))
     }
 }
@@ -179,6 +229,118 @@ impl Tool for ShellTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn background_processes_do_not_outlive_command() {
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let t = ShellTool::new();
+        let out = t
+            .run(
+                json!({"command": "$p = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','60','127.0.0.1'; Write-Output \"PID=$($p.Id)\""}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        let text = out.as_text();
+        assert!(text.contains("sandbox: ukončeno"), "{text}");
+        let pid = text
+            .split("PID=")
+            .nth(1)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .to_string();
+        std::thread::sleep(Duration::from_millis(300));
+        let list = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        assert!(
+            !String::from_utf8_lossy(&list.stdout).contains(&pid),
+            "ping přežil"
+        );
+    }
+
+    /// Python z Microsoft Storu (alias ve WindowsApps) z Job Objectu uniká – hlídač stromu
+    /// ho musí najít a ukončit. Bez takového pythonu se test přeskočí.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn escaped_windowsapps_process_is_killed() {
+        let which = std::process::Command::new("where")
+            .arg("python")
+            .output()
+            .unwrap();
+        if !String::from_utf8_lossy(&which.stdout).contains("WindowsApps") {
+            eprintln!("přeskočeno: python není alias z WindowsApps");
+            return;
+        }
+        let marker = format!("golem-sbx-{}", std::process::id());
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let t = ShellTool::new();
+        let cmd = format!(
+            "Start-Process python -ArgumentList '-c','\"import time; time.sleep(60)  # {marker}\"' -WindowStyle Hidden; Start-Sleep 2"
+        );
+        let out = t.run(json!({ "command": cmd }), &mut ctx).await.unwrap();
+        let text = out.as_text();
+        assert!(text.contains("mimo izolaci"), "{text}");
+        std::thread::sleep(Duration::from_millis(500));
+        let left = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{marker}*' -and $_.Name -eq 'python.exe' }} | Measure-Object).Count"
+                ),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&left.stdout).trim(),
+            "0",
+            "python přežil: {text}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn reports_memory_limit_to_agent() {
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let t = ShellTool::with_limits(JobLimits {
+            memory_mb: Some(200),
+            ui_restrictions: true,
+        });
+        let out = t
+            .run(
+                json!({"command": "Start-Sleep -Milliseconds 300; $a = New-Object byte[] (600MB)"}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        assert!(
+            out.as_text().contains("limit paměti 200 MB"),
+            "{}",
+            out.as_text()
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn timeout_kills_process_tree() {
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let t = ShellTool::new();
+        let started = Instant::now();
+        let r = t
+            .run(
+                json!({"command": "ping -n 30 127.0.0.1 | Out-Null", "timeout_s": 2}),
+                &mut ctx,
+            )
+            .await;
+        assert!(matches!(r, Err(ToolError::Timeout(2))));
+        assert!(started.elapsed() < Duration::from_secs(6));
+    }
 
     #[tokio::test]
     async fn runs_command_with_utf8_and_exit_code() {

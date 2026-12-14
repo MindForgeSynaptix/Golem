@@ -191,6 +191,10 @@ default_mode = "ask"                   # ask | accept-edits | plan | auto | sand
 policy_files = ["config/policy/default.toml"]
 approval_timeout_s = 600
 
+[sandbox]                              # docs/11 kap. 5 – F1: Windows Job Object pro nástroj shell
+shell_memory_mb = 4096                 # limit paměti celého stromu procesů jednoho příkazu (0 = bez limitu)
+ui_restrictions = true                 # zakázat schránku, změny plochy a systémových nastavení
+
 [memory]
 enabled = true
 inject_k_min = 3

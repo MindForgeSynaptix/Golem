@@ -26,6 +26,13 @@ path = "**/.env|**/.env.*|**/*.pem|**/*.key|**/id_rsa*|**/credentials*|${home}/.
 action = "deny"
 reason = "soubory s tajnými údaji"
 
+# ---- interní stav relace (schváleno uživatelem 14. 12. 2026) -------------------------------
+# Nástroje bez vedlejších účinků mimo relaci (seznam úkolů agenta).
+[[rule]]
+id = "session-internal"
+tool = "todo"
+action = "allow"
+
 # ---- zápis ------------------------------------------------------------------------------
 [[rule]]
 id = "write-project"

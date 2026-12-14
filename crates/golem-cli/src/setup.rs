@@ -115,6 +115,7 @@ impl GolemEnv {
             &template,
             &SystemVars {
                 mode: Some(mode_name.into()),
+                tools: Some(self.tool_registry(project)?.names()),
                 ..Default::default()
             },
         )
@@ -176,6 +177,46 @@ impl GolemEnv {
         }
     }
 
+    /// Limity sandboxu nástroje `shell` z `[sandbox]`.
+    pub fn sandbox_limits(&self) -> golem_tools::sandbox::JobLimits {
+        let d = golem_tools::sandbox::JobLimits::default();
+        golem_tools::sandbox::JobLimits {
+            memory_mb: match self
+                .get(&["sandbox", "shell_memory_mb"])
+                .and_then(|v| v.as_integer())
+            {
+                Some(0) => None,
+                Some(n) if n > 0 => Some(n as u64),
+                _ => d.memory_mb,
+            },
+            ui_restrictions: self
+                .get(&["sandbox", "ui_restrictions"])
+                .and_then(|v| v.as_bool())
+                .unwrap_or(d.ui_restrictions),
+        }
+    }
+
+    /// Nástroje agenta: jádro (se sandboxem) + `todo`, pokud ho policy povoluje bez ptaní
+    /// (jinak by se agent ptal u každého přepsání seznamu). Pravidlo patří do config/policy –
+    /// mění ho jen uživatel.
+    pub fn tool_registry(&self, project: &Path) -> anyhow::Result<ToolRegistry> {
+        let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
+        let mut tools = ToolRegistry::core_with(self.sandbox_limits());
+        let todo_allowed = matches!(
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "todo",
+                args: &serde_json::json!({"items": []}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            }),
+            golem_types::Decision::Allow
+        );
+        if todo_allowed {
+            tools.add(Arc::new(golem_tools::todo::TodoTool::new()));
+        }
+        Ok(tools)
+    }
+
     pub fn runtime(
         &self,
         project: &Path,
@@ -185,14 +226,61 @@ impl GolemEnv {
         bus: EventBus,
     ) -> anyhow::Result<AgentRuntime> {
         let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
+        let tools = self.tool_registry(project)?;
         Ok(AgentRuntime {
             llm,
-            tools: ToolRegistry::core(),
+            tools,
             policy: Arc::new(policy),
             approver,
             store,
             bus,
             agent_id: AgentId("main".into()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn todo_decision(golem_root: &Path) -> golem_types::Decision {
+        let policy = load_policy(golem_root, &std::env::temp_dir()).unwrap();
+        policy.evaluate(&golem_policy::CallContext {
+            tool: "todo",
+            args: &serde_json::json!({"items": []}),
+            mode: golem_types::PermissionMode::Ask,
+            tainted: false,
+        })
+    }
+
+    /// Pravidlo `session-internal` (schváleno 14. 12. 2026) povoluje `todo` bez ptaní →
+    /// nástroj se zaregistruje a systémový prompt ho zmíní. Bez pravidla (dočasná kopie policy)
+    /// by spadl do výchozího `ask` a nezaregistroval by se.
+    #[test]
+    fn todo_enabled_by_policy_rule() {
+        let root = golem_root().unwrap();
+        assert!(matches!(todo_decision(&root), golem_types::Decision::Allow));
+        let text = std::fs::read_to_string(root.join("config/policy/default.toml")).unwrap();
+        let without: String = text.replace("tool = \"todo\"", "tool = \"todo_disabled\"");
+        let tmp = std::env::temp_dir().join(format!("golem-policy-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("config/policy")).unwrap();
+        std::fs::write(tmp.join("config/policy/default.toml"), without).unwrap();
+        let d = todo_decision(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(matches!(d, golem_types::Decision::Ask { .. }));
+
+        let env = GolemEnv::load().unwrap();
+        let project = std::env::temp_dir();
+        assert!(
+            env.tool_registry(&project)
+                .unwrap()
+                .names()
+                .contains(&"todo".to_string())
+        );
+        assert!(
+            env.system_prompt(&project, "ask")
+                .unwrap()
+                .contains("(nástroj `todo`)")
+        );
     }
 }

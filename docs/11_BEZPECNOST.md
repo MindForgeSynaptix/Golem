@@ -65,6 +65,12 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 
 ## 5. Sandbox na Windows (bez Dockeru/WSL)
 
+**Stav F1 (14. 12. 2026):** nástroj `shell` běží v Job Objectu (`crates/golem-tools/src/sandbox.rs`):
+konec / timeout / Esc ukončí celý strom procesů, limit paměti `[sandbox] shell_memory_mb`
+(výchozí 4 GB), zákaz schránky a systémových nastavení. Procesy spuštěné přes alias ve
+`WindowsApps` (MSIX, např. python ze Storu) z jobu unikají – hlídač stromu podle rodičovského PID
+je dohledá a ukončí. Izolace souborů a sítě (AppContainer/MXC) zatím není.
+
 | Mechanismus | Použití |
 |---|---|
 | Job Object | limit RAM/CPU/času, zabití celého stromu procesů, zákaz UI eskalace |

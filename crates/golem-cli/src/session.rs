@@ -169,7 +169,7 @@ pub fn session_state(s: &Session) -> serde_json::Value {
             )
         })
         .collect();
-    serde_json::json!({"seen_file_hashes": seen, "tainted": s.tainted})
+    serde_json::json!({"seen_file_hashes": seen, "tainted": s.tainted, "todos": s.tool_ctx.todos})
 }
 
 pub fn restore_state(s: &mut Session, state: &serde_json::Value) {
@@ -181,6 +181,12 @@ pub fn restore_state(s: &mut Session, state: &serde_json::Value) {
                     .insert(PathBuf::from(p), h.to_string());
             }
         }
+    }
+    if let Some(todos) = state
+        .get("todos")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+    {
+        s.tool_ctx.todos = todos;
     }
     s.tainted = state
         .get("tainted")
