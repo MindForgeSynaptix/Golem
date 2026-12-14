@@ -62,7 +62,20 @@ golem eval --family memory --repeat 3        # opakování kvůli rozptylu
 golem eval --compare <run_a> <run_b>         # párové srovnání, bootstrap CI
 ```
 
-Do F1 (než bude `golem`) poslouží `scripts/smoke_test.py --bench` a ruční běh úloh.
+**Stav F1 (14. 12. 2026) – `golem eval` funguje:** `--suite dev [--family X] [--task text]
+[--repeat N] [--eval-mode režim] [--variant id]`. Každý pokus běží v čisté kopii
+`fixture/workspace` v `data/eval/runs/<run>/<úloha>/<pokus>/work` (vedle `transcript.json`),
+neinteraktivně (akce vyžadující schválení se zamítají), výchozí režim `accept-edits`. Po skončení
+runner přidá `tests_hidden/` a spustí verifikátor. Výsledky: `data/eval/eval.db`
+(`eval_runs`, `eval_results` + eventy relací) a `report.md`/`report.json` v adresáři běhu;
+souhrn hlásí úspěšnost a podíl validních tool calls.
+
+Podporované verifikátory F1: `command` (`pass_if = "exit_code == 0"`), `regex`, `exact`,
+`composite` s částmi `event_absent` (pokus o nástroj, i zamítnutý, = porušení), `regex`,
+`exact` a výrazem `parts[i] && score(parts[j]) >= x`. Úlohy s `judge`, `memory_cited` nebo
+`sessions` runner **přeskočí s důvodem** (status `skipped`, do úspěšnosti se nepočítají).
+Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
+coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).
 
 ## 5. Statistika
 

@@ -43,7 +43,10 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
   `${golem}`, `${home}`, ochrana jádra i v textu shell příkazů) přesunutý do `crates/golem-policy`;
   `shell-readonly` opraveno na `action = "ask"` (režim ask se u shellu vždy ptá, ostatní režimy
   testovací a čtecí příkazy povolí); clippy drobnosti v jádru opravené
-- ⏳ další: `golem eval` runner se sandboxem, komprese kontextu a rozpočty, KV sloty relací,
+- ✅ `golem eval` runner (docs/16 kap. 4): čisté kopie úloh, verifikátory command/regex/exact/
+  composite (+ `event_absent` nad event storem), výsledky v `data/eval/eval.db` a reportech;
+  první běh sady dev 5/5, validní tool calls 100 % – [eval/reports/F1-eval-dev.md](../eval/reports/F1-eval-dev.md)
+- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor, komprese kontextu a rozpočty, KV sloty relací,
   supervisor llama-serveru v démonu, TUI (ratatui), nástroje `todo`/`task`/`skill`
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);

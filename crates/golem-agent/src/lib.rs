@@ -90,6 +90,12 @@ impl StuckDetector {
         }
     }
 
+    /// Agent udělal pokrok (úspěšně změnil soubor): opakované spuštění téhož příkazu
+    /// (typicky testů) po opravě není zacyklení. Počítadlo stejných chyb zůstává.
+    pub fn progress(&mut self) {
+        self.calls.clear();
+    }
+
     /// Zaznamená volání; vrací `Some(důvod)`, pokud je agent zaseknutý.
     pub fn observe(&mut self, call: &ToolCall, error: Option<&str>) -> Option<String> {
         let key = format!("{}:{}", call.name, call.arguments);
@@ -150,5 +156,23 @@ mod tests {
             assert!(d.observe(&call, None).is_none());
         }
         assert!(d.observe(&call, None).is_some());
+    }
+
+    #[test]
+    fn progress_resets_repeated_call_count() {
+        let mut d = StuckDetector::new(3, 4);
+        let tests = ToolCall {
+            id: "1".into(),
+            name: "shell".into(),
+            arguments: serde_json::json!({"command": "python -m pytest -q"}),
+        };
+        for _ in 0..6 {
+            assert!(d.observe(&tests, None).is_none());
+            d.progress(); // mezi běhy testů agent opravil kód
+        }
+        for _ in 0..3 {
+            assert!(d.observe(&tests, None).is_none());
+        }
+        assert!(d.observe(&tests, None).is_some()); // bez oprav 4× → zacyklení
     }
 }

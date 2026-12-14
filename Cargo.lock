@@ -830,9 +830,12 @@ dependencies = [
  "golem-store",
  "golem-tools",
  "golem-types",
+ "regex",
+ "serde",
  "serde_json",
  "tokio",
  "toml",
+ "ulid",
 ]
 
 [[package]]
