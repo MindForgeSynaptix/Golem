@@ -491,6 +491,9 @@ pub fn compact_args(args: &serde_json::Value, project_root: &str) -> String {
     if let Some(cmd) = obj.get("command").and_then(|v| v.as_str()) {
         return cmd.to_string();
     }
+    if let Some(items) = obj.get("items").and_then(|v| v.as_array()) {
+        return format!("({} úkolů)", items.len());
+    }
     let relative = |v: &str| -> String {
         let norm = v.replace('\\', "/");
         let root = project_root.trim_end_matches('/');

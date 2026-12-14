@@ -145,7 +145,13 @@ pub fn transcript_lines(app: &App, width: usize) -> Vec<Line<'static>> {
                 lines.push(Line::from(spans));
                 let detail_lines: Vec<&str> =
                     detail.lines().filter(|l| !l.trim().is_empty()).collect();
-                let max = if *status == ToolStatus::Ok { 3 } else { 6 };
+                let max = if tool == "todo" {
+                    32
+                } else if *status == ToolStatus::Ok {
+                    3
+                } else {
+                    6
+                };
                 for (i, l) in detail_lines.iter().take(max).enumerate() {
                     let prefix = if i == 0 { "    ⎿ " } else { "      " };
                     let l: String = l.chars().take(width.saturating_sub(8)).collect();

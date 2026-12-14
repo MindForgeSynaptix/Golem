@@ -54,9 +54,14 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ TUI (ratatui): stream, karty nástrojů, schvalovací dialog, Esc přerušení, `--resume`, slash
   příkazy – **akceptační úloha „agent v TUI opraví chybu“ PASS** za 26 s
   ([eval/reports/F1-tui.md](../eval/reports/F1-tui.md))
-- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor,
-  supervisor llama-serveru v démonu, nástroje `todo`/`task`/`skill`, KV restore změřit pro 40K,
-  golem-bench tool-use ≥ 95 % (sada tool-use zatím malá)
+- ✅ sandbox v1 pro `shell` (Job Object): ukončení celého stromu procesů, limit paměti, UI omezení,
+  dohledání procesů uniklých přes alias WindowsApps ([eval/reports/F1-sandbox.md](../eval/reports/F1-sandbox.md))
+- ✅ nástroj `todo` (seznam úkolů relace, ukládá se s relací, karta v TUI); pravidlo policy
+  `session-internal` schválené uživatelem 14. 12. 2026; systémový prompt zmiňuje jen nástroje,
+  které agent opravdu má
+- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, supervisor llama-serveru
+  v démonu, nástroje `task`/`skill`, KV restore změřit pro 40K, golem-bench tool-use ≥ 95 %
+  (sada tool-use zatím malá)
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

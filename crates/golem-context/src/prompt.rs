@@ -14,6 +14,8 @@ pub struct SystemVars {
     pub persona_rules: Option<String>,
     pub language: Option<String>,
     pub mode: Option<String>,
+    /// Názvy dostupných nástrojů (prompt vynechá zmínky o chybějících).
+    pub tools: Option<Vec<String>>,
 }
 
 /// Vykreslí šablonu systémového promptu (Jinja2 syntaxe přes `minijinja`).
@@ -25,10 +27,12 @@ pub fn render_system_prompt(template: &str, vars: &SystemVars) -> Result<String,
             .build()
             .map_err(|e| e.to_string())?,
     );
-    env.add_template("system", template)
+    // CRLF ze šablony (git autocrlf na Windows) do promptu nepatří.
+    let template = template.replace("\r\n", "\n");
+    env.add_template("system", &template)
         .map_err(|e| e.to_string())?;
     // Jen zadané proměnné: chybějící musí být „undefined“, aby zabral filtr `default(…)`.
-    let ctx: std::collections::BTreeMap<&str, minijinja::Value> = [
+    let mut ctx: std::collections::BTreeMap<&str, minijinja::Value> = [
         ("persona_name", &vars.persona_name),
         ("persona_rules", &vars.persona_rules),
         ("language", &vars.language),
@@ -37,6 +41,9 @@ pub fn render_system_prompt(template: &str, vars: &SystemVars) -> Result<String,
     .into_iter()
     .filter_map(|(k, v)| v.as_ref().map(|v| (k, minijinja::Value::from(v.as_str()))))
     .collect();
+    if let Some(tools) = &vars.tools {
+        ctx.insert("tools", minijinja::Value::from(tools.clone()));
+    }
     let text = env
         .get_template("system")
         .and_then(|t| t.render(ctx))
@@ -53,7 +60,9 @@ pub fn render_template(template: &str, vars: &[(&str, String)]) -> Result<String
             .build()
             .map_err(|e| e.to_string())?,
     );
-    env.add_template("t", template).map_err(|e| e.to_string())?;
+    let template = template.replace("\r\n", "\n");
+    env.add_template("t", &template)
+        .map_err(|e| e.to_string())?;
     let ctx: std::collections::BTreeMap<&str, minijinja::Value> = vars
         .iter()
         .map(|(k, v)| (*k, minijinja::Value::from(v.as_str())))
@@ -124,7 +133,12 @@ mod tests {
         assert!(out.starts_with("Jsi GOLEM"), "{}", &out[..80]);
         assert!(out.contains("Odpovídáš česky"));
         assert!(out.ends_with("# Režim oprávnění: accept-edits"));
-        assert!(!out.contains("{{") && !out.contains("{#") && !out.contains("# Persona"));
+        assert!(
+            !out.contains("{{")
+                && !out.contains("{#")
+                && !out.contains("{%")
+                && !out.contains("# Persona")
+        );
         let with_persona = render_system_prompt(
             tpl,
             &SystemVars {
@@ -133,7 +147,22 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(with_persona.contains("# Persona\nMluv jako pirát."));
+        assert!(
+            with_persona.contains("# Persona\nMluv jako pirát."),
+            "{with_persona}"
+        );
+        // zmínky o nástrojích, které agent nemá, se vynechají
+        assert!(!out.contains("`todo`") && !out.contains("`task`") && !out.contains("`memory`"));
+        assert!(out.contains("jinak jednej.\n- Než něco změníš"), "{out}");
+        let with_todo = render_system_prompt(
+            tpl,
+            &SystemVars {
+                tools: Some(vec!["read".into(), "todo".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(with_todo.contains("(nástroj `todo`)") && !with_todo.contains("`task`"));
     }
 
     #[test]

@@ -5,8 +5,10 @@
 //! F1 jádro: `read`, `write`, `edit` (modul `fs`), `grep`, `glob` (`search`), `shell` (`shell`).
 
 pub mod fs;
+pub mod sandbox;
 pub mod search;
 pub mod shell;
+pub mod todo;
 
 use async_trait::async_trait;
 use golem_types::{ContentPart, Risk};
@@ -51,6 +53,8 @@ pub struct ToolContext {
     pub sandboxed: bool,
     /// Hash verzí souborů, které agent viděl (pravidlo „přečti než přepíšeš“ s auto-obnovou).
     pub seen_file_hashes: HashMap<PathBuf, String>,
+    /// Seznam úkolů relace (nástroj `todo`).
+    pub todos: Vec<todo::TodoItem>,
 }
 
 impl ToolContext {
@@ -61,6 +65,7 @@ impl ToolContext {
             project_root: root,
             sandboxed: false,
             seen_file_hashes: HashMap::new(),
+            todos: Vec::new(),
         }
     }
 
@@ -189,19 +194,29 @@ pub struct ToolRegistry {
 impl ToolRegistry {
     /// Implementované nástroje jádra (F1).
     pub fn core() -> Self {
+        Self::core_with(sandbox::JobLimits::default())
+    }
+
+    /// Jádro nástrojů s limity sandboxu pro `shell` (`[sandbox]` v config/golem.toml).
+    pub fn core_with(limits: sandbox::JobLimits) -> Self {
         let tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(fs::ReadTool::new()),
             Arc::new(fs::WriteTool::new()),
             Arc::new(fs::EditTool::new()),
             Arc::new(search::GrepTool::new()),
             Arc::new(search::GlobTool::new()),
-            Arc::new(shell::ShellTool::new()),
+            Arc::new(shell::ShellTool::with_limits(limits)),
         ];
         Self { tools }
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.iter().find(|t| t.spec().name == name).cloned()
+    }
+
+    /// Přidá nástroj (např. `todo`, když ho policy povoluje).
+    pub fn add(&mut self, tool: Arc<dyn Tool>) {
+        self.tools.push(tool);
     }
 
     pub fn names(&self) -> Vec<String> {
