@@ -11,10 +11,16 @@ repository.workspace = true
 [dependencies]
 golem-types.workspace = true
 golem-llm.workspace = true
-golem-context.workspace = true
 golem-tools.workspace = true
 golem-policy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
+golem-bus.workspace = true
+tokio.workspace = true
+futures.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+golem-store.workspace = true

@@ -25,6 +25,7 @@ auditní log. Změny navrhni uživateli jako text, nikdy je neprováděj.
 ## Ověření
 - Rust: `cargo check --workspace`, `cargo clippy`, `cargo test --workspace` (nextest až bude nainstalovaný).
 - Živý test klienta modelu (běžící `start_llm.py --detach`): `cargo run -p golem-llm --example live`.
+- Agent end-to-end na kopii eval úlohy: `golem -p "…" --project <kopie> --mode accept-edits`, pak verifikátor úlohy.
 - sqlx 0.9 odmítá dynamicky skládané SQL (`format!`) – dotazy piš jako literály / `concat!`, hodnoty přes `bind`.
 - Skripty: `python scripts/check_env.py`, `python scripts/validate_eval.py --check-reference`,
   s běžícím modelem `python scripts/smoke_test.py`.

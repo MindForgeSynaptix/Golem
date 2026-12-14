@@ -11,3 +11,5 @@ repository.workspace = true
 [dependencies]
 golem-types.workspace = true
 serde.workspace = true
+minijinja.workspace = true
+chrono.workspace = true

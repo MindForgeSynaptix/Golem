@@ -2,7 +2,11 @@
 //!
 //! Vyhodnocení: ze všech shodných pravidel vyhrává nejpřísnější (deny > ask > allow),
 //! bez shody platí `default`. Taint (nedůvěryhodný obsah v kontextu) zvedá rizikové akce na ask.
-//! F1: glob/regex matcher (`globset`, `regex`), proměnné ${project}/${golem}/${home}, audit.
+//! `matcher`: glob/regex matcher pravidel s proměnnými ${project}/${golem}/${home} (F1).
+
+pub mod matcher;
+
+pub use matcher::{PolicyMatcher, load_policy, normalize_path};
 
 use golem_types::{Decision, PermissionMode, Risk};
 use serde::Deserialize;
@@ -78,27 +82,43 @@ impl<M: RuleMatcher> PolicyEngine<M> {
                 continue;
             }
             let mut action = rule.action;
-            if action == Action::Ask && rule.modes_allow.iter().any(|m| mode_name(call.mode) == m.as_str()) {
+            if action == Action::Ask
+                && rule
+                    .modes_allow
+                    .iter()
+                    .any(|m| mode_name(call.mode) == m.as_str())
+            {
                 action = Action::Allow;
             }
-            if verdict.map_or(true, |(a, _)| action > a) {
+            if verdict.is_none_or(|(a, _)| action > a) {
                 verdict = Some((action, rule));
             }
         }
         match verdict {
-            Some((Action::Deny, r)) => Decision::Deny { reason: r.reason.clone().unwrap_or_else(|| r.id.clone()) },
-            Some((Action::Ask, r)) => Decision::Ask { reason: r.reason.clone().unwrap_or_else(|| r.id.clone()), risk: parse_risk(r.risk.as_deref()) },
+            Some((Action::Deny, r)) => Decision::Deny {
+                reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
+            },
+            Some((Action::Ask, r)) => Decision::Ask {
+                reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
+                risk: parse_risk(r.risk.as_deref()),
+            },
             Some((Action::Allow, _)) => Decision::Allow,
             None => match self.policy.default {
                 Action::Allow => Decision::Allow,
-                Action::Ask => Decision::Ask { reason: "výchozí pravidlo".into(), risk: Risk::Medium },
-                Action::Deny => Decision::Deny { reason: "výchozí pravidlo".into() },
+                Action::Ask => Decision::Ask {
+                    reason: "výchozí pravidlo".into(),
+                    risk: Risk::Medium,
+                },
+                Action::Deny => Decision::Deny {
+                    reason: "výchozí pravidlo".into(),
+                },
             },
         }
     }
 }
 
-fn mode_name(mode: PermissionMode) -> &'static str {
+/// Jméno režimu tak, jak ho píše `modes_allow` v policy.
+pub fn mode_name(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::Ask => "ask",
         PermissionMode::AcceptEdits => "accept-edits",
@@ -126,17 +146,31 @@ mod tests {
     struct NameMatcher;
     impl RuleMatcher for NameMatcher {
         fn matches(&self, rule: &Rule, call: &CallContext<'_>) -> bool {
-            rule.tool.as_deref().map_or(true, |t| t.split('|').any(|x| x == call.tool))
+            rule.tool
+                .as_deref()
+                .is_none_or(|t| t.split('|').any(|x| x == call.tool))
         }
     }
 
     #[test]
     fn strictest_rule_wins_and_policy_file_parses() {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/policy/default.toml")).unwrap();
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/policy/default.toml"
+        ))
+        .unwrap();
         let policy: PolicyFile = toml::from_str(&src).unwrap();
-        let engine = PolicyEngine { policy, matcher: NameMatcher };
+        let engine = PolicyEngine {
+            policy,
+            matcher: NameMatcher,
+        };
         let args = serde_json::json!({});
-        let call = CallContext { tool: "shell", args: &args, mode: PermissionMode::Ask, tainted: false };
+        let call = CallContext {
+            tool: "shell",
+            args: &args,
+            mode: PermissionMode::Ask,
+            tainted: false,
+        };
         // shell má allow (readonly, jen v jiných režimech → ask), ask (destructive) i deny (disable-audit) → deny vyhraje
         assert!(matches!(engine.evaluate(&call), Decision::Deny { .. }));
     }

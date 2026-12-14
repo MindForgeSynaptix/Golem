@@ -1,5 +1,13 @@
 //! Agentní runtime (docs/04): definice agentů, smyčka, subagenti, detektor zacyklení.
 //! Smyčka (F1): ContextEngine → LlmBackend (stream) → oprava tool calls → hooky → Policy → Tool → event.
+//! - `runner`: `AgentRuntime::run` – smyčka v1, `Approver`, `Session`, `RunOutcome`.
+
+pub mod runner;
+
+pub use golem_policy::{PolicyMatcher, load_policy};
+pub use runner::{
+    AgentRuntime, ApprovalRequest, Approver, DenyAll, RunOutcome, Session, text_message,
+};
 
 use golem_types::{PermissionMode, ToolCall};
 use serde::Deserialize;

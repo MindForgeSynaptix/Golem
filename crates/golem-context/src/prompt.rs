@@ -1,0 +1,130 @@
+//! Stabilní prefix (systémový prompt + instrukce projektu) a dynamický ocas (prostředí).
+//!
+//! Systémový prompt se vykreslí JEDNOU na začátku relace a pak se nemění (KV cache prefixu).
+//! Čas, pracovní složka a další proměnlivé údaje patří do ocasu – připojují se ke zprávě uživatele.
+
+use std::path::Path;
+
+use serde::Serialize;
+
+/// Proměnné šablony `prompts/system/golem.md`.
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SystemVars {
+    pub persona_name: Option<String>,
+    pub persona_rules: Option<String>,
+    pub language: Option<String>,
+    pub mode: Option<String>,
+}
+
+/// Vykreslí šablonu systémového promptu (Jinja2 syntaxe přes `minijinja`).
+pub fn render_system_prompt(template: &str, vars: &SystemVars) -> Result<String, String> {
+    let mut env = minijinja::Environment::new();
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .trim_blocks(true)
+            .build()
+            .map_err(|e| e.to_string())?,
+    );
+    env.add_template("system", template)
+        .map_err(|e| e.to_string())?;
+    // Jen zadané proměnné: chybějící musí být „undefined“, aby zabral filtr `default(…)`.
+    let ctx: std::collections::BTreeMap<&str, minijinja::Value> = [
+        ("persona_name", &vars.persona_name),
+        ("persona_rules", &vars.persona_rules),
+        ("language", &vars.language),
+        ("mode", &vars.mode),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.as_ref().map(|v| (k, minijinja::Value::from(v.as_str()))))
+    .collect();
+    let text = env
+        .get_template("system")
+        .and_then(|t| t.render(ctx))
+        .map_err(|e| e.to_string())?;
+    Ok(text.trim().to_string())
+}
+
+/// Instrukce projektu: první existující soubor z `files` v kořeni projektu, oříznutý na
+/// `max_chars` (rozpočet `instructions_max_tokens` ≈ 4 znaky na token).
+pub fn project_instructions(
+    project_root: &Path,
+    files: &[&str],
+    max_chars: usize,
+) -> Option<(String, String)> {
+    for name in files {
+        let path = project_root.join(name);
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            let clipped = if text.chars().count() > max_chars {
+                let head: String = text.chars().take(max_chars).collect();
+                format!("{head}\n… [zkráceno – celý soubor: {name}, přečti ho nástrojem read]")
+            } else {
+                text.to_string()
+            };
+            return Some((name.to_string(), clipped));
+        }
+    }
+    None
+}
+
+/// Blok prostředí do dynamického ocasu (pracovní složka, OS, shell, čas).
+pub fn environment_block(cwd: &Path, now: chrono::DateTime<chrono::Local>) -> String {
+    let (os, shell) = if cfg!(windows) {
+        ("Windows", "PowerShell")
+    } else if cfg!(target_os = "macos") {
+        ("macOS", "bash")
+    } else {
+        ("Linux", "bash")
+    };
+    format!(
+        "<prostředí>\npracovní složka: {}\nOS: {os}, shell: {shell}\nčas: {}\n</prostředí>",
+        cwd.to_string_lossy().replace('\\', "/"),
+        now.format("%Y-%m-%d %H:%M")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_repo_system_prompt() {
+        let tpl = include_str!("../../../prompts/system/golem.md");
+        let out = render_system_prompt(
+            tpl,
+            &SystemVars {
+                mode: Some("accept-edits".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(out.starts_with("Jsi GOLEM"), "{}", &out[..80]);
+        assert!(out.contains("Odpovídáš česky"));
+        assert!(out.ends_with("# Režim oprávnění: accept-edits"));
+        assert!(!out.contains("{{") && !out.contains("{#") && !out.contains("# Persona"));
+        let with_persona = render_system_prompt(
+            tpl,
+            &SystemVars {
+                persona_rules: Some("Mluv jako pirát.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(with_persona.contains("# Persona\nMluv jako pirát."));
+    }
+
+    #[test]
+    fn instructions_pick_first_existing_and_clip() {
+        let dir = std::env::temp_dir().join(format!("golem-ctx-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "a".repeat(100)).unwrap();
+        let (name, text) = project_instructions(&dir, &["GOLEM.md", "AGENTS.md"], 10).unwrap();
+        assert_eq!(name, "AGENTS.md");
+        assert!(text.starts_with("aaaaaaaaaa\n… [zkráceno"));
+        assert!(project_instructions(&dir, &["GOLEM.md"], 10).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

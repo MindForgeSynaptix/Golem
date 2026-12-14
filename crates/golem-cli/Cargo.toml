@@ -11,6 +11,18 @@ repository.workspace = true
 [dependencies]
 clap.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+toml.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+golem-agent.workspace = true
+golem-bus.workspace = true
+golem-context.workspace = true
+golem-llm.workspace = true
+golem-store.workspace = true
+golem-tools.workspace = true
+golem-types.workspace = true
 
 [[bin]]
 name = "golem"
