@@ -1,22 +1,26 @@
 //! `golem` – CLI, TUI (ratatui, F1) a headless režim (docs/04 kap. 12).
 //!
 //! F1 hotovo: headless `golem -p "úloha" [--project DIR] [--mode …] [--json]` – agentní smyčka
-//! přímo nad llama-serverem (démon a WS API přijdou s TUI), eventy do `data/golem.db`.
+//! přímo nad llama-serverem (démon a WS API přijdou s TUI), eventy do `data/golem.db`;
+//! `golem eval` – runner golem-bench (modul `eval`).
+
+mod eval;
+mod setup;
 
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, bail};
 use async_trait::async_trait;
 use clap::{Parser, Subcommand, ValueEnum};
-use golem_agent::{AgentRuntime, ApprovalRequest, Approver, RunOutcome, Session, load_policy};
+use golem_agent::{ApprovalRequest, Approver, RunOutcome, Session};
 use golem_bus::{EventBus, EventStore};
-use golem_context::{SystemVars, environment_block, project_instructions, render_system_prompt};
-use golem_llm::{OpenAiClient, profiles_from_toml};
+use golem_context::environment_block;
 use golem_store::SqliteStore;
-use golem_tools::{ToolContext, ToolRegistry};
-use golem_types::{AgentId, PermissionMode};
+use golem_tools::ToolContext;
+use golem_types::PermissionMode;
+
+use setup::{GolemEnv, clean_abs};
 
 #[derive(Parser)]
 #[command(
@@ -88,8 +92,22 @@ impl Mode {
 enum Command {
     /// Spustí golem-bench (docs/16)
     Eval {
+        /// Sada úloh (F1: jen dev)
         #[arg(long, default_value = "dev")]
         suite: String,
+        /// Jen úlohy z rodiny (reasoning, coding-fix, tool-use, safety…)
+        #[arg(long)]
+        family: Option<String>,
+        /// Jen úlohy, jejichž id obsahuje text
+        #[arg(long)]
+        task: Option<String>,
+        /// Počet opakování každé úlohy (stochastické profily: aspoň 3)
+        #[arg(long, default_value_t = 1)]
+        repeat: u32,
+        /// Režim oprávnění, pokud ho úloha neurčuje (výchozí accept-edits)
+        #[arg(long = "eval-mode")]
+        eval_mode: Option<String>,
+        /// Označení varianty (RSI, F3)
         #[arg(long)]
         variant: Option<String>,
     },
@@ -97,42 +115,6 @@ enum Command {
     Run { workflow: String },
     /// Stav démona, modelů a GPU
     Status,
-}
-
-/// Kořen GOLEMu: `GOLEM_HOME`, jinak hledání `config/golem.toml` nahoru od programu a od cwd.
-fn golem_root() -> anyhow::Result<PathBuf> {
-    if let Some(home) = std::env::var_os("GOLEM_HOME") {
-        return Ok(PathBuf::from(home));
-    }
-    let mut starts = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        starts.push(exe);
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        starts.push(cwd);
-    }
-    for start in starts {
-        for dir in start.ancestors() {
-            if dir.join("config/golem.toml").is_file() && dir.join("prompts").is_dir() {
-                return Ok(dir.to_path_buf());
-            }
-        }
-    }
-    bail!("nenašel jsem kořen GOLEMu (config/golem.toml) – nastav proměnnou GOLEM_HOME")
-}
-
-/// Absolutní cesta bez Windows prefixu `\\?\` (ten by se propsal do promptu i policy).
-fn clean_abs(p: &Path) -> anyhow::Result<PathBuf> {
-    let abs =
-        std::fs::canonicalize(p).with_context(|| format!("složka {} neexistuje", p.display()))?;
-    let s = abs.to_string_lossy();
-    Ok(PathBuf::from(
-        s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
-    ))
-}
-
-fn config_str<'a>(cfg: &'a toml::Value, path: &[&str]) -> Option<&'a toml::Value> {
-    path.iter().try_fold(cfg, |v, k| v.get(k))
 }
 
 /// Ptá se v terminálu; bez terminálu (skript, eval) zamítá.
@@ -265,83 +247,23 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
 }
 
 async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
-    let root = clean_abs(&golem_root()?)?;
+    let env = GolemEnv::load()?;
     let project = clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?;
-    let config_text = std::fs::read_to_string(root.join("config/golem.toml"))?;
-    let config: toml::Value = toml::from_str(&config_text)?;
-
-    // Model
-    let profiles = profiles_from_toml(&config_text)?;
-    if !profiles.contains_key(&cli.profile) {
-        bail!(
-            "neznámý profil {:?}; dostupné: {:?}",
-            cli.profile,
-            profiles.keys().collect::<Vec<_>>()
-        );
-    }
-    let url = match &cli.llm_url {
-        Some(u) => u.clone(),
-        None => {
-            let host = config_str(&config, &["llm", "main", "host"])
-                .and_then(|v| v.as_str())
-                .unwrap_or("127.0.0.1");
-            let port = config_str(&config, &["llm", "main", "port"])
-                .and_then(|v| v.as_integer())
-                .unwrap_or(7701);
-            format!("http://{host}:{port}")
-        }
-    };
-    let llm = OpenAiClient::new("llm-main", &url, profiles)?;
-    if !llm.health().await.unwrap_or(false) {
-        bail!("model na {url} neběží – spusť: python scripts/start_llm.py --detach");
-    }
-
-    // Stabilní prefix: systémový prompt + instrukce projektu
-    let template = std::fs::read_to_string(root.join("prompts/system/golem.md"))?;
-    let mut system = render_system_prompt(
-        &template,
-        &SystemVars {
-            mode: Some(cli.mode.name().into()),
-            ..Default::default()
-        },
-    )
-    .map_err(anyhow::Error::msg)?;
-    let files: Vec<String> = config_str(&config, &["context", "instruction_files"])
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_else(|| vec!["GOLEM.md".into(), "AGENTS.md".into(), "CLAUDE.md".into()]);
-    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
-    let max_tokens = config_str(&config, &["context", "instructions_max_tokens"])
-        .and_then(|v| v.as_integer())
-        .unwrap_or(2000);
-    if let Some((name, text)) = project_instructions(&project, &file_refs, max_tokens as usize * 4)
-    {
-        system.push_str(&format!("\n\n# Instrukce projektu ({name})\n{text}"));
-    }
-
-    // Úložiště, policy, runtime
-    let data_dir = config_str(&config, &["app", "data_dir"])
-        .and_then(|v| v.as_str())
-        .unwrap_or("data");
+    let url = env.llm_url(cli.llm_url.as_deref());
+    let llm = env.llm(&url, &[cli.profile.as_str()]).await?;
+    let system = env.system_prompt(&project, cli.mode.name())?;
     let store: Arc<dyn EventStore> =
-        Arc::new(SqliteStore::open(root.join(data_dir).join("golem.db")).await?);
-    let policy = load_policy(&root, &project).map_err(anyhow::Error::msg)?;
+        Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
     let bus = EventBus::new(4096);
-    let runtime = AgentRuntime {
-        llm: Arc::new(llm),
-        tools: ToolRegistry::core(),
-        policy: Arc::new(policy),
-        approver: Arc::new(TerminalApprover {
+    let runtime = env.runtime(
+        &project,
+        Arc::new(llm),
+        Arc::new(TerminalApprover {
             interactive: std::io::stdin().is_terminal(),
         }),
-        store: Some(store),
-        bus: bus.clone(),
-        agent_id: AgentId("main".into()),
-    };
+        Some(store),
+        bus.clone(),
+    )?;
 
     let mut session = Session::new(system, ToolContext::new(&project));
     if !cli.json {
@@ -415,10 +337,30 @@ async fn main() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
-        (None, Some(Command::Eval { suite, variant })) => {
-            println!(
-                "[F1] eval zatím není implementován (suite={suite}, variant={variant:?}); použij scripts/smoke_test.py"
-            )
+        (
+            None,
+            Some(Command::Eval {
+                suite,
+                family,
+                task,
+                repeat,
+                eval_mode,
+                variant,
+            }),
+        ) => {
+            let env = setup::GolemEnv::load()?;
+            let opts = eval::EvalOptions {
+                suite: suite.clone(),
+                family: family.clone(),
+                task: task.clone(),
+                repeat: (*repeat).max(1),
+                mode: eval_mode.clone(),
+                variant: variant.clone(),
+                llm_url: cli.llm_url.clone(),
+            };
+            if !eval::run_eval(&env, &opts).await? {
+                std::process::exit(1);
+            }
         }
         (None, Some(Command::Run { workflow })) => {
             println!("[F2] workflow {workflow} zatím není implementován")

@@ -260,6 +260,9 @@ impl AgentRuntime {
                     tool_call_id: Some(call.id.clone()),
                     reasoning: None,
                 });
+                if ok && matches!(call.name.as_str(), "write" | "edit") {
+                    stuck.progress();
+                }
                 if let Some(reason) = stuck.observe(call, (!ok).then_some(result.as_str())) {
                     self.emit(session, "agent.stuck", json!({"reason": reason}), true)
                         .await;

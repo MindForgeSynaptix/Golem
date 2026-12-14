@@ -23,6 +23,9 @@ golem-llm.workspace = true
 golem-store.workspace = true
 golem-tools.workspace = true
 golem-types.workspace = true
+regex.workspace = true
+serde.workspace = true
+ulid.workspace = true
 
 [[bin]]
 name = "golem"
