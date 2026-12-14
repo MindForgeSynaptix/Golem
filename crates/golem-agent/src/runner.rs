@@ -92,6 +92,40 @@ impl Session {
         }
     }
 
+    /// Po přerušení běhu: volání nástrojů bez výsledku dostanou výsledek „přerušeno“
+    /// (šablona modelu vyžaduje ke každému tool call odpověď). Vrací počet doplněných.
+    pub fn close_dangling_tool_calls(&mut self) -> usize {
+        let Some(pos) = self
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::Assistant && !m.tool_calls.is_empty())
+        else {
+            return 0;
+        };
+        let answered: Vec<String> = self.messages[pos + 1..]
+            .iter()
+            .filter_map(|m| m.tool_call_id.clone())
+            .collect();
+        let missing: Vec<String> = self.messages[pos]
+            .tool_calls
+            .iter()
+            .map(|c| c.id.clone())
+            .filter(|id| !answered.contains(id))
+            .collect();
+        for id in &missing {
+            self.messages.push(Message {
+                role: Role::Tool,
+                content: vec![ContentPart::Text {
+                    text: "PŘERUŠENO uživatelem – nástroj nedoběhl nebo se nespustil.".into(),
+                }],
+                tool_calls: vec![],
+                tool_call_id: Some(id.clone()),
+                reasoning: None,
+            });
+        }
+        missing.len()
+    }
+
     /// Odhad aktuální velikosti kontextu: poslední změřená + nové zprávy (~3 znaky na token).
     pub fn estimated_tokens(&self) -> u32 {
         let new_chars: usize = self
@@ -414,7 +448,7 @@ impl AgentRuntime {
     /// Komprese historie (docs/03 kap. 5): prostřední část relace nahradí souhrn od modelu
     /// (profil bez přemýšlení, pomocný slot), celý přepis jde do souboru. Při jakékoli chybě
     /// se historie nemění – raději delší kontext než ztracená data.
-    async fn compact(&self, session: &mut Session, cfg: &RunConfig) -> bool {
+    pub async fn compact(&self, session: &mut Session, cfg: &RunConfig) -> bool {
         let lim = &cfg.context;
         let Some(prompt) = &lim.compaction_prompt else {
             return false;
@@ -833,6 +867,43 @@ mod tests {
             completion_tokens: 20,
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn interrupted_calls_get_results() {
+        let mut s = Session::new("sys".into(), ToolContext::new(std::env::temp_dir()));
+        assert_eq!(s.close_dangling_tool_calls(), 0);
+        s.messages.push(Message {
+            role: Role::Assistant,
+            content: vec![],
+            tool_calls: vec![
+                ToolCall {
+                    id: "a".into(),
+                    name: "read".into(),
+                    arguments: json!({}),
+                },
+                ToolCall {
+                    id: "b".into(),
+                    name: "shell".into(),
+                    arguments: json!({}),
+                },
+            ],
+            tool_call_id: None,
+            reasoning: None,
+        });
+        s.messages.push(Message {
+            role: Role::Tool,
+            content: vec![ContentPart::Text { text: "ok".into() }],
+            tool_calls: vec![],
+            tool_call_id: Some("a".into()),
+            reasoning: None,
+        });
+        assert_eq!(s.close_dangling_tool_calls(), 1);
+        assert_eq!(
+            s.messages.last().unwrap().tool_call_id.as_deref(),
+            Some("b")
+        );
+        assert_eq!(s.close_dangling_tool_calls(), 0);
     }
 
     #[tokio::test]

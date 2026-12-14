@@ -51,7 +51,12 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
   relace v SQLite (`sessions`, `messages`) a `golem -p … --resume <id|last>` s uložením/obnovou
   KV slotu – obnova 18K tokenů za 0,7 s, 98 % promptu z cache
   ([eval/reports/F1-context-kv.md](../eval/reports/F1-context-kv.md))
-- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor, supervisor llama-serveru v démonu, TUI (ratatui), nástroje `todo`/`task`/`skill`
+- ✅ TUI (ratatui): stream, karty nástrojů, schvalovací dialog, Esc přerušení, `--resume`, slash
+  příkazy – **akceptační úloha „agent v TUI opraví chybu“ PASS** za 26 s
+  ([eval/reports/F1-tui.md](../eval/reports/F1-tui.md))
+- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor,
+  supervisor llama-serveru v démonu, nástroje `todo`/`task`/`skill`, KV restore změřit pro 40K,
+  golem-bench tool-use ≥ 95 % (sada tool-use zatím malá)
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

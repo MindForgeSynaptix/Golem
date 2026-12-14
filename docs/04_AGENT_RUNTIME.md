@@ -216,7 +216,9 @@ Stejné API používá RSI a eval harness (agent se testuje přes stejné rozhra
 
 **Stav F1 (14. 12. 2026):** funguje `golem -p "úloha" --project <složka> --mode <režim>
 --profile <profil> --max-turns N [--thinking] [--json] [--llm-url URL] [--resume <id|last>]`.
-Po každém běhu se relace uloží (SQLite) i s KV slotem; `--resume` naváže bez přepočtu historie. Běží přímo nad
+Po každém běhu se relace uloží (SQLite) i s KV slotem; `--resume` naváže bez přepočtu historie.
+TUI (F1): `golem [--project DIR] [--resume <id|last>] [--mode …] [--profile …]` – viz
+[eval/reports/F1-tui.md](../eval/reports/F1-tui.md). Běží přímo nad
 llama-serverem (bez démona), eventy relace jdou do `data/golem.db`. Bez terminálu (skript, eval)
 se akce vyžadující schválení zamítají; návratový kód 0 = úloha dokončena. Nástroje: `read`,
 `write`, `edit`, `grep`, `glob`, `shell`; ostatní z katalogu přijdou postupně (F1–F2).

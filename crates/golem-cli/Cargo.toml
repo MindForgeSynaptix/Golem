@@ -20,12 +20,17 @@ golem-agent.workspace = true
 golem-bus.workspace = true
 golem-context.workspace = true
 golem-llm.workspace = true
+golem-policy.workspace = true
 golem-store.workspace = true
 golem-tools.workspace = true
 golem-types.workspace = true
 regex.workspace = true
 serde.workspace = true
 ulid.workspace = true
+futures.workspace = true
+ratatui = "0.30"
+crossterm = { version = "0.29", features = ["event-stream"] }
+unicode-width = "0.2"
 
 [[bin]]
 name = "golem"
