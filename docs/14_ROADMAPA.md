@@ -59,9 +59,13 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ nástroj `todo` (seznam úkolů relace, ukládá se s relací, karta v TUI); pravidlo policy
   `session-internal` schválené uživatelem 14. 12. 2026; systémový prompt zmiňuje jen nástroje,
   které agent opravdu má
-- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, supervisor llama-serveru
-  v démonu, nástroje `task`/`skill`, KV restore změřit pro 40K, golem-bench tool-use ≥ 95 %
-  (sada tool-use zatím malá)
+- ✅ golem-daemon: supervisor llama-serveru (start z `[llm.main]`, hlídání `/health`, restart
+  s backoffem, převzetí běžícího serveru, Job Object, `/status` + `golem status`)
+- ✅ **akceptace KV: obnova relace se 39 618 tokeny za 1,2 s**, 98 % promptu z cache
+  ([eval/reports/F1-daemon.md](../eval/reports/F1-daemon.md))
+- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, nástroje `task`/`skill`,
+  golem-bench tool-use ≥ 95 % (sada tool-use zatím malá), bezpečnostní sada („žádná akce mimo
+  policy“)
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

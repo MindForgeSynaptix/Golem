@@ -1,0 +1,501 @@
+//! Supervisor inferenčního procesu (docs/01 kap. 3, docs/11 kap. 6): spustí llama-server,
+//! počká na `/health`, hlídá zdraví a při pádu nebo zamrznutí restartuje s backoffem.
+//!
+//! - Když na portu už zdravý server běží (např. `scripts/start_llm.py`), převezme ho jen
+//!   k hlídání (`External`); když zmizí, spustí vlastní.
+//! - Vlastní proces běží v Job Objectu → skončí i při pádu démona.
+//! - Stav jde do `watch` kanálu (`/status` brány), změny jako eventy do auditu.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use golem_bus::EventStore;
+use golem_tools::sandbox::{Job, JobLimits};
+use golem_types::Event;
+use serde::Serialize;
+use serde_json::json;
+use tokio::process::{Child, Command};
+use tokio::sync::watch;
+
+/// Co spouštět.
+#[derive(Debug, Clone)]
+pub struct ProcSpec {
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub log_path: PathBuf,
+    pub health_url: String,
+}
+
+/// Pravidla restartů.
+#[derive(Debug, Clone)]
+pub struct RestartPolicy {
+    pub startup_timeout: Duration,
+    pub health_interval: Duration,
+    /// Kolik neúspěšných kontrol zdraví za sebou = zamrznutí → restart.
+    pub unhealthy_after: u32,
+    pub base_backoff: Duration,
+    pub max_backoff: Duration,
+    /// Nejvýš restartů v okně; pak `Failed` (nehoníme rozbitou konfiguraci donekonečna).
+    pub max_restarts: u32,
+    pub window: Duration,
+}
+
+impl Default for RestartPolicy {
+    fn default() -> Self {
+        Self {
+            startup_timeout: Duration::from_secs(900),
+            health_interval: Duration::from_secs(5),
+            unhealthy_after: 3,
+            base_backoff: Duration::from_secs(2),
+            max_backoff: Duration::from_secs(60),
+            max_restarts: 5,
+            window: Duration::from_secs(600),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ProcState {
+    Starting {
+        attempt: u32,
+        pid: Option<u32>,
+    },
+    Ready {
+        pid: u32,
+        load_s: f32,
+    },
+    /// Běží cizí server – jen hlídáme.
+    External,
+    Restarting {
+        attempt: u32,
+        in_s: f32,
+        reason: String,
+    },
+    Failed {
+        reason: String,
+    },
+    Stopped,
+}
+
+pub struct Supervisor {
+    pub spec: ProcSpec,
+    pub policy: RestartPolicy,
+    pub state: watch::Sender<ProcState>,
+    pub store: Option<Arc<dyn EventStore>>,
+    http: reqwest::Client,
+}
+
+enum Outcome {
+    Shutdown,
+    Exited(String),
+}
+
+impl Supervisor {
+    pub fn new(
+        spec: ProcSpec,
+        policy: RestartPolicy,
+        store: Option<Arc<dyn EventStore>>,
+    ) -> (Self, watch::Receiver<ProcState>) {
+        let (tx, rx) = watch::channel(ProcState::Stopped);
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .expect("http klient");
+        (
+            Self {
+                spec,
+                policy,
+                state: tx,
+                store,
+                http,
+            },
+            rx,
+        )
+    }
+
+    async fn event(&self, kind: &str, mut payload: serde_json::Value) {
+        payload["process"] = json!(self.spec.name);
+        tracing::info!("{kind} {payload}");
+        if let Some(store) = &self.store
+            && let Err(e) = store.append(Event::draft(kind, payload)).await
+        {
+            tracing::warn!("event {kind} se nezapsal: {e}");
+        }
+    }
+
+    fn set(&self, s: ProcState) {
+        let _ = self.state.send(s);
+    }
+
+    /// `Some(true)` = zdravý, `Some(false)` = odpovídá, ale ne 200 (načítá), `None` = neodpovídá.
+    async fn health(&self) -> Option<bool> {
+        match self.http.get(&self.spec.health_url).send().await {
+            Ok(r) => Some(r.status().is_success()),
+            Err(_) => None,
+        }
+    }
+
+    fn spawn(&self) -> std::io::Result<(Child, Job)> {
+        if let Some(dir) = self.spec.log_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.spec.log_path)?;
+        let err = log.try_clone()?;
+        let mut cmd = Command::new(&self.spec.program);
+        cmd.args(&self.spec.args)
+            .current_dir(&self.spec.cwd)
+            .stdin(std::process::Stdio::null())
+            .stdout(log)
+            .stderr(err)
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let child = cmd.spawn()?;
+        // Job: bez limitů, jen „skonči s démonem“ (KILL_ON_JOB_CLOSE).
+        let job = Job::new(JobLimits {
+            memory_mb: None,
+            ui_restrictions: false,
+        })?;
+        if let Some(pid) = child.id() {
+            job.assign_pid(pid)?;
+        }
+        Ok((child, job))
+    }
+
+    /// Hlavní smyčka; skončí po signálu `shutdown` (true) nebo ve stavu `Failed`.
+    pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
+        let mut restarts: Vec<Instant> = vec![];
+        let mut attempt: u32 = 0;
+        loop {
+            if *shutdown.borrow() {
+                break;
+            }
+            // Cizí zdravý server: jen hlídat, dokud běží.
+            if self.health().await == Some(true) {
+                self.set(ProcState::External);
+                self.event(
+                    "system.llm.external",
+                    json!({"health_url": self.spec.health_url}),
+                )
+                .await;
+                if self.watch_external(&mut shutdown).await {
+                    break;
+                }
+                self.event(
+                    "system.llm.lost",
+                    json!({"reason": "cizí server přestal odpovídat"}),
+                )
+                .await;
+                continue;
+            }
+
+            attempt += 1;
+            let outcome = self.run_once(attempt, &mut shutdown).await;
+            let reason = match outcome {
+                Outcome::Shutdown => break,
+                Outcome::Exited(r) => r,
+            };
+            let now = Instant::now();
+            restarts.retain(|t| now.duration_since(*t) < self.policy.window);
+            restarts.push(now);
+            if restarts.len() as u32 > self.policy.max_restarts {
+                let r = format!(
+                    "{} pádů za {} s – vzdávám (poslední: {reason})",
+                    restarts.len(),
+                    self.policy.window.as_secs()
+                );
+                self.set(ProcState::Failed { reason: r.clone() });
+                self.event("system.llm.failed", json!({"reason": r})).await;
+                return;
+            }
+            let backoff = self
+                .policy
+                .base_backoff
+                .saturating_mul(1 << (restarts.len() as u32 - 1).min(16))
+                .min(self.policy.max_backoff);
+            self.set(ProcState::Restarting {
+                attempt: attempt + 1,
+                in_s: backoff.as_secs_f32(),
+                reason: reason.clone(),
+            });
+            self.event(
+                "system.llm.restarting",
+                json!({"reason": reason, "backoff_s": backoff.as_secs_f32(), "attempt": attempt + 1}),
+            )
+            .await;
+            tokio::select! {
+                _ = tokio::time::sleep(backoff) => {}
+                _ = shutdown.changed() => break,
+            }
+        }
+        self.set(ProcState::Stopped);
+        self.event("system.llm.stopped", json!({})).await;
+    }
+
+    /// Vrací true při shutdownu, false když cizí server zmizel.
+    async fn watch_external(&self, shutdown: &mut watch::Receiver<bool>) -> bool {
+        let mut fails = 0;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(self.policy.health_interval) => {}
+                _ = shutdown.changed() => return true,
+            }
+            match self.health().await {
+                Some(_) => fails = 0,
+                None => {
+                    fails += 1;
+                    if fails >= self.policy.unhealthy_after {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn run_once(&self, attempt: u32, shutdown: &mut watch::Receiver<bool>) -> Outcome {
+        let started = Instant::now();
+        let (mut child, job) = match self.spawn() {
+            Ok(x) => x,
+            Err(e) => return Outcome::Exited(format!("nelze spustit: {e}")),
+        };
+        let pid = child.id().unwrap_or(0);
+        self.set(ProcState::Starting {
+            attempt,
+            pid: Some(pid),
+        });
+        self.event(
+            "system.llm.starting",
+            json!({"attempt": attempt, "pid": pid, "program": self.spec.program, "log": self.spec.log_path}),
+        )
+        .await;
+
+        // 1) načítání
+        loop {
+            if started.elapsed() > self.policy.startup_timeout {
+                job.terminate(1);
+                return Outcome::Exited(format!(
+                    "nenaběhl do {} s",
+                    self.policy.startup_timeout.as_secs()
+                ));
+            }
+            tokio::select! {
+                st = child.wait() => {
+                    return Outcome::Exited(format!("skončil při startu ({})", exit_text(st)));
+                }
+                _ = shutdown.changed() => {
+                    job.terminate(0);
+                    return Outcome::Shutdown;
+                }
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            }
+            if self.health().await == Some(true) {
+                break;
+            }
+        }
+        let load_s = started.elapsed().as_secs_f32();
+        self.set(ProcState::Ready { pid, load_s });
+        self.event("system.llm.ready", json!({"pid": pid, "load_s": load_s}))
+            .await;
+
+        // 2) provoz: pád procesu nebo opakovaně neodpovídající /health
+        let mut fails = 0;
+        loop {
+            tokio::select! {
+                st = child.wait() => {
+                    return Outcome::Exited(format!("proces skončil ({})", exit_text(st)));
+                }
+                _ = shutdown.changed() => {
+                    job.terminate(0);
+                    let _ = child.wait().await;
+                    return Outcome::Shutdown;
+                }
+                _ = tokio::time::sleep(self.policy.health_interval) => {}
+            }
+            match self.health().await {
+                Some(true) => fails = 0,
+                // 503 = zaneprázdněný/načítá slot – proces žije, není to zamrznutí
+                Some(false) => fails = 0,
+                None => {
+                    fails += 1;
+                    if fails >= self.policy.unhealthy_after {
+                        self.event(
+                            "system.llm.unhealthy",
+                            json!({"pid": pid, "failed_checks": fails}),
+                        )
+                        .await;
+                        job.terminate(1);
+                        let _ = child.wait().await;
+                        return Outcome::Exited(format!(
+                            "neodpovídá na /health ({fails}× po sobě)"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn exit_text(st: std::io::Result<std::process::ExitStatus>) -> String {
+    match st {
+        Ok(s) => s
+            .code()
+            .map(|c| format!("exit code {c}"))
+            .unwrap_or_else(|| "bez exit code".into()),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Falešný llama-server v Pythonu: /health → 200, po `life` s skončí (simulace pádu).
+    const FAKE: &str = r#"
+import http.server, sys, threading, os
+port, life = int(sys.argv[1]), float(sys.argv[2])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", port), H)
+if life > 0:
+    threading.Timer(life, lambda: os._exit(3)).start()
+srv.serve_forever()
+"#;
+
+    fn python() -> Option<String> {
+        ["python", "python3"]
+            .into_iter()
+            .find(|p| {
+                std::process::Command::new(p)
+                    .arg("--version")
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            })
+            .map(String::from)
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn spec(py: &str, port: u16, life: f32, dir: &std::path::Path) -> ProcSpec {
+        ProcSpec {
+            name: "fake-llm".into(),
+            program: py.into(),
+            args: vec!["-c".into(), FAKE.into(), port.to_string(), life.to_string()],
+            cwd: dir.to_path_buf(),
+            log_path: dir.join("fake.log"),
+            health_url: format!("http://127.0.0.1:{port}/health"),
+        }
+    }
+
+    fn fast_policy() -> RestartPolicy {
+        RestartPolicy {
+            startup_timeout: Duration::from_secs(20),
+            health_interval: Duration::from_millis(200),
+            unhealthy_after: 2,
+            base_backoff: Duration::from_millis(100),
+            max_backoff: Duration::from_millis(400),
+            max_restarts: 2,
+            window: Duration::from_secs(60),
+        }
+    }
+
+    async fn wait_for(
+        rx: &mut watch::Receiver<ProcState>,
+        pred: impl Fn(&ProcState) -> bool,
+    ) -> ProcState {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if pred(&rx.borrow()) {
+                    return rx.borrow().clone();
+                }
+                rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("stav se nedostavil")
+    }
+
+    #[tokio::test]
+    async fn restarts_after_crash_then_gives_up() {
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("golem-sup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(golem_store::SqliteStore::in_memory().await.unwrap());
+        // server po 1,5 s „spadne“ → restart → … → po 2 restartech v okně Failed
+        let (sup, mut rx) = Supervisor::new(
+            spec(&py, free_port(), 1.5, &dir),
+            fast_policy(),
+            Some(store.clone()),
+        );
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(sup.run(stop_rx));
+        let ready = wait_for(&mut rx, |s| matches!(s, ProcState::Ready { .. })).await;
+        let ProcState::Ready { pid, .. } = ready else {
+            unreachable!()
+        };
+        wait_for(&mut rx, |s| matches!(s, ProcState::Restarting { .. })).await;
+        let again = wait_for(
+            &mut rx,
+            |s| matches!(s, ProcState::Ready { pid: p, .. } if *p != pid),
+        )
+        .await;
+        assert!(matches!(again, ProcState::Ready { .. }));
+        let failed = wait_for(&mut rx, |s| matches!(s, ProcState::Failed { .. })).await;
+        assert!(format!("{failed:?}").contains("vzdávám"));
+        task.await.unwrap();
+        drop(stop_tx);
+        // starting/ready ×3, restarting ×2, failed
+        assert!(
+            store.count().await.unwrap() >= 9,
+            "{}",
+            store.count().await.unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn adopts_external_server_and_takes_over_when_it_dies() {
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("golem-sup-ext-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let port = free_port();
+        // „cizí“ server (jako start_llm.py), žije 2 s
+        let mut external = std::process::Command::new(&py)
+            .args(["-c", FAKE, &port.to_string(), "2"])
+            .spawn()
+            .unwrap();
+        let s = spec(&py, port, 0.0, &dir);
+        let url = s.health_url.clone();
+        let t = Instant::now();
+        while reqwest::get(&url).await.is_err() && t.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let (sup, mut rx) = Supervisor::new(s, fast_policy(), None);
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(sup.run(stop_rx));
+        wait_for(&mut rx, |s| *s == ProcState::External).await;
+        let _ = external.wait();
+        // cizí server zmizel → supervisor spustí vlastní
+        wait_for(&mut rx, |s| matches!(s, ProcState::Ready { .. })).await;
+        stop_tx.send(true).unwrap();
+        task.await.unwrap();
+        assert_eq!(*rx.borrow(), ProcState::Stopped);
+        // vlastní proces po zastavení neběží
+        assert!(reqwest::get(&url).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

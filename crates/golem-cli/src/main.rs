@@ -389,6 +389,68 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
     Ok(outcome)
 }
 
+/// `golem status`: stav démona (`/status`) a hlavního LLM (`/health`, `/props`).
+async fn status(cli: &Cli) -> anyhow::Result<()> {
+    let env = GolemEnv::load()?;
+    let host = env
+        .get(&["server", "host"])
+        .and_then(|v| v.as_str())
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let port = env
+        .get(&["server", "port"])
+        .and_then(|v| v.as_integer())
+        .unwrap_or(7700);
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?;
+    match http
+        .get(format!("http://{host}:{port}/status"))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => {
+            let v: serde_json::Value = r.json().await?;
+            let llm = &v["llm"];
+            let detail = match llm["state"].as_str().unwrap_or("?") {
+                "ready" => format!(
+                    "běží (PID {}, načtení {:.0} s)",
+                    llm["pid"],
+                    llm["load_s"].as_f64().unwrap_or(0.0)
+                ),
+                "starting" => format!("načítá se (pokus {})", llm["attempt"]),
+                "restarting" => format!(
+                    "restart za {:.0} s – {}",
+                    llm["in_s"].as_f64().unwrap_or(0.0),
+                    llm["reason"].as_str().unwrap_or("")
+                ),
+                "failed" => format!("SELHAL – {}", llm["reason"].as_str().unwrap_or("")),
+                "external" => "běží mimo démona (jen hlídán)".into(),
+                "disabled" => "supervisor vypnutý".into(),
+                other => other.to_string(),
+            };
+            println!(
+                "démon   http://{host}:{port} · verze {} · PID {}",
+                v["daemon"]["version"].as_str().unwrap_or("?"),
+                v["daemon"]["pid"]
+            );
+            println!("LLM     {detail}");
+        }
+        _ => println!("démon   neběží (http://{host}:{port}) – spusť golem-daemon"),
+    }
+    let url = env.llm_url(cli.llm_url.as_deref());
+    let llm = golem_llm::OpenAiClient::new("status", url.clone(), Default::default())?;
+    match llm.slot_info().await {
+        Ok((ctx, slots)) => println!(
+            "model   {url} odpovídá · okno {} · slotů {}",
+            ctx.map(|c| c.to_string()).unwrap_or("?".into()),
+            slots.map(|c| c.to_string()).unwrap_or("?".into())
+        ),
+        Err(_) => println!("model   {url} neodpovídá"),
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -427,9 +489,7 @@ async fn main() -> anyhow::Result<()> {
         (None, Some(Command::Run { workflow })) => {
             println!("[F2] workflow {workflow} zatím není implementován")
         }
-        (None, Some(Command::Status)) => {
-            println!("[F1] status: připoj se k démonu na 127.0.0.1:7700")
-        }
+        (None, Some(Command::Status)) => status(&cli).await?,
         (None, None) => {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 anyhow::bail!(

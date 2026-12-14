@@ -30,6 +30,10 @@ python scripts\smoke_test.py --bench     # + měření prefill/generování
 (cesta v configu) a model z `model/`. Port 7701 nekoliduje s Hermes Local AI (8080–8083).
 Neběží-li současně Hermes s načteným modelem (16 GB RAM nestačí na dva velké modely).
 
+**Po sestavení Rustu (F1):** model spustí a hlídá démon – `cargo build --release`, pak
+`target\release\golem-daemon.exe` (volby `--ctx 32768 --no-mmproj` pro menší RAM; Ctrl+C ukončí
+démona i model). Stav: `golem status`. Agent: `golem` (TUI) nebo `golem -p "úloha"`.
+
 ## 1a. Strata – druhý inferenční backend (F0, A/B benchmark)
 
 Proč a co od ní čekat: [17_STRATA_A_UNSLOTH.md](17_STRATA_A_UNSLOTH.md). Bezpečný postup
