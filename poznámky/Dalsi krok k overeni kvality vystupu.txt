@@ -1,0 +1,37 @@
+Další krok bude podle mě ještě důležitější
+
+Máme teď výkonnostní benchmark.
+
+Další bych udělal kvalitativní benchmark, kde všechny čtyři modely dostanou přesně stejné úlohy:
+
+Reasoning
+matematika/logika
+
+Coding
+oprava Python programu
+
+Coding
+napsání nové funkce
+
+Agentní uvažování
+vícekrokový úkol
+
+Instruction following
+
+Český jazyk
+
+dlouhý kontext
+
+a změříme:
+
+kvalitu odpovědi
++
+čas
++
+tokens/s
++
+RAM
++
+VRAM
+
+Pak teprve zjistíme, jestli má například 1,6 tok/s Qwen3.8 vůbec smysl, nebo jestli ho GPT-OSS/Qwen-Coder kvalitativně doženou při desetkrát vyšší rychlosti. To bude pro výběr skutečného „nejlepšího modelu pro tvůj notebook“ mnohem důležitější než samotná velikost modelu.

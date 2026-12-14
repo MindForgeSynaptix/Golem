@@ -1,0 +1,233 @@
+Pro tvoje zaměření bych doporučil trochu jinou strategii než jednoduše vybrat jeden programovací jazyk.
+
+**Zvolil bych kombinaci Rust + Python + C++/CUDA.** Každý jazyk by měl jinou úlohu. Výsledkem může být velmi výkonný AI software, který dokáže pracovat s lokálními LLM, autonomními agenty, terminálem, soubory i externími nástroji.
+
+Důležitá věc: Python nemusíš zavrhovat jen proto, že chceš maximální výkon. Většina náročných AI výpočtů v Pythonu ve skutečnosti běží v optimalizovaném C++, CUDA nebo jiných nativních knihovnách.
+
+# **1. Doporučená architektura**
+
+## **AI aplikace – technologická architektura**
+
+**Uživatelské rozhraní**
+
+React · TypeScript · Tauri
+
+Desktop, web, ovládání agentů
+
+**Rust – hlavní aplikační jádro**
+
+Tokio · Axum · Serde · SQLx
+
+Paralelismus, bezpečnost, nástroje, API
+
+**Python**
+
+PyTorch · Transformers
+
+AI agenti, modely, experimenty
+
+**C++ / CUDA**
+
+llama.cpp · TensorRT
+
+Inference, GPU optimalizace
+
+**Hardwarová vrstva**
+
+NVIDIA RTX · CUDA · CPU · RAM · NVMe
+
+Tohle je architektura, kterou bych volil pro seriózní AI aplikaci, nikoliv jen jednoduchý chatbot.
+
+## **2. Konkrétní technologický stack**
+
+Toto bych vybral jako základ nového projektu:
+
+| Vrstva            | Technologie                             | Proč                                        |
+| ----------------- | --------------------------------------- | ------------------------------------------- |
+| Hlavní jazyk      | **Rust**                                | Rychlost, bezpečnost, paralelismus          |
+| AI vývoj          | **Python**                              | Největší AI ekosystém                       |
+| GPU výpočty       | **CUDA**                                | NVIDIA akcelerace                           |
+| LLM inference     | **llama.cpp**                           | GGUF, kvantizace, lokální modely            |
+| API server        | **Axum**                                | Rychlé asynchronní API v Rustu              |
+| Asynchronní úlohy | **Tokio**                               | Paralelní zpracování                        |
+| AI knihovny       | **PyTorch + Hugging Face Transformers** | Modely, experimenty, fine-tuning            |
+| Databáze          | **PostgreSQL + pgvector**               | Data, historie, vektorové vyhledávání       |
+| Lokální databáze  | **SQLite**                              | Lehká databáze přímo v aplikaci             |
+| Komunikace agentů | **MCP**                                 | Standardizované propojení nástrojů a agentů |
+| Frontend          | **React + TypeScript**                  | Moderní uživatelské rozhraní                |
+| Desktop aplikace  | **Tauri 2**                             | Nativní desktopové aplikace s Rustem        |
+
+### **Nejdůležitější AI technologie**
+
+[Pytorch Logo Png | Pytorch Logo Vector  - freepng](https://images.openai.com/static-rsc-4/7FZzaDAoZJ_Qon2dGPriaPNGwgU0LrvM8-z2lhsXHTvVkHVWOL2g-TgAtahf4f9ffuJm0jS0e9kfrP_v9Oh-m0e0FfM7GStEXj4z48TADwF5I-oEd8zH1KXl2H4nQ3MtGeqbvmRDYGbaAPoKzkOGl8seNCsv0bh0Rh5ex4kmHp8?purpose=inline)
+
+**PyTorch**
+
+Základ pro vývoj a optimalizaci neuronových sítí, práci s tenzory a trénování modelů. Python bych zde rozhodně zachoval.
+
+[Oficiální stránky](https://pytorch.org/?utm_source=chatgpt.com)
+
+[MTEB Leaderboard - a Hugging Face Space by mteb](https://images.openai.com/static-rsc-4/7gWk-ifaxMvDUAvXO0hC6zoU7a2YPJ7qh1IdZxg72H1qn06UmNIuLBVq1wSorq_I7VouyOXMNZAlvXzhrUyP0umH2qV9t3xesqTCnl5r6bTbhgMTQmZne3kEoYW5NAqd5_X2Sh1hs3W9B-13fZeHyCsI-HjErQ4ieEsx5ltz-pk?purpose=inline)
+
+**Hugging Face Transformers**
+
+Práce s moderními jazykovými modely, tokenizéry, multimodálními modely a trénovacími postupy.
+
+[Dokumentace](https://huggingface.co/docs/transformers?utm_source=chatgpt.com)
+
+[llama-cpp-wasm](https://images.openai.com/static-rsc-4/sdKGivUDmzo7UjwxU8iH7mDpFfLfY7bFMVMNgxCb0m0jnPWX83rd6DUIpGtcigsdXv77prETPiu3Bp7c9M9_ALlYQcTl8nA5r8Lrss6zqzPo2aNCMKQKCIPxqrA0YjIp0utB9oFS5JXHKFffifisyVSDC9tRx8ph70DyHtlffRY?purpose=inline)
+
+**llama.cpp**
+
+Pro tvoje lokální GGUF modely bych ho ponechal jako jednu z hlavních inferenčních technologií. Umí využít CUDA, CPU i různé kvantizace.
+
+[GitHub projektu](https://github.com/ggml-org/llama.cpp?utm_source=chatgpt.com)
+
+[GitHub - huggingface/candle: Minimalist ML framework for Rust](https://images.openai.com/static-rsc-4/hDXOMeh31zuhNLy6X-aLf8fR2VGtp431MeUsyFoa-nJPug4OX5Hv7ZqesuqsY3h7PrVrUT5-nI0Pj2WUaC5fKk4TckrU_t9RDYryWIcf50f663taiY1xijXpVMQfl_jsDd_02p2gf3eCPBaubB7XIXiZ7MhhCwW3fBRM9OtAwpc?purpose=inline)
+
+**Candle**
+
+Rust framework pro ML a inference. Nabízí CUDA backend, práci s tenzory a možnost vytvářet lehké nativní AI aplikace.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+[GitHub projektu](https://github.com/huggingface/candle?utm_source=chatgpt.com)
+
+[GitHub - tracel-ai/burn: Burn is a next generation tensor library and Deep Learning Framework that doesn't compromise on flexibility, efficiency and portability. · GitHub](https://images.openai.com/static-rsc-4/xMaXGB1pFUeP6buD6Y9TSE4dWRRIWOWDOdS_k6Ixj6KQH1AymJFYgDnUhT5ApKMRyDH9UFpZO4hzvlY_KO2zgmCh3WFUvYPdm0jDdITS2mMVYzJ27QcfDy72L5kXWsjOcd_iUAesgONkLIa8WpaXPzAF-NaHQCEjEHkYuDl7Yio?purpose=inline)
+
+**Burn**
+
+Ambiciózní framework pro hluboké učení. Podporuje různé výpočetní backendy včetně CUDA, ROCm, Vulkan a WebGPU.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://docs.rs\&sz=32)
+
+docs.rs+1
+
+
+
+[Oficiální stránky](https://burn.dev/?utm_source=chatgpt.com)
+
+## **3. Rust vs. Python – kde skutečně získáš výkon?**
+
+Tohle je velmi důležité rozlišovat:
+
+| Činnost                      | Výhodnější technologie          |
+| ---------------------------- | ------------------------------- |
+| Obsluha tisíců požadavků     | Rust                            |
+| Správa souborů a procesů     | Rust                            |
+| Paralelní agenti             | Rust                            |
+| Zpracování síťové komunikace | Rust                            |
+| Trénování neuronových sítí   | Python + PyTorch                |
+| GPU inference                | Optimalizovaný inference engine |
+| Vlastní GPU kernel           | CUDA / C++                      |
+| Prototypování AI             | Python                          |
+
+Rust sám o sobě nezrychlí výpočet neuronové sítě na GPU. O rychlosti inference rozhoduje hlavně implementace GPU kernelů, paměťová propustnost, kvantizace a správa KV cache.
+
+Pro profesionální serverové nasazení stojí za pozornost také vLLM. Jeho architektura využívá plánování požadavků, GPU workery a průběžné dávkování.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://docs.vllm.ai\&sz=32)
+
+vLLM+1
+
+
+
+## **4. Autonomní AI agenti a automatizace**
+
+Tohle je oblast, kde bych Rust využil opravdu hodně.
+
+Představ si aplikaci, která dokáže:
+
+- Sama plánovat komplikované úkoly.
+- Spouštět více AI agentů současně.
+- Používat terminál a spouštět příkazy.
+- Vytvářet, upravovat a testovat programové soubory.
+- Pracovat s GitHubem a Git repozitáři.
+- Komunikovat s lokálními LLM.
+- Používat MCP nástroje.
+- Uchovávat dlouhodobou paměť a historii práce.
+
+Pro tuto oblast bych zvážil následující knihovny:
+
+| Technologie | Účel                                       |
+| ----------- | ------------------------------------------ |
+| Tokio       | Asynchronní běh agentů                     |
+| Axum        | API a komunikace                           |
+| Rig         | Framework pro AI aplikace a agenty v Rustu |
+| rmcp        | MCP protokol v Rustu                       |
+| Serde       | Strukturovaná data a JSON                  |
+| SQLx        | Databázové operace                         |
+| tracing     | Diagnostika a sledování agentů             |
+
+Pozor: Rustový ekosystém pro agenty se rychle vyvíjí a některé knihovny jsou méně vyzrálé než jejich Python protějšky. Proto bych důležitou logiku agentů stavěl modulárně a nebyl závislý na jediném frameworku.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://ml-rust.github.io\&sz=32)
+
+ML Rust catalogue+1
+
+
+
+## **5. Jak bych to postavil na tvém hardwaru**
+
+Pro tvoji současnou kombinaci Windows, RTX 4060 a lokálních LLM bych začal takto:
+
+**Vývojové prostředí**
+
+Doporučeno
+
+**Windows 11 + VS Code**
+
+**Rust + Cargo + Python**
+
+**RTX 4060 + CUDA**
+
+**llama.cpp server / Ollama**
+
+**SQLite + později PostgreSQL**
+
+**Princip fungování**
+
+1. Rust řídí aplikaci, procesy, agenty a nástroje.
+2. Lokální llama.cpp poskytuje jazykový model přes API.
+3. Python zajišťuje případné specializované AI operace.
+4. CUDA zajišťuje GPU akceleraci.
+5. React/Tauri poskytuje uživatelské rozhraní.
+
+Tím využiješ svůj současný systém a nemusíš hned přecházet na jiný hardware nebo měnit celý způsob provozování modelů.
+
+## **6. Moje konečné doporučení**
+
+# **Rust + Python**
+
+**Dlouhodobá hlavní kombinace pro tvůj AI vývoj.**
+
+- Rust jako hlavní programovací jazyk.
+- Python jako specializovaný jazyk pro AI a ML.
+- C++/CUDA až při potřebě vlastní optimalizace.
+- TypeScript pro moderní rozhraní.
+
+**Pořadí, v jakém bych se technologie učil:**
+
+1. **Rust – základy až pokročilé programování**
+
+   Ownership, borrowing, async, Tokio, práce s pamětí.
+2. **AI komunikace**
+
+   OpenAI-compatible API, llama.cpp, JSON, streaming.
+3. **Autonomní agenti**
+
+   Tool calling, MCP, paralelní agenti, paměť.
+4. **Python a PyTorch**
+
+   Modely, inference, embeddingy a fine-tuning.
+5. **CUDA a optimalizace**
+
+   Až budeš potřebovat jít za hranice možností existujících inference enginů.
+
+**Ještě jedna důležitá otázka:** Pokud bychom měli vybrat první větší projekt, doporučil bych vytvořit vlastní AI vývojové prostředí podobné kombinaci Claude Code, OpenHands a lokálního autonomního agenta. Rust by řídil celý systém a lokální LLM by fungovaly jako jeho inteligence.
+
+To by byl velmi dobrý projekt, na kterém by ses naučil Rust a zároveň vytvořil něco prakticky využitelného.

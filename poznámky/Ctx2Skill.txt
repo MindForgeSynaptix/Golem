@@ -1,0 +1,81 @@
+**Ctx2Skill** je open-source framework pro umělou inteligenci, který dokáže automaticky vytvářet a zdokonalovat takzvané AI Skills (dovednosti).
+
+Jeho hlavní myšlenka je zajímavá: místo toho, aby AI pouze četla dokumentaci nebo dlouhý kontext, dokáže z něj vytvořit vlastní opakovatelné postupy, které následně používá při řešení úloh.
+
+## **1. Kde stáhnout Ctx2Skill**
+
+[From Context to Skills: Can Language Models Learn from Context Skillfully? | AI Research Paper Details](https://images.openai.com/static-rsc-4/bRL_TOCWIW1kj-n8CWGEQOITSh7HGd0oQr34rCac74zfXtnHns1H70-DsVbHa5pAAZAmDd2N-i7ifosU_9HxwmmivYdj9wMhd0-DsFHhZgv7eRqO9MODdxP7mLwYLbuGGdKjoRGBe5ur3Q9fwmB_YgUZx95peaKCtf3821GtyDU?purpose=inline)
+
+**Ctx2Skill**
+
+Open source · MIT licence
+
+GitHub – zdrojový kód
+
+[Stáhnout Ctx2Skill](https://github.com/S1s-Z/Ctx2Skill?utm_source=chatgpt.com)
+
+Další materiály:
+
+- [Hugging Face – kolekce Ctx2Skill](https://huggingface.co/collections/ssz1111/ctx2skill?utm_source=chatgpt.com)
+- [Vědecká práce a technické vysvětlení](https://arxiv.org/abs/2604.27660?utm_source=chatgpt.com)
+
+## **2. Jak Ctx2Skill funguje?**
+
+Používá systém pěti AI agentů, kteří spolupracují:
+
+| Agent      | Funkce                     |
+| ---------- | -------------------------- |
+| Challenger | Vymýšlí testovací úlohy    |
+| Reasoner   | Pokouší se úlohy řešit     |
+| Judge      | Hodnotí správnost výsledků |
+| Proposer   | Navrhuje nové dovednosti   |
+| Generator  | Vytváří a upravuje Skills  |
+
+[Autodata: An agentic data scientist to create high quality synthetic data | alphaXiv](https://images.openai.com/static-rsc-4/rAUKUrOc-0hYxhv3K-kxwG4VgyyVbIaX52s3UZWrh13SmCbXjE3geuXODM7D9JR-e3g8Awtsvn1eLoHf2yhtWW-YCkbJippuoshX03EfhJJ7Kgs3CqEUOS31Z7IQExbicGFj1N56SlKI95XnFaE3wGObgojktK6OzlZJ3eO2d2c?purpose=inline)
+
+[alphaxiv.org](https://www.alphaxiv.org/overview/2606.25996?utm_source=chatgpt.com)
+
+Princip:
+
+1. AI dostane rozsáhlou dokumentaci nebo jiný kontext.
+2. Vytvoří testovací úlohy.
+3. Jiný agent je řeší.
+4. Systém vyhodnotí chyby a úspěchy.
+5. Vytvoří nové dovednosti.
+6. Opakuje proces a vybírá nejúspěšnější varianty.
+
+Podle publikovaných experimentů se zlepšila úspěšnost řešení úloh například u GPT-5.2 z 18,2 % na 21,4 %.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+## **3. Proč je to zajímavé pro ProjectHermes?**
+
+Tady vidím zajímavé využití.
+
+Ctx2Skill není další jazykový model. Je to systém, který pomáhá vytvářet znalosti a procedurální dovednosti pro jazykové modely.
+
+Například bys mohl mít:
+
+- Skill pro programování v Rustu.
+- Skill pro práci s llama.cpp.
+- Skill pro analýzu neuronových sítí.
+- Skill pro bezpečnostní audit kódu.
+- Skill pro autonomní práci v terminálu.
+
+**Důležité omezení:** Ctx2Skill je experimentální výzkumný framework, nikoliv hotový plugin, který jednoduše nainstaluješ do Hermesu. Vyžaduje Python a OpenAI-kompatibilní API.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+**Moje doporučení:** Stojí za to prozkoumat také projekt Trace2Skill od Alibaba Qwen. Ten jde podobným směrem, ale vytváří a vylepšuje Skills na základě skutečných záznamů vykonávání úloh.
+
+[Trace2Skill – GitHub](https://github.com/Qwen-Applications/Trace2Skill?utm_source=chatgpt.com)
+
+Můžu ti udělat podrobný technický rozbor obou projektů a zjistit, jak je propojit s ProjectHermes a lokálním Qwen modelem přes llama.cpp.

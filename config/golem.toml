@@ -1,0 +1,266 @@
+# GOLEM – hlavní konfigurace
+# Cesty jsou relativní ke kořeni repozitáře (složka "Vlastní Harness").
+# Čte: scripts/start_llm.py, scripts/check_env.py, scripts/smoke_test.py (už teď)
+#      golem-daemon (od F1). Priority přepisů: viz docs/13_DATA_A_API.md kap. 6.
+
+[app]
+name = "GOLEM"
+language = "cs"            # jazyk UI, hlasu a výchozích odpovědí
+data_dir = "data"
+
+[paths]
+llamacpp_dir  = "../ProjectHermes/LocalAI/llamacpp"          # b13141+, CUDA 12.4
+sdcpp_dir     = "../ProjectHermes/LocalAI/imagegen/bin"      # stable-diffusion.cpp (Vulkan)
+sd_models_dir = "../ProjectHermes/LocalAI/imagegen/models"
+models_dir    = "model"
+security_scanner = "../ProjectHermes/LocalAI/model_security_scanner.py"
+
+[server]
+host = "127.0.0.1"
+port = 7700
+auth_token_file = "data/auth.token"
+
+# ---------------------------------------------------------------------------------------------
+# Inferenční backend hlavního modelu (docs/03 kap. 2a, docs/17, ADR-015)
+#   "llama.cpp" – výchozí: vyhrál A/B F0 14. 12. 2026 (agentní tah 4,4 s vs 8,4 s na Stratě, eval/reports/F0-backend-ab.md)
+#   "strata"    – nainstalovaná a funkční; na 16 GB RAM čte 40–47 % expertů z disku. Znovu změřit při 32 GB RAM.
+# Pomocné modely (embeddings, rerank) a gramatikou vynucený JSON běží vždy na llama.cpp.
+# ---------------------------------------------------------------------------------------------
+[inference]
+backend = "llama.cpp"
+
+# ---------------------------------------------------------------------------------------------
+# LLM – hlavní model (Qwen4-35B-A3B UD-Q2_K_XL + vision). Vysvětlení voleb: docs/03 kap. 3
+# ---------------------------------------------------------------------------------------------
+[llm.main]
+enabled  = true
+alias    = "golem-main"
+model    = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+mmproj   = "model/mmproj-F16.gguf"
+host     = "127.0.0.1"
+port     = 7701
+ctx_size = 131072
+parallel = 2               # slot 0 hlavní agent, slot 1 subagent/pomocné úlohy (ověřit benchmarkem F0)
+kv_unified = true
+threads  = 8
+threads_batch = 8
+batch_size  = 2048
+ubatch_size = 1024         # MoE s experty v RAM: větší ubatch = rychlejší prefill
+flash_attn  = "on"
+cache_type_k = "q8_0"
+cache_type_v = "q8_0"
+fit = "on"
+fit_target_mib = 1024      # rezerva VRAM
+load_mode = "mmap"
+lazy_mode = "auto"
+jinja = true
+reasoning = "auto"
+reasoning_budget = 2048
+cache_reuse = 256
+slot_save_path = "data/kv-slots"
+n_predict = 24576          # strop jedné odpovědi (proti zacyklení)
+dry_multiplier = 0.0       # DRY vypnuto: trestal opisování cest ze zadání
+metrics = true
+webui = false
+sleep_idle_seconds = -1    # -1 = neuspávat (uspávání řídí GPU arbiter)
+extra_args = []            # např. ["--spec-type", "ngram-mod"] po benchmarku
+
+# Volitelný LoRA adaptér (načte se, ale nepoužije; sílu určuje každý požadavek):
+# lora = [{ path = "model/Q2/Qwen4-35B-A3B-hierophant-UD-Q2_K_XL.gguf", scale = 1.03 }]
+# Pozor: na tomto HW zpomalí generování zhruba na polovinu.
+lora = []
+
+# Profily vzorkování/uvažování (posílají se v každém požadavku – přepnutí nic nenačítá).
+# chat_template_kwargs odpovídají šabloně Qwen4: enable_thinking (bool),
+# reasoning_effort ∈ {xhigh, high, low, off}, preserve_thinking (bool).
+# VŽDY posílat OBA přepínače konzistentně: llama-server s --reasoning auto sám doplní
+# enable_thinking=true, takže samotné reasoning_effort="off" skončí chybou šablony
+# (ověřeno smoke_test.py 12. 12. 2026).
+[llm.profiles.think]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+chat_template_kwargs = { enable_thinking = true, reasoning_effort = "high" }
+
+[llm.profiles.think-deep]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0.0
+presence_penalty = 0.0
+chat_template_kwargs = { enable_thinking = true, reasoning_effort = "xhigh" }
+
+[llm.profiles.fast]
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+min_p = 0.0
+presence_penalty = 1.5
+chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+
+[llm.profiles.precise]
+temperature = 0.3
+top_p = 0.9
+top_k = 20
+min_p = 0.05
+presence_penalty = 0.0
+chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+
+[llm.profiles.voice]
+temperature = 0.7
+top_p = 0.8
+top_k = 20
+min_p = 0.0
+presence_penalty = 1.5
+max_tokens = 300
+chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+
+# Backend B: Strata (https://github.com/Niko1221/Strata, MIT). Instaluje se jejím instalátorem
+# (docs/15 kap. 1a) – GOLEM ji jen spouští a řídí přes `strata launch`. Volby ověřit `strata launch --help`.
+[llm.strata]
+cli = "strata"                   # na PATH po instalaci
+family = "qwen4-35b-a3b"
+model = "Compact"                # Compact (11,49 GB) | Balanced | Ultra | UD-IQ3_XXS | GSQ-RCO-IQ2_S …
+model_path = ""                  # vlastní soubory (jen buildy, které Strata zná; náš UD-Q2_K_XL ne)
+data_dir = "C:/Users/Martin/Strata/models"   # kam Strata stahuje modely (instalace 14. 12. 2026)
+context = "128k"
+parallel = 2
+vision = "off"                   # Compact v3 zatím obrázky neumí (Strata 0.2.31); u buildů s vision dát "cpu"
+effort = "high"                  # výchozí úroveň přemýšlení; požadavky ji přepisují
+port = 7701                      # stejný port jako llama.cpp – běží vždy jen jeden hlavní backend
+vram_elastic = true              # povolí POST /v1/vram pro GPU arbiter (opt-in, NVIDIA)
+deterministic = false            # true jen pro eval/RSI běhy (~3 % pomalejší)
+extra_args = []
+
+[llm.embed]                # F3 – stáhnout model, pak enabled = true
+enabled = false
+model = "model/embed/multilingual-e5-small-q8_0.gguf"
+port = 7702
+args = ["--embedding", "--pooling", "mean", "--n-gpu-layers", "0", "--ctx-size", "8192"]
+
+[llm.rerank]               # F3
+enabled = false
+model = "model/rerank/bge-reranker-v2-m3-Q4_K_M.gguf"
+port = 7703
+args = ["--rerank", "--n-gpu-layers", "0", "--ctx-size", "8192"]
+sleep_idle_seconds = 300
+
+# Volitelné cloud backendy (klíče ve Windows Credential Manager, služba "golem", účet = name)
+[[llm.cloud]]
+name = "openrouter"
+enabled = false
+base_url = "https://openrouter.ai/api/v1"
+roles = ["judge", "teacher", "fallback"]
+daily_budget_usd = 2.0
+
+[[llm.cloud]]
+name = "anthropic"
+enabled = false
+base_url = "https://api.anthropic.com"
+roles = ["judge", "teacher"]
+daily_budget_usd = 2.0
+
+# ---------------------------------------------------------------------------------------------
+[context]
+system_prompt_max_tokens = 1500
+tool_schemas_max_tokens  = 3000
+skills_index_max_tokens  = 1000
+instructions_max_tokens  = 2000
+memories_max_tokens      = 1500
+tool_result_inline_max_tokens = 2000   # větší výstup → blob + náhled
+compact_at_ratio   = 0.75
+compact_target_tokens = 2000
+compact_profile    = "fast"            # komprese bez přemýšlení (lekce z Hermesu)
+rolling_summary    = true              # průběžné shrnutí na pozadí (slot 1)
+instruction_files  = ["GOLEM.md", "AGENTS.md", "CLAUDE.md"]
+
+[agent]
+default_persona = "golem"
+default_profile = "think"
+max_turns = 80
+parallel_readonly_tools = true
+stuck_same_error = 3
+stuck_same_call  = 4
+subagent_max_concurrent = 2            # = počet slotů llama-serveru
+agents_dirs = ["config/agents"]
+
+[permissions]
+default_mode = "ask"                   # ask | accept-edits | plan | auto | sandbox-yolo
+policy_files = ["config/policy/default.toml"]
+approval_timeout_s = 600
+
+[memory]
+enabled = true
+inject_k_min = 3
+inject_k_max = 7
+candidates_ann = 50
+candidates_bm25 = 50
+spread_hops = 2
+spread_decay = 0.5
+actr_decay_d = 0.5
+weights = { similarity = 1.0, importance = 0.6, scope = 0.4, valence = 0.3 }
+dedup_threshold = 0.92
+consolidation_cron = "0 3 * * *"       # 3:00 každou noc (když PC běží a je nečinné)
+
+[skills]
+dirs = ["skills"]
+external_dirs = ["../ProjectHermes/shared_skills"]
+generated_dir = "data/skills-generated"
+auto_approve_generated = false
+
+[ctx2skill]
+iterations = 6
+tasks_per_iteration = 16
+replay_buffer = 64
+
+[evolve]                               # RSI – kritéria přijetí jsou v config/policy/evolve-gate.toml (nezměnitelné)
+enabled = false
+schedule_cron = "0 1 * * *"
+max_evaluations_per_night = 40
+auto_promote_levels = ["R1", "R2", "R3"]
+
+[trainer]
+backend = "unsloth-core"               # unsloth-core (python/trainer, Apache-2.0) | unsloth-studio (externí aplikace přes MCP, AGPL – nic nekopírujeme)
+retrain_drafter_after_finetune = true  # po fine-tunu přetrénovat MTP drafter, jinak zmizí spekulativní zrychlení
+early_stopping = true                  # ponechat váhy nejlepšího vyhodnocení
+local_enabled = true
+remote_workers = []                    # [{ name = "runpod-a100", url = "https://…", token_account = "golem-runpod" }]
+default_preset = "qlora-small-local"
+
+[gpu]
+vram_total_mib = 8188
+# Pořadí uvolňování VRAM pro média/trénink (ADR-017): elastická expert cache (jen Strata) → vision na CPU
+# → uložit KV sloty a uspat LLM → vypnout LLM
+release_order = ["vram_elastic", "vision_cpu", "kv_save_sleep", "stop"]
+keep_warm_idle_s = 0                   # >0 = uvolnit model po N s nečinnosti (běžící stream se nepřeruší)
+reserve_mib = 512
+lease_timeout_s = 900
+
+[voice]
+enabled = false                        # F4
+stt = "parakeet-tdt-0.6b-v3"
+stt_fallback = "whisper-large-v3-turbo"
+tts_cs = "piper-cs_CZ"
+tts_en = "kokoro-82m"
+wake_word = "golem"
+push_to_talk = "Ctrl+Alt+Space"
+barge_in = true
+
+[media]
+image_backend = "sd-server"
+image_port = 7710
+image_default_model = "sd_xl_turbo_1.0_q8_0.gguf"
+media_worker_port = 7720
+
+[connectors.telegram]
+enabled = false
+token_account = "golem-telegram"
+allowed_user_ids = []
+policy_profile = "public-bot"
+
+[backup]
+enabled = true
+cron = "30 2 * * *"
+keep_days = 14

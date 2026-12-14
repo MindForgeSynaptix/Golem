@@ -1,0 +1,19 @@
+id = "coding-fix/fifo-pnl"
+family = "coding-fix"
+split = "dev"
+difficulty = 3
+timeout_s = 1200
+max_turns = 40
+profile = "think"
+prompt_file = "fifo-pnl.prompt.md"     # původní zadání z ProjectHermes/LocalAI/benychmark ukoly
+fixture = "fixtures/fifo-pnl"          # workspace/ dostane agent, tests_hidden/ přidá runner až po dokončení
+extra_instruction = "Oprav soubor pnl.py ve svém pracovním adresáři."
+
+[verifier]
+kind = "command"
+command = "python tests_hidden/test_pnl.py"
+env = { PYTHONPATH = "." }
+pass_if = "exit_code == 0"
+
+[metrics]
+record = ["time", "tokens_in", "tokens_out", "tok_s", "prefill_s", "ram_peak", "vram_peak", "tool_errors", "turns"]

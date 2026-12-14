@@ -1,0 +1,11 @@
+id = "reasoning/conditional-probability"
+family = "reasoning"
+split = "dev"
+difficulty = 3
+timeout_s = 300
+profile = "think"
+prompt_file = "conditional-probability.prompt.md"
+
+[verifier]
+kind = "regex"
+pattern = '(?s)\b1\s*/\s*3\b.*33[.,]3'

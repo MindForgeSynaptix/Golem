@@ -1,0 +1,13 @@
+[package]
+name = "golem-skills"
+description = "Skill registry (Agent Skills standard), Ctx2Skill, Trace2Skill."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+golem-types.workspace = true
+serde.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true

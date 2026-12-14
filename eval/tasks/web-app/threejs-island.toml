@@ -1,0 +1,18 @@
+id = "web-app/threejs-island"
+family = "web-app"
+split = "dev"
+difficulty = 5
+timeout_s = 3600
+max_turns = 80
+profile = "think"
+prompt_file = "threejs-island.prompt.md"   # původní zadání z benchmarku (cestu výstupu runner přepíše na sandbox)
+extra_instruction = "Výsledný soubor ulož jako index.html v pracovním adresáři."
+
+[verifier]
+kind = "composite"
+parts = [
+  { kind = "file_exists", path = "index.html" },
+  { kind = "browser", script = "${eval}/verifiers/webcheck_headless.py", checks = ["no_console_errors", "canvas_present", "fps>=20", "animated"] },
+  { kind = "judge", rubric_file = "${eval}/verifiers/rubric_threejs_island.md", vision = true },
+]
+pass_if = "parts[0] && parts[1] && score(parts[2]) >= 0.6"

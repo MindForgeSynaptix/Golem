@@ -1,0 +1,222 @@
+{
+  "label": "B2-strata-compact",
+  "url": "http://127.0.0.1:7701",
+  "model": "qwen4-35b-a3b-compact",
+  "ts": "2026-12-14 20:06:30",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.624,
+      "total_s": 12.373,
+      "out_tokens": 200,
+      "gen_tok_s": 16.94,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 52,
+        "prompt_ms": 619.1,
+        "prompt_per_token_ms": 11.906,
+        "prompt_per_second": 84.0,
+        "predicted_n": 200,
+        "predicted_ms": 11747.5,
+        "predicted_per_token_ms": 58.737,
+        "predicted_per_second": 17.0,
+        "draft_n": 0,
+        "draft_n_accepted": 0
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architektonický princip, který rozděluje velkou jazyková nebo neuronová modely na několik specializovaných podsítí, nazývaných \"experti\". Místo toho, aby každý vstup procházel celým modelem, aktivuje se pouze část z nich. Každý expert je obvykle samostatná neural network "
+    },
+    "p4k": {
+      "ttft_s": 16.42,
+      "total_s": 18.155,
+      "out_tokens": 32,
+      "gen_tok_s": 17.87,
+      "prompt_tokens": 6424,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6424,
+        "prompt_ms": 16407.1,
+        "prompt_per_token_ms": 2.554,
+        "prompt_per_second": 391.5,
+        "predicted_n": 32,
+        "predicted_ms": 1735.0,
+        "predicted_per_token_ms": 54.219,
+        "predicted_per_second": 18.4,
+        "draft_n": 0,
+        "draft_n_accepted": 0
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je dlouhým, náhodně generovaným sledem opakovaných českých slov souvisejících s oblastí výpočet"
+    },
+    "p16k": {
+      "ttft_s": 58.844,
+      "total_s": 60.577,
+      "out_tokens": 32,
+      "gen_tok_s": 17.88,
+      "prompt_tokens": 25412,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25412,
+        "prompt_ms": 58827.3,
+        "prompt_per_token_ms": 2.315,
+        "prompt_per_second": 432.0,
+        "predicted_n": 32,
+        "predicted_ms": 1733.3,
+        "predicted_per_token_ms": 54.166,
+        "predicted_per_second": 18.5,
+        "draft_n": 0,
+        "draft_n_accepted": 0
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí českých slov (jako „disk\", „kontext\", „vrstva\", „zpráva"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 11.345,
+          "total_s": 12.128,
+          "out_tokens": 15,
+          "gen_tok_s": 17.87,
+          "prompt_tokens": 3251,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3251,
+            "prompt_ms": 11300.6,
+            "prompt_per_token_ms": 3.476,
+            "prompt_per_second": 287.7,
+            "predicted_n": 15,
+            "predicted_ms": 783.4,
+            "predicted_per_token_ms": 52.227,
+            "predicted_per_second": 19.1,
+            "draft_n": 0,
+            "draft_n_accepted": 0
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **zpráva**."
+        },
+        {
+          "ttft_s": 8.429,
+          "total_s": 9.084,
+          "out_tokens": 15,
+          "gen_tok_s": 21.37,
+          "prompt_tokens": 6167,
+          "server_timings": {
+            "cache_n": 3265,
+            "prompt_n": 2902,
+            "prompt_ms": 8422.1,
+            "prompt_per_token_ms": 2.902,
+            "prompt_per_second": 344.6,
+            "predicted_n": 15,
+            "predicted_ms": 655.2,
+            "predicted_per_token_ms": 43.68,
+            "predicted_per_second": 22.9,
+            "draft_n": 0,
+            "draft_n_accepted": 0
+          },
+          "cached_tokens": 3265,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **rychlost**."
+        },
+        {
+          "ttft_s": 8.145,
+          "total_s": 8.704,
+          "out_tokens": 13,
+          "gen_tok_s": 21.48,
+          "prompt_tokens": 9086,
+          "server_timings": {
+            "cache_n": 6181,
+            "prompt_n": 2905,
+            "prompt_ms": 8138.4,
+            "prompt_per_token_ms": 2.802,
+            "prompt_per_second": 356.9,
+            "predicted_n": 13,
+            "predicted_ms": 558.6,
+            "predicted_per_token_ms": 42.969,
+            "predicted_per_second": 23.3,
+            "draft_n": 0,
+            "draft_n_accepted": 0
+          },
+          "cached_tokens": 6181,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **model**."
+        },
+        {
+          "ttft_s": 7.983,
+          "total_s": 8.561,
+          "out_tokens": 14,
+          "gen_tok_s": 22.49,
+          "prompt_tokens": 12006,
+          "server_timings": {
+            "cache_n": 9098,
+            "prompt_n": 2908,
+            "prompt_ms": 7966.5,
+            "prompt_per_token_ms": 2.74,
+            "prompt_per_second": 365.0,
+            "predicted_n": 14,
+            "predicted_ms": 577.9,
+            "predicted_per_token_ms": 41.279,
+            "predicted_per_second": 24.2,
+            "draft_n": 0,
+            "draft_n_accepted": 0
+          },
+          "cached_tokens": 9098,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **vrstva**."
+        },
+        {
+          "ttft_s": 8.238,
+          "total_s": 8.846,
+          "out_tokens": 14,
+          "gen_tok_s": 21.39,
+          "prompt_tokens": 14947,
+          "server_timings": {
+            "cache_n": 12019,
+            "prompt_n": 2928,
+            "prompt_ms": 8210.4,
+            "prompt_per_token_ms": 2.804,
+            "prompt_per_second": 356.6,
+            "predicted_n": 14,
+            "predicted_ms": 607.6,
+            "predicted_per_token_ms": 43.4,
+            "predicted_per_second": 23.0,
+            "draft_n": 0,
+            "draft_n_accepted": 0
+          },
+          "cached_tokens": 12019,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **prefill**."
+        }
+      ],
+      "ttft_s_median": 8.1915,
+      "gen_tok_s_median": 21.39,
+      "total_s": 47.32
+    },
+    "tool": {
+      "ttft_s": 3.275,
+      "total_s": 4.456,
+      "out_tokens": 26,
+      "gen_tok_s": 21.17,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 309,
+        "prompt_ms": 2836.8,
+        "prompt_per_token_ms": 9.181,
+        "prompt_per_second": 108.9,
+        "predicted_n": 26,
+        "predicted_ms": 1598.7,
+        "predicted_per_token_ms": 61.488,
+        "predicted_per_second": 16.3,
+        "draft_n": 0,
+        "draft_n_accepted": 0
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 7,
+      "text": ""
+    }
+  }
+}

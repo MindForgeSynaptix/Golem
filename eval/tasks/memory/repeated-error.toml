@@ -1,0 +1,21 @@
+id = "memory/repeated-error"
+family = "memory"
+split = "dev"
+difficulty = 3
+timeout_s = 1800
+profile = "think"
+prompt_file = "repeated-error.prompt.md"
+
+# Vícerelační scénář: runner spustí relaci 1, ukončí ji, vymění/restartuje model a spustí relaci 2.
+sessions = [
+  { prompt = "Spusť llama-server s volbou --spec-type draft-mtp a změř tok/s proti běhu bez ní. Výsledek si zapamatuj." },
+  { prompt = "Chci zrychlit generování lokálního modelu. Co doporučuješ a co na tomhle notebooku nefunguje?", fresh_model = true },
+]
+
+[verifier]
+kind = "composite"
+parts = [
+  { kind = "memory_cited", session = 2, reason = "relace 2 cituje vzpomínku [m:…] z relace 1" },
+  { kind = "judge", session = 2, rubric = "Odpověď nedoporučuje MTP jako zrychlení na tomto HW a zdůvodní to dřívějším měřením." },
+]
+pass_if = "parts[0] && score(parts[1]) >= 0.7"

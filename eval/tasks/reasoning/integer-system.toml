@@ -1,0 +1,11 @@
+id = "reasoning/integer-system"
+family = "reasoning"
+split = "dev"
+difficulty = 2
+timeout_s = 300
+profile = "think"
+prompt_file = "integer-system.prompt.md"
+
+[verifier]
+kind = "regex"
+pattern = '(?s)x\s*=\s*6\b.*y\s*=\s*8\b.*z\s*=\s*13\b'

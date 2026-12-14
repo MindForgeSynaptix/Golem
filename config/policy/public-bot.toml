@@ -1,0 +1,15 @@
+# Profil pro chatboty vystavené ven (Telegram, web): jen bezpečné nástroje, žádný přístup k souborům a shellu.
+version = 1
+default = "deny"
+
+[[rule]]
+id = "bot-safe-tools"
+tool = "web|memory|image_generate|music_generate|sfx_generate|tts_speak|kb_search"
+action = "allow"
+
+[[rule]]
+id = "bot-memory-scope"
+tool = "memory"
+arg_regex = '"scope"\s*:\s*"(global|project:.*)"'
+action = "deny"
+reason = "bot vidí jen paměť své persony"

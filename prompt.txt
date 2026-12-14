@@ -1,0 +1,9 @@
+Ve složce C:\Users\Martin\Desktop\vibe coding\Vlastní Harness
+Vytvoř kompletní návod,blueprint a podklady, prostě kompletní přípravu pro náš vlastní pokročilý harnes. Navrhni harnes agenta který bude rychlý a výkonný. chci využít nejvýkonější a nejmodernější technlogie a programovací jazyky. V té samé složce máš složku poznámkami s informacemi a odkazy ale zbytek si musíš dohledat nebo použít vlastní znalosti. jako strukturu programu použij poznámku Moderní AI program STRUKTURA a pokud bude ještě prostor k vylepšení tak ji vylepši.
+
+Implementuj základní funkce dnešních harnes agentů jako jsou například ovládání hlasem,projekty, coding, kontext, generování obrázků, genrování zvuků a hudby, agenti, subagenti,chatboti, atd prostě vše co umí dnešní nejlepší harnesy plus pokročilé funkce níže. seznam funkcí a veškeré poznámky nalezneš také v C:\Users\Martin\Desktop\vibe coding\Vlastní Harness\poznámky
+Implementace Pokročilích funkcí: implemenmtuj Rekurzivní sebezlepšování(RSI), dlouhodobou  neuromorfní kognitivní paměť (NCM), Ctx2Skill, Manuální a i autonomní Trenažér(pro trainng modelu,dotrénování,finetuning atd)
+
+Jako základní model použijeme Qwen4-35B-A3B-UD-Q2_K_XL který jsem už připravil do složky model i s projektorem. 
+ve složce C:\Users\Martin\Desktop\vibe coding\ProjectHermes\LocalAI jsou užitečné scripty a nástroje a je tam i generátor obrázků a vše kolem něj takže pokud budeš chtít můžeš použít vše ve složce. Najdeš tam třeba i skilly které by se mohli hodit.
+

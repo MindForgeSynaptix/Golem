@@ -1,0 +1,11 @@
+[package]
+name = "golem-server"
+description = "HTTP/WS/SSE brána (axum), OpenAI-kompatibilní /v1, MCP server /mcp."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true

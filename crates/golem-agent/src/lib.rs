@@ -1,0 +1,146 @@
+//! Agentní runtime (docs/04): definice agentů, smyčka, subagenti, detektor zacyklení.
+//! Smyčka (F1): ContextEngine → LlmBackend (stream) → oprava tool calls → hooky → Policy → Tool → event.
+
+use golem_types::{PermissionMode, ToolCall};
+use serde::Deserialize;
+use std::collections::HashMap;
+
+/// Frontmatter `config/agents/*.md` (kompatibilní s Claude Code, `schemas/agent.schema.json`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct AgentDefinition {
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default = "default_profile")]
+    pub profile: String,
+    #[serde(default = "default_isolation")]
+    pub isolation: Isolation,
+    #[serde(default = "default_max_turns")]
+    pub max_turns: u32,
+    #[serde(default)]
+    pub memory_scope: Option<String>,
+    /// Tělo Markdownu za frontmatterem = systémový prompt agenta (doplní loader).
+    #[serde(skip)]
+    pub prompt: String,
+}
+
+fn default_profile() -> String {
+    "think".into()
+}
+fn default_isolation() -> Isolation {
+    Isolation::Context
+}
+fn default_max_turns() -> u32 {
+    40
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Isolation {
+    Context,
+    Worktree,
+    Sandbox,
+}
+
+/// Rozdělí `---\nYAML\n---\ntělo`. YAML parsuje loader (serde_yaml/yaml-rust2 ve F1).
+pub fn split_frontmatter(src: &str) -> Option<(&str, &str)> {
+    let rest = src.strip_prefix("---")?;
+    let end = rest.find("\n---")?;
+    let yaml = rest[..end].trim_start_matches(['\r', '\n']);
+    let body = rest[end + 4..].trim_start_matches(['\r', '\n']);
+    Some((yaml, body))
+}
+
+/// Proč smyčka skončila.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopReason {
+    Completed,
+    UserCancelled,
+    MaxTurns,
+    Budget,
+    Stuck(String),
+    Error(String),
+}
+
+/// Detektor zacyklení (lekce z profilu Astra): stejná chyba N×, stejné volání M× → stop + reflexe.
+#[derive(Debug)]
+pub struct StuckDetector {
+    same_error_limit: u32,
+    same_call_limit: u32,
+    errors: HashMap<String, u32>,
+    calls: HashMap<String, u32>,
+}
+
+impl StuckDetector {
+    pub fn new(same_error_limit: u32, same_call_limit: u32) -> Self {
+        Self {
+            same_error_limit,
+            same_call_limit,
+            errors: HashMap::new(),
+            calls: HashMap::new(),
+        }
+    }
+
+    /// Zaznamená volání; vrací `Some(důvod)`, pokud je agent zaseknutý.
+    pub fn observe(&mut self, call: &ToolCall, error: Option<&str>) -> Option<String> {
+        let key = format!("{}:{}", call.name, call.arguments);
+        let n = self.calls.entry(key).or_insert(0);
+        *n += 1;
+        if *n >= self.same_call_limit {
+            return Some(format!(
+                "nástroj {} volán {}× se stejnými argumenty",
+                call.name, n
+            ));
+        }
+        if let Some(e) = error {
+            let short: String = e.chars().take(200).collect();
+            let m = self.errors.entry(short).or_insert(0);
+            *m += 1;
+            if *m >= self.same_error_limit {
+                return Some(format!(
+                    "stejná chyba {}×: {}",
+                    m,
+                    e.chars().take(120).collect::<String>()
+                ));
+            }
+        }
+        None
+    }
+}
+
+/// Konfigurace běhu jednoho agenta.
+#[derive(Debug, Clone)]
+pub struct RunConfig {
+    pub mode: PermissionMode,
+    pub max_turns: u32,
+    pub profile: String,
+    pub parallel_readonly_tools: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frontmatter_split() {
+        let src = "---\nname: coder\ndescription: x\n---\nJsi Coder.";
+        let (yaml, body) = split_frontmatter(src).unwrap();
+        assert!(yaml.starts_with("name: coder"));
+        assert_eq!(body, "Jsi Coder.");
+    }
+
+    #[test]
+    fn stuck_on_repeated_call() {
+        let mut d = StuckDetector::new(3, 4);
+        let call = ToolCall {
+            id: "1".into(),
+            name: "read".into(),
+            arguments: serde_json::json!({"path": "a"}),
+        };
+        for _ in 0..3 {
+            assert!(d.observe(&call, None).is_none());
+        }
+        assert!(d.observe(&call, None).is_some());
+    }
+}

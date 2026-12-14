@@ -1,0 +1,50 @@
+//! MCP (docs/02, ADR-004). F2: klient i server přes `rmcp` 3.x (spec 2026-07-28, kompatibilní
+//! s 2025-11-25), transporty stdio a streamable HTTP. Python workery GOLEMu jsou MCP servery.
+//! Konfigurace serverů: `config/mcp.json` (formát `mcpServers` jako Claude Code / Cursor).
+
+use serde::Deserialize;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct McpServerConfig {
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    #[serde(default = "enabled_default")]
+    pub enabled: bool,
+}
+
+fn enabled_default() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct McpConfig {
+    #[serde(rename = "mcpServers")]
+    pub servers: HashMap<String, McpServerConfig>,
+}
+
+impl McpConfig {
+    pub fn from_json(src: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(src)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_mcp_json_parses() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../config/mcp.json"
+        ))
+        .unwrap();
+        let cfg = McpConfig::from_json(&src).unwrap();
+        assert!(cfg.servers.contains_key("golem-media"));
+    }
+}

@@ -1,0 +1,107 @@
+# Architektonická rozhodnutí (ADR)
+
+Formát: kontext → rozhodnutí → alternativy → důsledky. Při změně rozhodnutí nový ADR, starý
+označit „nahrazeno“.
+
+## ADR-001 Rust jádro + Python workery
+- **Kontext:** poznámka STRUKTURA doporučuje Rust jádro, poznámka „do hloubky“ Python backend.
+- **Rozhodnutí:** jádro (agent, nástroje, paměť, policy, server) v Rustu; Python jen jako
+  workery pro ML (trénink, hudba, SFX) přes MCP.
+- **Alternativy:** Python backend (FastAPI) – rychlejší start vývoje, ale GIL, vyšší RAM,
+  slabší izolace; TypeScript backend – horší pro systémové věci.
+- **Důsledky:** delší F1, ale nízká latence a RAM; ML zůstává v nejlepším ekosystému.
+
+## ADR-002 Embedded úložiště
+- **Rozhodnutí:** SQLite (WAL) + LanceDB + blob store + git.
+- **Alternativy:** PostgreSQL+pgvector, Neo4j, Qdrant, Redis, Temporal (poznámka „do hloubky“);
+  SurrealDB (graf+vektor+FTS v jednom, embedded, licence BSL).
+- **Důsledky:** nulová správa serverů, malá RAM. Graf řešíme tabulkami + `petgraph` v RAM.
+  `golem-store` traity umožní později Postgres/SurrealDB adaptér.
+
+## ADR-003 Inference jako samostatné procesy
+- **Rozhodnutí:** llama-server / sd-server jako child procesy řízené supervisorem.
+- **Alternativy:** linkovat llama.cpp do Rustu (`llama-cpp-2` crate) – nižší režie, ale pád
+  enginu = pád jádra a upgrade = rebuild.
+- **Důsledky:** izolace, upgrade výměnou binárky (stávající flow `novy_model.py`), HTTP režie
+  je proti generování zanedbatelná.
+
+## ADR-004 MCP jako jednotný protokol nástrojů
+- **Rozhodnutí:** externí nástroje i Python workery přes MCP (`rmcp` 3.x, spec 2026-07-28).
+- **Důsledky:** jeden model oprávnění a auditu; workery lze spouštět lokálně i vzdáleně.
+
+## ADR-005 Standardní formáty (Agent Skills, agenti jako Markdown, AGENTS.md)
+- **Rozhodnutí:** kompatibilita s Claude Code / shared_skills.
+- **Důsledky:** sdílení skillů mezi GOLEMem, Hermesem a Claude Code bez konverze.
+
+## ADR-006 Event sourcing
+- **Rozhodnutí:** append-only event log s hash řetězem jako zdroj pravdy; tabulky jsou projekce.
+- **Důsledky:** audit, replay, větvení relací, Trace2Skill a datasety „zadarmo“; nutná
+  disciplína ve verzování schémat eventů.
+
+## ADR-007 Tauri 2 + React místo Electronu
+- **Důsledky:** ~10× menší instalátor, výrazně méně RAM; WebView2 na Windows je součástí OS.
+
+## ADR-008 WASM pluginy
+- **Rozhodnutí:** pluginy a uživatelské hooky jako WASM komponenty (wasmtime).
+- **Alternativy:** nativní DLL (nebezpečné), Python pluginy (pomalé, bez sandboxu).
+
+## ADR-009 Prefix-stabilní kontext a perzistentní KV
+- **Kontext:** naměřený prefill ~182 tok/s (43K tokenů = 236 s).
+- **Rozhodnutí:** neměnný prefix, dynamika na konci, slot na relaci, `--slot-save-path`,
+  štíhlé prompty, výsledky nástrojů do blobů.
+- **Důsledky:** omezení pro funkce, které by chtěly měnit systémový prompt za běhu (řeší se
+  připojením „systémové poznámky“ na konec).
+
+## ADR-010 GPU arbiter s exkluzivními leasy
+- **Kontext:** 8 GB VRAM.
+- **Důsledky:** média a trénink čekají ve frontě; LLM se uspává a obnovuje z KV slotu.
+
+## ADR-011 Trénink 35B na cloudu, malé modely lokálně
+- **Kontext:** Qwen4 LoRA s experty 42–84 GB VRAM (Unsloth).
+- **Důsledky:** vzdálený worker je součást F7; lokálně specialisté ≤ 4B.
+
+## ADR-012 Vlastní NCM
+- **Kontext:** BioCortex NCM nemá veřejné API ani kód.
+- **Rozhodnutí:** vlastní implementace principů (asociace, 2. řád, konsolidace, malý počet
+  vkládaných vzpomínek) + jejich metriky.
+
+## ADR-013 Ohraničené RSI
+- **Rozhodnutí:** RSI R1–R3 automaticky po gate, R4–R6 se schválením; kritéria přijetí,
+  holdout a bezpečnostní jádro mimo dosah RSI.
+
+## ADR-014 Bez povinného Dockeru/WSL
+- **Kontext:** na stroji nejsou; RAM je vzácná.
+- **Rozhodnutí:** sandbox přes Job Objects / AppContainer / WASM; Docker/WSL2 jako volitelný backend.
+
+## ADR-015 Vyměnitelný inferenční backend: llama.cpp + Strata (14. 12. 2026)
+- **Kontext:** Strata 0.2.31 podporuje Qwen4-35B-A3B a na GPU ≥ 11 GB je výrazně rychlejší než llama.cpp
+  (adaptivní expert cache, prefill ~4 500 tok/s na RTX 4070, MTP). Na 8 GB VRAM + 16 GB RAM to nikdo
+  nezměřil a Strata nemá LoRA, embeddings, rerank ani gramatiku.
+- **Rozhodnutí:** `golem-llm` má backendy se schopnostmi (`BackendCaps`); hlavní model běží na tom, který
+  vyhraje A/B benchmark F0; llama.cpp zůstává pro pomocné modely, gramatiku a LoRA. Strata se řídí jako
+  externí proces (`strata launch`), nekopíruje se ani neforkuje. Upřesňuje ADR-003.
+- **Alternativy:** zůstat jen u llama.cpp (jistota, pomalejší); fork Straty (neudržitelné tempo vydání).
+- **Důsledky:** dvě sady parametrů a testů; smoke test a golem-bench musí běžet proti oběma.
+- **Výsledek A/B (14. 12. 2026):** výchozí zůstává llama.cpp – na 16 GB RAM je Strata v agentním tahu ~1,9×
+  pomalejší (40–47 % expertů z disku). Strata zůstává nainstalovaná jako druhý backend; opakovat při 32 GB RAM.
+
+## ADR-016 Unsloth: Core v trenažéru, Studio jen jako inspirace a volitelná aplikace (14. 12. 2026)
+- **Kontext:** Unsloth Core je Apache-2.0, Unsloth Studio/Desktop (kompletní harness s tréninkem v UI) je AGPL-3.0.
+- **Rozhodnutí:** `python/trainer` používá Unsloth Core; ze Studia přebíráme principy (drafter retrain,
+  early stopping, multi-LoRA, REAP, decision modely, Data Recipes, samoléčení tool calls, KV swap,
+  @skill zmínky, připnuté instrukce, přepis při kompresi). Žádný kód ze `studio/`. Volitelný adaptér
+  `trainer.backend = "unsloth-studio"` řídí nainstalovanou aplikaci přes její MCP/API.
+- **Důsledky:** GOLEM zůstává licenčně čistý; plnou funkčnost trenažéru stavíme sami nad Core.
+
+## ADR-017 GPU arbiter: nejdřív elastická VRAM, pak uspání (14. 12. 2026)
+- **Rozhodnutí:** pořadí uvolňování VRAM: elastická expert cache (Strata `POST /v1/vram`) → vision na CPU
+  → uložit KV sloty a uspat LLM → vypnout LLM. Návrat opačně. Volitelný keep-warm TTL.
+- **Důsledky:** generování obrázků nemusí zastavit chat; s llama.cpp platí původní ADR-010.
+
+## ADR-018 Soubory modelu: menší páteř + sdílená PLE tabulka (14. 12. 2026; upřesněno týž den)
+- **Kontext:** na 16 GB RAM rozhoduje o rychlosti, kolik expertů se vejde do RAM/VRAM. Naše PLE tabulka
+  (`…-00002-of-00002.gguf`, SHA-256 `419b9385…`) je přesně ta, kterou pinují Strata i Unsloth Studio.
+- **Rozhodnutí:** kandidáti Strata Compact (11,49 GB), ISTA GSQ-RCO-IQ2_S (13,39 GB) vedle současného
+  UD-Q2_K_XL (16,2 GB); PLE tabulka se nestahuje znovu (hardlink / `--model-path`). Volba podle F0.
+- **Upřesnění po instalaci:** Strata UD-Q2_K_XL neumí a buildy `.strata` mají vlastní PLE tabulku (Compact v3 =
+  15,3 GB + 11,5 GB). Naši tabulku znovu použije jen GGUF build Unsloth (UD-IQ3_XXS 17,2 GB).

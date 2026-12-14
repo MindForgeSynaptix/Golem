@@ -1,0 +1,57 @@
+# GOLEM – Rust workspace (jádro). Kostra z přípravné fáze: rozhraní a datové typy podle docs/.
+# Ověření: `cargo check --workspace`, `cargo test --workspace` (rustc 1.100.1, 14. 12. 2026).
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"   # sqlx 0.9
+publish = false
+
+[workspace.dependencies]
+# interní
+golem-types   = { path = "crates/golem-types" }
+golem-bus     = { path = "crates/golem-bus" }
+golem-store   = { path = "crates/golem-store" }
+golem-llm     = { path = "crates/golem-llm" }
+golem-context = { path = "crates/golem-context" }
+golem-agent   = { path = "crates/golem-agent" }
+golem-tools   = { path = "crates/golem-tools" }
+golem-mcp     = { path = "crates/golem-mcp" }
+golem-memory  = { path = "crates/golem-memory" }
+golem-skills  = { path = "crates/golem-skills" }
+golem-evolve  = { path = "crates/golem-evolve" }
+golem-trainer = { path = "crates/golem-trainer" }
+golem-media   = { path = "crates/golem-media" }
+golem-policy  = { path = "crates/golem-policy" }
+golem-gpu     = { path = "crates/golem-gpu" }
+golem-plugins = { path = "crates/golem-plugins" }
+golem-server  = { path = "crates/golem-server" }
+
+# externí – jen to, co kód skutečně používá; další (lancedb, rmcp, wasmtime, ratatui,
+# chromiumoxide, sherpa-onnx, …) se přidají ve fázi, která je potřebuje (docs/02_TECH_STACK.md)
+tokio       = { version = "1", features = ["full"] }
+serde       = { version = "1", features = ["derive"] }
+serde_json  = { version = "1", features = ["float_roundtrip"] }  # přesné čísla → stabilní hash eventů
+toml        = "0.9"
+thiserror   = "2"
+anyhow      = "1"
+async-trait = "0.1"
+futures     = "0.3"
+tracing     = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+blake3      = "1"
+ulid        = { version = "1", features = ["serde"] }
+chrono      = { version = "0.4", features = ["serde"] }
+axum        = "0.8"
+clap        = { version = "4", features = ["derive"] }
+sqlx        = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+reqwest     = { version = "0.13", features = ["stream", "json"] }
+bytes       = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

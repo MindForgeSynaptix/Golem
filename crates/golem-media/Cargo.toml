@@ -1,0 +1,12 @@
+[package]
+name = "golem-media"
+description = "Hlas (STT/TTS/VAD/KWS), obrázky, zvuk, hudba – klienti enginů a workerů."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+golem-types.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true

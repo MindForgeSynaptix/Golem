@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/event.schema.json",
+  "title": "GOLEM event (append-only log)",
+  "type": "object",
+  "required": ["seq", "id", "ts", "kind", "payload", "hash"],
+  "properties": {
+    "seq": {"type": "integer", "minimum": 1, "description": "monotónní pořadí v logu"},
+    "id": {"type": "string", "description": "ULID"},
+    "ts": {"type": "string", "format": "date-time"},
+    "session_id": {"type": ["string", "null"]},
+    "agent_id": {"type": ["string", "null"], "description": "main | subagent id"},
+    "kind": {
+      "type": "string",
+      "pattern": "^(session|message|tool|agent|memory|skill|model|gpu|media|train|evolve|system)\\.[a-z_.]+$"
+    },
+    "payload": {"type": "object"},
+    "schema_version": {"type": "integer", "default": 1},
+    "prev_hash": {"type": ["string", "null"], "pattern": "^b3:[0-9a-f]{64}$"},
+    "hash": {"type": "string", "pattern": "^b3:[0-9a-f]{64}$", "description": "BLAKE3(prev_hash || kanonický JSON bez hash)"}
+  },
+  "additionalProperties": false
+}
