@@ -1,0 +1,28 @@
+[project]
+name = "golem-trainer"
+version = "0.1.0"
+description = "Trenažér GOLEMu – MCP server pro trénink (Unsloth/TRL/PEFT), docs/09"
+requires-python = ">=3.12,<3.14"
+dependencies = ["mcp>=1.0"]
+
+[project.optional-dependencies]
+ml = [
+  "torch",
+  "unsloth",
+  "transformers>=5.18",
+  "trl",
+  "peft",
+  "datasets",
+  "bitsandbytes",
+  "accelerate",
+  "optuna",
+  "gguf>=0.17",
+  "datasketch",
+]
+
+[project.scripts]
+golem-trainer-mcp = "golem_trainer.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

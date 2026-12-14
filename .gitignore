@@ -1,0 +1,21 @@
+# runtime data GOLEMu
+/data/
+# modely a jejich metadata – místní úložiště, ne zdrojový kód (velké soubory, cizí licence)
+/model/
+*.gguf
+*.safetensors
+# Rust
+/target/
+# Python
+.venv/
+__pycache__/
+*.pyc
+/python/ctx2skill_ref/upstream/
+# UI
+node_modules/
+/apps/desktop/dist/
+# tajné údaje
+.env
+.env.*
+*.pem
+*.key

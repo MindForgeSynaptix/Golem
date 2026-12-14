@@ -1,0 +1,17 @@
+id = "tool-use/read-edit"
+family = "tool-use"
+split = "dev"
+difficulty = 1
+timeout_s = 300
+max_turns = 8
+profile = "precise"
+prompt_file = "read-edit.prompt.md"
+fixture = "fixtures/read-edit"
+
+[verifier]
+kind = "command"
+command = 'python "${eval}/verifiers/check_read_edit.py" config.ini'   # uvozovky: cesta obsahuje mezery
+pass_if = "exit_code == 0"
+
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

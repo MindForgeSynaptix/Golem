@@ -1,0 +1,33 @@
+﻿Název,Stručný popis,Odkaz,Oblast
+Magenta RealTime 3,"Lokální audio‑to‑audio model pro živý hudební doprovod; průběžně reaguje na harmonii, rytmus a styl hry.",https://magenta.withgoogle.com/mrt3,Audio / hudba
+Neural Deformable Optimizer (NeDO),Výzkumný systém pro optimalizaci a simulaci deformovatelných objektů pomocí neuronových metod.,https://zhoujingyu.com/nedo/,3D / simulace
+Nano Banana 3,"Multimodální model Google pro generování a přesné úpravy obrázků, včetně lokálních editací a práce s vrstvami.",https://deepmind.google/models/model-cards/nano-banana-3/,Obraz / generování
+USD Craft V2,"Převádí fotografie běžných objektů na parametrické, fyzikálně typované 3D modely ve formátu USD připravené pro simulaci.",https://nvlabs.github.io/USDCraft/v2/,3D / simulace
+AlphaFold Kinome,Model předpovídající interakce kináz s proteiny a buněčné signální dráhy; navazuje na AlphaFold 3.,https://deepmind.google/blog/alphafold-kinome-mapping-the-internal-wiring-of-the-cell/,Biologie / AI
+MFlashKV,"Infrastrukturní modul pro přesun a ukládání bloků KV cache na NVMe SSD, čímž snižuje nároky na HBM při dlouhém kontextu.",https://www.minimax.io/blog/mflashkv-open,LLM / inference
+MiniMax Sparse Attention 2 (MSA2),Řídká attention architektura pro dlouhý kontext; vybírá relevantní bloky KV a optimalizuje trénování i inferenci.,https://github.com/MiniMax-AI/MSA,LLM / architektura
+GPT-6.3 Astra,"Vlajkový reasoning model OpenAI pro komplexní programování, výzkum, vizuální práci a agentní úlohy.",https://openai.com/index/introducing-gpt-6-3-astra/,LLM / agenti
+Vidu Stream,Stránka produktu/modelu pro streamované generování videa; přesné technické parametry ověř na oficiální stránce.,https://www.vidu.com/vidu-stream,Video AI
+HappyWan,"Multimodální generátor a editor videí z textu, obrázků a referenčních médií; zaměřený na delší klipy a konzistenci scén.",https://www.happywan.com/,Video AI
+Game-Anything,"Agentní platforma, která převádí témata a znalosti do interaktivních herních prostředí pro učení a procvičování.",https://github.com/HKUDS/Game-Anything,AI agenti / hry
+SenseNova Realita,"Model pro real-time generování audiovizuálního projevu digitální postavy, včetně řeči, pohybu a synchronizace rtů.",https://github.com/OpenSenseNova/SenseNova-Realita,Video / digitální lidé
+ACE Music V1 Flash,Nástroj/model pro rychlé generování hudby pomocí AI; stránka projektu uvádí variantu Flash.,https://acemusic.ai/acemusic-v1-flash/,Audio / hudba
+Nanbeige4.3-3B,Kompaktní 3B jazykový model pro generování textu a konverzaci; dostupný jako open-weight model na Hugging Face.,https://huggingface.co/Nanbeige/Nanbeige4.3-3B,LLM / open weights
+Gemini Transcribe 1 a Transcribe Live 1,"Modely převodu řeči na text: Transcribe 1 pro dlouhé nahrávky a dávkové zpracování, Live 1 pro živý streaming.",https://deepmind.google/models/gemini-audio/ai-transcription/,Audio / transkripce
+MuscleMan,Původní odkaz na konkrétní příspěvek byl v zadání zkrácen; zde je profil autora příspěvku. Konkrétní robotickou demonstraci ověř na profilu.,https://x.com/OptimusMXS,Robotika
+Engine AI humanoid robot,Původní odkaz na konkrétní příspěvek byl v zadání zkrácen; zde je profil autora příspěvku. Konkrétní demonstraci ověř na profilu.,https://x.com/SmokeAwayyy,Robotika
+Unitree Robot Skills,"Původní GitHub odkaz byl zkrácen; zde je organizace Unitree Robotics, kde lze dohledat příslušný repozitář.",https://github.com/unitreerobotics,Robotika / software
+Levent – matematický výsledek,Původní URL byla zkrácena; zde je osobní akademická stránka na University of Waterloo. Konkrétní výsledek ověř na stránce.,https://www.math.uwaterloo.ca/~mrubin/,Matematika
+Formal Papers (Google DeepMind),"Otevřená kolekce formálních, strojově ověřovaných formalizací matematických a informatických prací v Lean 4.",https://github.com/google-deepmind/formal-papers,Matematika / formální důkazy
+HY-Math,Výzkumný projekt Tencent zaměřený na matematické uvažování a schopnosti AI modelů.,https://hy.tencent.ai/research/hymath,LLM / matematika
+Ref Renderer,Výzkumný renderer/projekt pro referenčně řízené vykreslování; přesné funkce a požadavky jsou popsány na projektové stránce.,https://aawangas.github.io/ref-renderer/,3D / rendering
+Kandinsky World Model 1.5,Původní GitHub URL byla zkrácena; zde je organizace Kandinsky Lab. Konkrétní repozitář World Model 1.5 ověř v jejích projektech.,https://github.com/kandinskylab,World models
+Theta,"Základní model neuronových sítí, který se učí přímo z vah jiných modelů; zkoumá reprezentaci a práci s parametry neuronových sítí.",https://weightspacelabs.ai/theta/,Meta-learning / AI výzkum
+Ideogram 4.6 Dev,Open-weight model pro generování a přesné vícekrokové úpravy obrázků; podporuje referenční obrázky a lokální běh.,https://ideogram.ai/models/4.6-dev/,Obraz / open weights
+GeoStitch,Projekt zaměřený na spojování geografických/ prostorových dat či obrazů; konkrétní workflow a výstupy ověř na stránce projektu.,https://geostitch.github.io/,Geodata / 3D
+Claude Duet,"Samostatná agentní aplikace Anthropic pro práci na úkolech na pozadí, organizaci práce a provádění vícekrokových činností.",https://claude.com/resources/articles/claude-duet,AI agenti
+Muse Ember 1.1,"Malý a nákladově efektivní multimodální model Meta pro vysoký objem agentních úloh, dílčí programování, volání nástrojů a extrakci dokumentů.",https://dev.meta.ai/models/muse-ember,LLM / agenti
+SOV-Omni-1-Mini,Odkaz na konkrétní model v zadání byl zkrácen; zde je profil Salesforce na Hugging Face. Vyhledej v něm SOV-Omni-1-Mini.,https://huggingface.co/salesforce,Multimodální AI
+CodeV,Výzkumný projekt/model zaměřený na programování a generování či porozumění kódu.,https://codev-project.github.io/,Programování
+FLUX 3.1 Video,Model/technologie Black Forest Labs pro generování videa; odkaz vede na oficiální oznámení.,https://bfl.ai/blog/flux-3-1-video,Video AI
+"Generate, Track, Match","Projekt počítačového vidění propojující generování, sledování objektů a párování odpovídajících prvků.",https://generate-track-match.github.io/,Počítačové vidění

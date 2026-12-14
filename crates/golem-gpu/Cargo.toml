@@ -1,0 +1,11 @@
+[package]
+name = "golem-gpu"
+description = "GPU/VRAM arbiter s exkluzivními leasy, monitoring (NVML ve F4)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+thiserror.workspace = true

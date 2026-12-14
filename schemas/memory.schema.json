@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/memory.schema.json",
+  "title": "NCM – uzel, hrana a kandidáti (export JSONL: jeden objekt na řádek s polem record)",
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["record", "id", "kind", "scope", "content", "created_at"],
+      "properties": {
+        "record": {"const": "node"},
+        "id": {"type": "string"},
+        "kind": {"enum": ["working", "episodic", "semantic", "procedural", "preference", "entity", "reflection"]},
+        "scope": {"type": "string", "pattern": "^(global|user|project:.+|persona:.+|agent:.+)$"},
+        "content": {"type": "string"},
+        "summary": {"type": "string"},
+        "entities": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+        "importance": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "strength": {"type": "number"},
+        "valence": {"enum": ["success", "failure", "failure_fixed", "neutral"]},
+        "pinned": {"type": "boolean"},
+        "status": {"enum": ["active", "superseded", "archived"]},
+        "created_at": {"type": "string", "format": "date-time"},
+        "valid_from": {"type": ["string", "null"], "format": "date-time"},
+        "valid_to": {"type": ["string", "null"], "format": "date-time"},
+        "embedding_model": {"type": "string"},
+        "provenance": {
+          "type": "object",
+          "properties": {
+            "source_event_ids": {"type": "array", "items": {"type": "string"}},
+            "session_id": {"type": "string"},
+            "tool": {"type": "string"},
+            "url": {"type": "string"},
+            "model": {"type": "string"},
+            "author": {"enum": ["user", "agent", "import", "consolidation"]}
+          }
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["record", "src", "dst", "kind", "weight"],
+      "properties": {
+        "record": {"const": "edge"},
+        "src": {"type": "string"},
+        "dst": {"type": "string"},
+        "kind": {"enum": ["temporal_next", "causal", "semantic", "coactivation", "derived_from", "contradicts", "supersedes", "part_of", "about", "solved_by", "caused_error"]},
+        "weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "created_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "candidates": {
+      "description": "výstup prompts/memory/extract.md (vynucen gramatikou)",
+      "type": "object",
+      "required": ["candidates"],
+      "properties": {
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "content", "importance", "valence", "confidence"],
+            "properties": {
+              "kind": {"enum": ["episodic", "semantic", "procedural", "preference", "entity"]},
+              "content": {"type": "string"},
+              "entities": {"type": "array", "items": {"type": "string"}},
+              "importance": {"type": "number", "minimum": 0, "maximum": 1},
+              "valence": {"enum": ["success", "failure", "failure_fixed", "neutral"]},
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/edge"}]
+}

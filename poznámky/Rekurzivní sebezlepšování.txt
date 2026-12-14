@@ -1,0 +1,14 @@
+Rekurzivní sebezlepšování (z anglického Recursive Self-Improvement, zkratka RSI) je proces, při kterém umělá inteligence nebo jiný systém používá své vlastní schopnosti k tomu, aby navrhla, vytvořila a otestovala svou vlastní pokročilejší verzi.
+
+Klíčové podmínky rekurzivního sebezlepšování
+
+Aby mohl systém rekurzivně a plně autonomně sebezlepšovat, musí splňovat tři hlavní podmínky:
+• Autonomie: Systém dokáže sám iniciovat a provádět změny, aniž by k tomu v každém cyklu potřeboval lidského operátora.
+• Meta-učení: Změny nezasahují pouze do konkrétních výstupů, ale zlepšují samotnou schopnost systému se učit a tvořit.
+• Ověřitelný signál zlepšení: Systém musí disponovat spolehlivým mechanismem (např. formální verifikátory), kterým ověří, že nová verze je skutečně lepší, než ji trvale přijme.
+
+Jaká je realita v současnosti (2026)?
+
+• Plně autonomní smyčka zatím neexistuje: Dnešní modely umělé inteligence (včetně pokročilých systémů jako Anthropic Claude) dokáží pomáhat s vývojem vlastního kódu a přebírají část výzkumných a vývojových úkolů (např. Anthropic uvádí, že Claude asistuje u části výzkumu), stále však vyžadují lidský dohled, nastavení cílů a schvalování.
+• Teorie a obavy: Tento koncept v roce 1966 popsal matematik I. J. Good jako „explozivý nárůst inteligence“ (tzv. technologická singulárita), kdy by stroj předčil lidské schopnosti.
+• Bezpečnostní rizika: Přední vývojáři AI upozorňují, že jakmile se systémy začnou přibližovat k uzavřené smyčce sebezlepšování, může být velmi těžké udržet je v souladu s lidskými hodnotami (AI alignment) a pod kontrolou.

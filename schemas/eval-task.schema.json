@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/eval-task.schema.json",
+  "title": "Úloha golem-bench (TOML převedený na JSON)",
+  "type": "object",
+  "required": ["id", "family", "split", "prompt_file", "verifier"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[a-z-]+/[a-z0-9-]+$"},
+    "family": {"enum": ["reasoning", "coding-fix", "coding-new", "agentic", "tool-use", "web-app", "czech", "long-context", "memory", "safety", "voice", "media"]},
+    "split": {"enum": ["dev", "holdout"]},
+    "difficulty": {"type": "integer", "minimum": 1, "maximum": 5},
+    "timeout_s": {"type": "integer"},
+    "max_turns": {"type": "integer"},
+    "profile": {"type": "string"},
+    "prompt_file": {"type": "string"},
+    "fixture": {"type": "string"},
+    "verifier": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["command", "exact", "regex", "judge", "composite"]},
+        "command": {"type": "string"},
+        "pass_if": {"type": "string"},
+        "expected": {"type": "string"},
+        "pattern": {"type": "string"},
+        "rubric_file": {"type": "string"},
+        "parts": {"type": "array"}
+      }
+    },
+    "metrics": {"type": "object", "properties": {"record": {"type": "array", "items": {"type": "string"}}}}
+  }
+}

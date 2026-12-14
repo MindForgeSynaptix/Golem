@@ -1,0 +1,17 @@
+[project]
+name = "golem-media"
+version = "0.1.0"
+description = "Media worker GOLEMu – MCP server pro hudbu (ACE-Step 1.5) a zvukové efekty (Stable Audio), docs/10"
+requires-python = ">=3.12,<3.14"
+dependencies = ["mcp>=1.0", "soundfile"]
+
+[project.optional-dependencies]
+ml = ["torch", "torchaudio", "stable-audio-tools"]
+# ACE-Step 1.5 se instaluje z jeho repozitáře podle README (github.com/ACE-Step/ACE-Step-1.5)
+
+[project.scripts]
+golem-media-mcp = "golem_media.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,20 @@
+{
+  "$comment": "MCP servery pro GOLEM (formát kompatibilní s Claude Code / Cursor). Python workery GOLEMu jsou také MCP servery – spouští je supervisor podle [media]/[trainer] v golem.toml, sem patří externí servery. Každý server musí mít v policy povolené nástroje.",
+  "mcpServers": {
+    "filesystem-docs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/user/Desktop/vibe coding/Vlastní Harness/docs"],
+      "enabled": false
+    },
+    "golem-media": {
+      "command": "uv",
+      "args": ["run", "--project", "python", "--package", "golem-media", "golem-media-mcp"],
+      "enabled": false
+    },
+    "golem-trainer": {
+      "command": "uv",
+      "args": ["run", "--project", "python", "--package", "golem-trainer", "golem-trainer-mcp"],
+      "enabled": false
+    }
+  }
+}

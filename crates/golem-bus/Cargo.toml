@@ -1,0 +1,15 @@
+[package]
+name = "golem-bus"
+description = "Event bus (tokio broadcast) a event store s hash řetězem (event sourcing)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+golem-types.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true

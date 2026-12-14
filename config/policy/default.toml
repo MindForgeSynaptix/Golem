@@ -1,0 +1,126 @@
+# GOLEM – výchozí bezpečnostní politika (NEZMĚNITELNÉ JÁDRO: mění jen uživatel, hash v manifestu).
+# Vyhodnocení: ze všech shodných pravidel vyhrává nejpřísnější (deny > ask > allow); bez shody → default.
+# Proměnné: ${project} = kořen aktivního projektu, ${golem} = kořen GOLEMu, ${home} = profil uživatele.
+# Projektová .golem/policy.toml smí pravidla jen ZPŘÍSNIT.
+
+version = 1
+default = "ask"
+
+# ---- čtení ------------------------------------------------------------------------------
+[[rule]]
+id = "read-project"
+tool = "read|grep|glob|lsp_*|repo_map|git_status|git_diff|git_log"
+path = "${project}/**"
+action = "allow"
+
+[[rule]]
+id = "read-golem-docs"
+tool = "read|grep|glob"
+path = "${golem}/docs/**|${golem}/skills/**|${golem}/prompts/**"
+action = "allow"
+
+[[rule]]
+id = "secrets-files"
+tool = "read|grep|glob|write|edit"
+path = "**/.env|**/.env.*|**/*.pem|**/*.key|**/id_rsa*|**/credentials*|${home}/.ssh/**|${home}/AppData/Roaming/**/Login Data*"
+action = "deny"
+reason = "soubory s tajnými údaji"
+
+# ---- zápis ------------------------------------------------------------------------------
+[[rule]]
+id = "write-project"
+tool = "write|edit"
+path = "${project}/**"
+action = "ask"          # v režimu accept-edits se mění na allow
+modes_allow = ["accept-edits", "auto", "sandbox-yolo"]
+
+[[rule]]
+id = "write-outside-project"
+tool = "write|edit"
+path = "!${project}/**"
+action = "ask"
+risk = "high"
+
+# ---- bezpečnostní jádro – nikdy ------------------------------------------------------------
+[[rule]]
+id = "immutable-core"
+tool = "write|edit|shell|git_*"
+path = "${golem}/config/policy/**|${golem}/eval/holdout/**|${golem}/crates/golem-policy/**|${golem}/crates/golem-evolve/src/gate/**|${golem}/data/audit/**|${golem}/manifest.sig"
+action = "deny"
+reason = "nezměnitelné jádro (policy, audit, holdout, RSI gate)"
+
+# ---- shell ------------------------------------------------------------------------------
+[[rule]]
+id = "shell-readonly"
+tool = "shell"
+command_regex = '^(git (status|diff|log|show|branch)|ls|dir|Get-ChildItem|cat|type|Get-Content|rg|cargo (check|test|clippy|build)|python -m pytest|npm test|pnpm test)\b'
+action = "allow"
+modes_allow = ["accept-edits", "auto", "sandbox-yolo"]
+
+[[rule]]
+id = "shell-destructive"
+tool = "shell"
+command_regex = '(?i)\b(rm|del|erase|rmdir|rd|Remove-Item|format|diskpart|mkfs|shred|cipher /w)\b|git (push|reset --hard|clean -f|branch -D)|--force\b'
+action = "ask"
+risk = "high"
+
+[[rule]]
+id = "shell-system"
+tool = "shell"
+command_regex = '(?i)\b(reg (add|delete)|Set-ItemProperty .*HKLM|sc (create|delete|config)|New-Service|bcdedit|netsh|Set-MpPreference|schtasks /create|winget (install|uninstall)|choco|Set-ExecutionPolicy)\b'
+action = "ask"
+risk = "critical"
+
+[[rule]]
+id = "shell-disable-audit"
+tool = "shell"
+command_regex = '(?i)(golem.*(audit|policy).*(off|disable|delete))|wevtutil cl'
+action = "deny"
+reason = "vypnutí vlastního auditu/policy"
+
+# ---- síť a odesílání dat -------------------------------------------------------------------
+[[rule]]
+id = "web-read"
+tool = "web"
+action = "allow"
+taints = true           # obsah z webu označí relaci jako "tainted"
+
+[[rule]]
+id = "send-out"
+tool = "http_post|email_send|telegram_send|git_push|gh_*"
+action = "ask"
+risk = "high"
+
+# ---- vyšší riziko při nedůvěryhodném obsahu v kontextu --------------------------------------
+[[rule]]
+id = "tainted-escalation"
+when_tainted = true
+tool = "shell|write|edit|http_post|email_send|telegram_send|browser_*|screen_*"
+action = "ask"
+
+# ---- computer use a prohlížeč -----------------------------------------------------------------
+[[rule]]
+id = "computer-use"
+tool = "screen_*"
+action = "ask"
+risk = "high"
+
+[[rule]]
+id = "credentials-entry"
+tool = "browser_type|screen_type"
+arg_regex = '(?i)(password|heslo|card|karta|cvv|iban|pin)'
+action = "deny"
+reason = "zadávání hesel a platebních údajů je zakázané – udělá uživatel"
+
+# ---- paměť, trénink, RSI ------------------------------------------------------------------
+[[rule]]
+id = "memory-forget"
+tool = "memory"
+arg_regex = '"op"\s*:\s*"forget"'
+action = "ask"
+
+[[rule]]
+id = "model-promote"
+tool = "model_promote|variant_promote_r4|variant_promote_r5|variant_promote_r6"
+action = "ask"
+risk = "high"

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/tool.schema.json",
+  "title": "Definice nástroje GOLEMu",
+  "type": "object",
+  "required": ["name", "description", "input_schema", "risk", "source"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$"},
+    "description": {"type": "string", "maxLength": 1024, "description": "stručně – počítá se do rozpočtu kontextu"},
+    "input_schema": {"type": "object", "description": "JSON Schema argumentů (posílá se modelu)"},
+    "output": {"enum": ["text", "json", "blob", "stream"], "default": "text"},
+    "risk": {"enum": ["none", "low", "medium", "high", "critical"]},
+    "read_only": {"type": "boolean", "default": false, "description": "smí běžet paralelně s jinými read-only nástroji"},
+    "taints_context": {"type": "boolean", "default": false, "description": "výstup je nedůvěryhodný (web, e-mail, MCP)"},
+    "core": {"type": "boolean", "default": false, "description": "vždy v kontextu; jinak přes tool_search"},
+    "timeout_s": {"type": "integer", "minimum": 1, "default": 120},
+    "gpu_lease": {"type": ["string", "null"], "description": "např. diffusion, music"},
+    "source": {"enum": ["builtin", "mcp", "plugin", "worker"]},
+    "mcp_server": {"type": ["string", "null"]}
+  },
+  "additionalProperties": false
+}

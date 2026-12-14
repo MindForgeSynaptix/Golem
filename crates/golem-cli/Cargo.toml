@@ -1,0 +1,15 @@
+[package]
+name = "golem-cli"
+description = "CLI, TUI (ratatui ve F1) a headless režim `golem -p`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+anyhow.workspace = true
+
+[[bin]]
+name = "golem"
+path = "src/main.rs"

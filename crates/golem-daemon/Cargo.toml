@@ -1,0 +1,24 @@
+[package]
+name = "golem-daemon"
+description = "Démon: skládá moduly, supervisor procesů (llama-server…), scheduler."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+golem-server.workspace = true
+golem-bus.workspace = true
+golem-store.workspace = true
+golem-types.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+toml.workspace = true
+serde.workspace = true
+
+[[bin]]
+name = "golem-daemon"
+path = "src/main.rs"

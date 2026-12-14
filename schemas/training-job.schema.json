@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/training-job.schema.json",
+  "title": "Trénovací job (Trenažér)",
+  "type": "object",
+  "required": ["name", "base_model", "dataset", "method", "where"],
+  "properties": {
+    "name": {"type": "string"},
+    "mode": {"enum": ["manual", "autonomous"], "default": "manual"},
+    "base_model": {"type": "string", "description": "id z registry nebo HF repo"},
+    "base_format": {"enum": ["hf", "gguf"], "default": "hf"},
+    "dataset": {"type": "string", "description": "id verze datasetu (BLAKE3)"},
+    "method": {"enum": ["sft", "lora", "qlora", "dora", "full", "dpo", "orpo", "kto", "simpo", "grpo", "ppo", "distill", "continued_pretraining"]},
+    "target_modules": {"enum": ["attention", "attention+mlp", "experts", "all_linear", "custom"], "default": "attention"},
+    "lora": {
+      "type": "object",
+      "properties": {"r": {"type": "integer"}, "alpha": {"type": "integer"}, "dropout": {"type": "number"}}
+    },
+    "hyper": {
+      "type": "object",
+      "properties": {
+        "epochs": {"type": "number"}, "max_steps": {"type": "integer"},
+        "learning_rate": {"type": "number"}, "scheduler": {"type": "string"}, "warmup_ratio": {"type": "number"},
+        "batch_size": {"type": "integer"}, "grad_accum": {"type": "integer"},
+        "optimizer": {"type": "string"}, "precision": {"enum": ["bf16", "fp16", "fp8", "nf4"]},
+        "max_seq_len": {"type": "integer"}, "packing": {"type": "boolean"}, "seed": {"type": "integer"},
+        "gradient_checkpointing": {"type": "boolean"}
+      }
+    },
+    "reward": {"type": "object", "description": "GRPO: verifikátory (testy, regex, judge)"},
+    "where": {"type": "string", "description": "local | jméno vzdáleného workeru"},
+    "vram_limit_mib": {"type": "integer"},
+    "budget": {"type": "object", "properties": {"max_hours": {"type": "number"}, "max_usd": {"type": "number"}}},
+    "eval": {"type": "array", "items": {"type": "string"}, "description": "eval sady po tréninku"},
+    "export": {"enum": ["adapter", "gguf_lora", "merged_gguf"], "default": "gguf_lora"},
+    "quantization": {"type": "string", "default": "q8_0"}
+  },
+  "additionalProperties": false
+}

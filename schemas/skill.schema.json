@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/skill.schema.json",
+  "title": "Frontmatter SKILL.md (Agent Skills standard + rozšíření GOLEMu)",
+  "type": "object",
+  "required": ["name", "description"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"},
+    "description": {"type": "string", "maxLength": 160, "pattern": "^Use when"},
+    "version": {"type": "integer", "minimum": 1},
+    "agents": {"type": "array", "items": {"type": "string"}},
+    "license": {"type": "string"},
+    "origin": {"enum": ["human", "ctx2skill", "trace2skill", "rsi", "import"]},
+    "provenance": {"type": "object"},
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "ab_delta": {"type": "number"},
+        "trigger_precision": {"type": "number"},
+        "uses": {"type": "integer"},
+        "last_success": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}

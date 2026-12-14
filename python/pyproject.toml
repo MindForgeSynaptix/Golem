@@ -1,0 +1,23 @@
+# GOLEM – Python workery (uv workspace). Python 3.13 (doporučuje Unsloth; systémový 3.14 je pro ML kola moc nový).
+#   cd python && uv sync --python 3.13                 # lehké závislosti (MCP server, kostra)
+#   uv sync --python 3.13 --all-packages --extra ml    # + PyTorch/Unsloth/TRL (stáhne jednotky GB)
+# Windows + Unsloth: nejdřív torchao, pak unsloth s --torch-backend=auto (README Unsloth).
+[tool.uv.workspace]
+members = ["trainer", "media"]
+
+[tool.uv]
+python-preference = "managed"
+
+# PyTorch s CUDA z oficiálního indexu (ověřit aktuální CUDA variantu při instalaci, např. cu128/cu130)
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cuda" }
+torchaudio = { index = "pytorch-cuda" }
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"

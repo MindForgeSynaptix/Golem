@@ -1,0 +1,12 @@
+[package]
+name = "golem-mcp"
+description = "MCP klient i server (rmcp 3.x, spec 2026-07-28) – F2."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+golem-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true

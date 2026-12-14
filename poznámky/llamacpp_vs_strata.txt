@@ -1,0 +1,119 @@
+**Strata a llama.cpp mají podobný základní účel – umožňují spouštět jazykové modely lokálně –, ale liší se koncepcí, architekturou a zaměřením.**
+
+Pro tvůj ProjectHermes je důležité především to, že Strata může představovat alternativní běhové prostředí k llama.cpp, zatímco Hermes Agent může fungovat nad oběma.
+
+## **1. Základní rozdíl**
+
+[LLaMA C++ - Utilize Inteligência Artificial no seu computador ou smartphone](https://images.openai.com/static-rsc-4/hJITwLjJ7IUPOPDLxk79CqyDPUjQmu7Fg6gtr3-9ZMiy4OvAa36Ll_ykO8scDaTaEAmu3DavA_A1rl-6YdVv6xQ2EqWxfUB2-_46vhyc7O8x3YJPlw8zbyuy12jLfAmZawMZSELqwOc7cuge0dzUXiehywYdOc2vkMCGcDIBn50?purpose=inline)
+
+**llama.cpp**
+
+Nízkoúrovňový inference engine
+
+- Maximální kontrola nad inferencí.
+- CPU, CUDA, Vulkan, Metal.
+- GGUF a kvantizace.
+- CLI a server.
+
+[12GB VRAMで125Bモデルを動かす「Strata」の概要｜npaka](https://images.openai.com/static-rsc-4/DY591e3JUK9YiGyrGfXbJfW8yfSesIXKXuH320SKoy0G0Qr7MtgClR3Ao0_4U4v27B3BssvtT6_hnrA76RR_TCkCcgN4JsUXJBw9yDngBuFJSBhyliTmS6sktp_sMKqNwYXxh3oOQikUV05h6of-KidMfmSSnqyJIbppmoSxdJw?purpose=inline)
+
+**Strata**
+
+Modernější platforma pro lokální AI
+
+- Uživatelské prostředí.
+- Správa modelů.
+- Integrace s agenty.
+- Více možností práce s modely.
+
+## **2. Technické srovnání**
+
+| Vlastnost                     | Strata                     | llama.cpp                   |
+| ----------------------------- | -------------------------- | --------------------------- |
+| Vlastní inference engine      | Ano                        | Ano                         |
+| CPU inference                 | Ano                        | Ano                         |
+| NVIDIA CUDA                   | Ano                        | Ano                         |
+| AMD GPU                       | HIP                        | Vulkan / HIP                |
+| Intel GPU                     | Podle backendu             | Vulkan / SYCL               |
+| GGUF                          | Podporované formáty        | Široká podpora              |
+| Kvantizace                    | Vlastní i převzaté formáty | Velké množství formátů      |
+| OpenAI API                    | Ano                        | Ano                         |
+| Anthropic API                 | Ano                        | Ano                         |
+| Multimodální modely           | Podle modelu a backendu    | Široká podpora              |
+| Vlastní konfigurace inference | Omezenější                 | Velmi rozsáhlá              |
+| Desktopové prostředí          | Ano                        | Ne, samostatně přes klienty |
+
+**Důležitá technická poznámka:** Strata není jen grafické rozhraní nad llama.cpp. Má vlastní C++ inference engine s CUDA/HIP optimalizacemi. Zároveň ale využívá některé části ekosystému llama.cpp/ggml, například i-quant implementace a některé CPU a multimodální komponenty.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+2
+
+
+
+## **3. Kde má který systém výhodu?**
+
+[\~21 tok/s Gemma 4 on a Ryzen mini PC: llama.cpp, Vulkan, and the messy truth about local chat - DEV Community](https://images.openai.com/static-rsc-4/qPRUyd4MaOpPNI9pdaqlUzjjC3mHWtdjQvRAmPrnLhU0sOghEIkKcthzINQAPgndWKltst7-KWTyfRiISXx5mfIlsGkFpC0TmHbL0ZpNS7ZfcTUeRh7IZgT4M7ASdr2NPLIFraKT8UANci5QOedVM39Svz2erLiCG0YhPoC8gKQ?purpose=inline)
+
+**llama.cpp – univerzálnost**
+
+- Široký výběr modelových architektur.
+- Velká kontrola nad parametry.
+- Vhodný pro experimentování s modely.
+- Výborný základ pro vlastní inference backend.
+
+[Qwen3.8-Flash-NextがゲーミングPCで爆速に動く「Strata」登場  - PC Watch](https://images.openai.com/static-rsc-4/FC0Stge4i6OSMj6EC6Ln9e-jvuKyGQ1zZsSj1a6BL4C5F1l5freK72APkXVVd7-5yoPGD1X73WVovzBhCUSnRr0NNQuKc916uBGxVeQfqNjKS_bX4_yTBpQDM790C2qNroYewonzKTdk155Jpjg0wGhzbM6P2f8sXdKlsIbu2tc?purpose=inline)
+
+**Strata – specializovaná optimalizace**
+
+- Vlastní optimalizované CUDA/HIP jádro.
+- Pokročilá práce s VRAM, RAM a SSD.
+- Specializované kvantizované modelové balíčky.
+- Optimalizace pro běh velkých MoE modelů na běžném PC.
+
+Strata například používá dynamickou cache expertů v GPU, zatímco zbylé experty zpracovává CPU. U některých modelů dokáže využít i SSD pro práci s dalšími daty. To je zajímavé zejména pro velké MoE modely.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1
+
+
+
+## **4. Co bych zvolil pro tvůj počítač?**
+
+S ohledem na RTX 4060, klasický upstream llama.cpp a tvůj zájem o Qwen, DeepSeek, Kimi a vlastní AI backend:
+
+Moje doporučení
+
+**Nechat llama.cpp jako hlavní univerzální backend a Stratu testovat paralelně.**
+
+Důvody:
+
+1. Nechceš být omezený na několik podporovaných modelů.
+2. Chceš experimentovat s GGUF, kvantizací a multimodálními modely.
+3. Chceš mít možnost upravovat vlastní inference engine.
+4. Strata může nabídnout zajímavé optimalizace pro specifické velké MoE modely.
+
+## **5. Co bych chtěl otestovat**
+
+| Test              | Co zjistit                        |
+| ----------------- | --------------------------------- |
+| Prompt processing | Rychlost zpracování vstupu        |
+| Token generation  | Rychlost generování               |
+| VRAM usage        | Využití grafické paměti           |
+| RAM offloading    | Efektivita přesunu vah            |
+| Long context      | Výkon při dlouhém kontextu        |
+| Quantization      | Kvalita jednotlivých kvantizací   |
+| MoE inference     | Výkon při práci s experty         |
+| Stability         | Stabilita při dlouhodobém provozu |
+
+Oficiální projekty:
+
+- [Strata – GitHub](https://github.com/Niko1221/Strata?utm_source=chatgpt.com)
+- [llama.cpp – GitHub](https://github.com/ggml-org/llama.cpp?utm_source=chatgpt.com)
+
+**Ještě jedna důležitá věc:** Strata není univerzální náhradou llama.cpp pro libovolný GGUF. Podpora architektur, kvantizací a konkrétních modelů se musí ověřovat podle její dokumentace.&#x20;
+
+[image](https://www.google.com/s2/favicons?domain=https://github.com\&sz=32)
+
+GitHub+1

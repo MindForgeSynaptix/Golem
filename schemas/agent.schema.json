@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://golem.local/schemas/agent.schema.json",
+  "title": "Frontmatter definice agenta (config/agents/*.md, kompatibilní s Claude Code)",
+  "type": "object",
+  "required": ["name", "description"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,63}$"},
+    "description": {"type": "string", "maxLength": 300},
+    "tools": {"type": "array", "items": {"type": "string"}},
+    "profile": {"enum": ["think", "think-deep", "fast", "precise", "voice"]},
+    "isolation": {"enum": ["context", "worktree", "sandbox"]},
+    "max_turns": {"type": "integer", "minimum": 1, "maximum": 500},
+    "memory_scope": {"enum": ["global", "project", "agent", "persona", "none"]},
+    "model": {"type": "string", "description": "backend z routeru, výchozí local-main"}
+  }
+}
