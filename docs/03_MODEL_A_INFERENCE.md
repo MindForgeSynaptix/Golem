@@ -92,8 +92,9 @@ Router v `golem-llm` zná schopnosti backendu (`BackendCaps`) a požadavek, kter
 
 ## 3. Spouštěcí profil llama-serveru (backend A)
 
-Konfigurace je v `config/golem.toml` (`[llm.main]`), spouští ji `scripts/start_llm.py`
-(později supervisor démona). Výsledný příkaz:
+Konfigurace je v `config/golem.toml` (`[llm.main]`), spouští ji supervisor démona
+(`golem-daemon`, F1 – hlídá zdraví a restartuje) nebo ručně `scripts/start_llm.py`; obě cesty
+sestaví stejný příkaz:
 
 ```
 llama-server.exe

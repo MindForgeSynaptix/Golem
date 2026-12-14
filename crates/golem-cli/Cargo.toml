@@ -26,6 +26,7 @@ golem-tools.workspace = true
 golem-types.workspace = true
 regex.workspace = true
 serde.workspace = true
+reqwest.workspace = true
 ulid.workspace = true
 futures.workspace = true
 ratatui = "0.30"

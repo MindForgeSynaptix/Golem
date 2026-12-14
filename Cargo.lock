@@ -1114,6 +1114,7 @@ dependencies = [
  "golem-types",
  "ratatui",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -1138,10 +1139,14 @@ name = "golem-daemon"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
+ "clap",
  "golem-bus",
  "golem-server",
  "golem-store",
+ "golem-tools",
  "golem-types",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
@@ -1243,6 +1248,7 @@ name = "golem-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "serde_json",
  "tokio",
 ]
 

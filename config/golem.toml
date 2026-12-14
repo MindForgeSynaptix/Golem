@@ -163,6 +163,16 @@ roles = ["judge", "teacher"]
 daily_budget_usd = 2.0
 
 # ---------------------------------------------------------------------------------------------
+[supervisor]                           # golem-daemon hlídá hlavní LLM (docs/01 kap. 3, docs/11 kap. 6)
+start_llm = true                       # spustit llama-server z [llm.main] (běžící server jen převezme k hlídání)
+ctx_size = 0                           # 0 = podle [llm.main]; menší okno = rychlejší start, méně RAM
+vision = true                          # false = bez mmproj (ušetří ~0,9 GB)
+startup_timeout_s = 900
+health_interval_s = 5
+unhealthy_after = 3                    # tolik neúspěšných /health za sebou = zamrznutí → restart
+max_restarts = 5                       # v okně restart_window_s; pak stav failed
+restart_window_s = 600
+
 [context]
 system_prompt_max_tokens = 1500
 tool_schemas_max_tokens  = 3000
