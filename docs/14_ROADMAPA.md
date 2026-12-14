@@ -31,8 +31,20 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ golem-llm: `OpenAiClient` (reqwest, SSE stream: text, uvažování, tool calls s opravou JSON,
   usage/tok/s, `finish_reason`), profily z configu, KV sloty, `/tokenize`; živý test 8/8
   (`cargo run -p golem-llm --example live`)
-- ⏳ další: golem-context v1, golem-agent smyčka, core nástroje, policy v1, supervisor
-  llama-serveru v démonu, CLI/TUI
+- ✅ golem-tools: `read`, `write`, `edit` (přečti než přepíšeš s auto-obnovou, CRLF, diff),
+  `grep`, `glob` (respektují .gitignore), `shell` (PowerShell, timeout, UTF-8)
+- ✅ golem-context v1 (část): systémový prompt přes minijinja, instrukce projektu
+  (GOLEM.md/AGENTS.md/CLAUDE.md), blok prostředí v ocasu
+- ✅ golem-agent smyčka v1: stream → oprava tool calls → policy → schválení → nástroj → eventy,
+  režim plan, StuckDetector + závěrečné shrnutí, záchrana při `finish_reason=length`
+- ✅ headless `golem -p` – první E2E běhy: [eval/reports/F1-agent-e2e.md](../eval/reports/F1-agent-e2e.md)
+  (read-edit PASS, fifo-pnl 1 ze 3)
+- ✅ policy v1 (schváleno uživatelem 14. 12. 2026): matcher pravidel (glob/regex, `${project}`,
+  `${golem}`, `${home}`, ochrana jádra i v textu shell příkazů) přesunutý do `crates/golem-policy`;
+  `shell-readonly` opraveno na `action = "ask"` (režim ask se u shellu vždy ptá, ostatní režimy
+  testovací a čtecí příkazy povolí); clippy drobnosti v jádru opravené
+- ⏳ další: `golem eval` runner se sandboxem, komprese kontextu a rozpočty, KV sloty relací,
+  supervisor llama-serveru v démonu, TUI (ratatui), nástroje `todo`/`task`/`skill`
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

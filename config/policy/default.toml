@@ -54,8 +54,8 @@ reason = "nezměnitelné jádro (policy, audit, holdout, RSI gate)"
 id = "shell-readonly"
 tool = "shell"
 command_regex = '^(git (status|diff|log|show|branch)|ls|dir|Get-ChildItem|cat|type|Get-Content|rg|cargo (check|test|clippy|build)|python -m pytest|npm test|pnpm test)\b'
-action = "allow"
-modes_allow = ["accept-edits", "auto", "sandbox-yolo"]
+action = "ask"          # v režimu ask se ptá (docs/04 kap. 2); ostatní režimy povolí bez dotazu
+modes_allow = ["accept-edits", "auto", "sandbox-yolo"]   # oprava 14. 12. 2026 (dřív "allow" i v ask)
 
 [[rule]]
 id = "shell-destructive"

@@ -10,7 +10,7 @@ edition = "2024"
 rust-version = "1.94"   # sqlx 0.9
 publish = false
 license = "Apache-2.0"
-repository = "https://github.com/BennyCryptoGuru/golem"
+repository = "https://github.com/MindForgeSynaptix/Golem"
 
 [workspace.dependencies]
 # interní
@@ -52,6 +52,11 @@ clap        = { version = "4", features = ["derive"] }
 sqlx        = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 reqwest     = { version = "0.13", features = ["stream", "json"] }
 bytes       = "1"
+regex       = "1"
+globset     = "0.4"
+ignore      = "0.4"
+similar     = "3"
+minijinja   = "3"
 
 [profile.release]
 lto = "thin"

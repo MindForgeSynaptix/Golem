@@ -214,6 +214,12 @@ golem eval --suite dev --variant current
 
 Stejné API používá RSI a eval harness (agent se testuje přes stejné rozhraní jako uživatel).
 
+**Stav F1 (14. 12. 2026):** funguje `golem -p "úloha" --project <složka> --mode <režim>
+--profile <profil> --max-turns N [--thinking] [--json] [--llm-url URL]`. Běží přímo nad
+llama-serverem (bez démona), eventy relace jdou do `data/golem.db`. Bez terminálu (skript, eval)
+se akce vyžadující schválení zamítají; návratový kód 0 = úloha dokončena. Nástroje: `read`,
+`write`, `edit`, `grep`, `glob`, `shell`; ostatní z katalogu přijdou postupně (F1–F2).
+
 ## 13. `golem connect` – jiné harnessy na GOLEMu
 
 Jako `strata connect` a `unsloth start`: GOLEM vystaví OpenAI Chat Completions, OpenAI Responses

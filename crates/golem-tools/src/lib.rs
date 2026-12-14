@@ -1,11 +1,19 @@
 //! Nástroje (docs/04 kap. 3). Každý nástroj má JSON Schema argumentů, riziko a příznaky
 //! (read-only = smí běžet paralelně; taints = výstup je nedůvěryhodný).
 //! Executor nástroje volá VŽDY až po rozhodnutí policy enginu (vynuceno v golem-agent).
+//!
+//! F1 jádro: `read`, `write`, `edit` (modul `fs`), `grep`, `glob` (`search`), `shell` (`shell`).
+
+pub mod fs;
+pub mod search;
+pub mod shell;
 
 use async_trait::async_trait;
 use golem_types::{ContentPart, Risk};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolSpec {
@@ -21,6 +29,20 @@ pub struct ToolSpec {
     pub gpu_lease: Option<String>,
 }
 
+impl ToolSpec {
+    /// Schéma pro OpenAI-kompatibilní `tools` v požadavku na model.
+    pub fn openai_schema(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.input_schema,
+            }
+        })
+    }
+}
+
 /// Prostředí běhu nástroje.
 #[derive(Debug, Clone)]
 pub struct ToolContext {
@@ -28,7 +50,53 @@ pub struct ToolContext {
     pub cwd: PathBuf,
     pub sandboxed: bool,
     /// Hash verzí souborů, které agent viděl (pravidlo „přečti než přepíšeš“ s auto-obnovou).
-    pub seen_file_hashes: std::collections::HashMap<PathBuf, String>,
+    pub seen_file_hashes: HashMap<PathBuf, String>,
+}
+
+impl ToolContext {
+    pub fn new(project_root: impl Into<PathBuf>) -> Self {
+        let root = normalize_path(&project_root.into());
+        Self {
+            cwd: root.clone(),
+            project_root: root,
+            sandboxed: false,
+            seen_file_hashes: HashMap::new(),
+        }
+    }
+
+    /// Cesta z argumentu nástroje → absolutní normalizovaná cesta (relativní k `cwd`).
+    pub fn resolve(&self, path: &str) -> PathBuf {
+        let p = Path::new(path.trim());
+        if p.is_absolute() {
+            normalize_path(p)
+        } else {
+            normalize_path(&self.cwd.join(p))
+        }
+    }
+
+    /// Zobrazení cesty pro model: relativně k `cwd`, když to jde.
+    pub fn display(&self, path: &Path) -> String {
+        match path.strip_prefix(&self.cwd) {
+            Ok(p) if p.as_os_str().is_empty() => ".".to_string(),
+            Ok(p) => p.to_string_lossy().replace('\\', "/"),
+            Err(_) => path.to_string_lossy().replace('\\', "/"),
+        }
+    }
+}
+
+/// Lexikální normalizace (`.` a `..`) bez přístupu na disk – soubor ještě nemusí existovat.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -38,16 +106,42 @@ pub struct ToolOutput {
     pub tainted: bool,
 }
 
+impl ToolOutput {
+    pub fn text(ok: bool, text: impl Into<String>) -> Self {
+        Self {
+            ok,
+            content: vec![ContentPart::Text { text: text.into() }],
+            tainted: false,
+        }
+    }
+
+    pub fn as_text(&self) -> String {
+        self.content
+            .iter()
+            .filter_map(|p| match p {
+                ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ToolError {
     #[error("neplatné argumenty: {0}")]
     InvalidArgs(String),
-    #[error("soubor se od přečtení změnil: {path} (diff přiložen)")]
+    #[error("soubor se od přečtení změnil: {path}\n{diff}")]
     StaleFile { path: String, diff: String },
     #[error("časový limit {0} s")]
     Timeout(u64),
     #[error("{0}")]
     Failed(String),
+}
+
+/// Deserializace argumentů s čitelnou chybou pro model.
+pub fn parse_args<T: serde::de::DeserializeOwned>(args: serde_json::Value) -> Result<T, ToolError> {
+    serde_json::from_value(args).map_err(|e| ToolError::InvalidArgs(e.to_string()))
 }
 
 #[async_trait]
@@ -84,4 +178,101 @@ pub enum WriteMode {
     Create,
     Overwrite,
     Append,
+}
+
+/// Sada nástrojů dostupných agentovi (pořadí = pořadí schémat v promptu → stabilní prefix).
+#[derive(Clone, Default)]
+pub struct ToolRegistry {
+    tools: Vec<Arc<dyn Tool>>,
+}
+
+impl ToolRegistry {
+    /// Implementované nástroje jádra (F1).
+    pub fn core() -> Self {
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(fs::ReadTool::new()),
+            Arc::new(fs::WriteTool::new()),
+            Arc::new(fs::EditTool::new()),
+            Arc::new(search::GrepTool::new()),
+            Arc::new(search::GlobTool::new()),
+            Arc::new(shell::ShellTool::new()),
+        ];
+        Self { tools }
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.tools.iter().find(|t| t.spec().name == name).cloned()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.tools.iter().map(|t| t.spec().name.clone()).collect()
+    }
+
+    pub fn openai_schemas(&self) -> Vec<serde_json::Value> {
+        self.tools
+            .iter()
+            .map(|t| t.spec().openai_schema())
+            .collect()
+    }
+
+    /// Ponechá jen vyjmenované nástroje (seznam `tools` v definici agenta).
+    pub fn only(&self, names: &[String]) -> Self {
+        Self {
+            tools: self
+                .tools
+                .iter()
+                .filter(|t| names.iter().any(|n| n == &t.spec().name))
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+/// Zkrátí dlouhý text uprostřed (začátek i konec bývají nejcennější: hlavička a chyba).
+pub fn truncate_middle(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    let half = max_chars / 2;
+    let head: String = text.chars().take(half).collect();
+    let tail: String = text.chars().skip(count - half).collect();
+    format!("{head}\n… [vynecháno {} znaků] …\n{tail}", count - 2 * half)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_and_resolve() {
+        let ctx = ToolContext::new("C:/proj/sub/..");
+        assert_eq!(ctx.project_root, PathBuf::from("C:/proj"));
+        assert_eq!(
+            ctx.resolve("a/./b/../c.txt"),
+            PathBuf::from("C:/proj/a/c.txt")
+        );
+        assert_eq!(ctx.display(&ctx.resolve("x/y.rs")), "x/y.rs");
+        assert_eq!(ctx.display(&ctx.resolve(".")), ".");
+    }
+
+    #[test]
+    fn truncation_keeps_head_and_tail() {
+        let s = "a".repeat(50) + &"b".repeat(50);
+        let t = truncate_middle(&s, 20);
+        assert!(t.starts_with("aaaaaaaaaa\n") && t.ends_with("\nbbbbbbbbbb"));
+        assert_eq!(truncate_middle("krátké", 20), "krátké");
+    }
+
+    #[test]
+    fn core_registry_schemas() {
+        let reg = ToolRegistry::core();
+        assert_eq!(
+            reg.names(),
+            ["read", "write", "edit", "grep", "glob", "shell"]
+        );
+        for s in reg.openai_schemas() {
+            assert_eq!(s["function"]["parameters"]["type"], "object");
+        }
+    }
 }

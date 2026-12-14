@@ -4,8 +4,12 @@
 //! patří do „ocasu“ – jinak se invaliduje KV cache prefixu a platí se re-prefill (43K tokenů ≈ 4 min).
 //! U hybridního Qwen4 se navíc prefix obnovuje po blocích ~ubatch (F0: 1 028 z 4 830 tokenů).
 
+pub mod prompt;
+
 use golem_types::Message;
 use serde::{Deserialize, Serialize};
+
+pub use prompt::{SystemVars, environment_block, project_instructions, render_system_prompt};
 
 /// Sekce kontextu v pořadí stability (nižší = stabilnější = dřív v promptu).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
