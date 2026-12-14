@@ -33,6 +33,8 @@ streamovací LLM klient (živý test 8/8), nástroje `read/write/edit/grep/glob/
 s policy, headless režim `golem -p "úloha" --project <složka>` eval runner `golem eval` –
 první běh sady dev 5/5 ([eval/reports/F1-eval-dev.md](eval/reports/F1-eval-dev.md)) – a kontext v1:
 komprese historie a pokračování relace s KV slotem (`--resume`, obnova 18K tokenů za 0,7 s).
+Interaktivní **TUI** (`golem` bez `-p`): agent v něm opravil chybu v ukázkovém projektu
+end-to-end za 26 s ([eval/reports/F1-tui.md](eval/reports/F1-tui.md)).
 
 Instalace vývojového prostředí (Rust, pnpm, Python 3.12 pro ML): [docs/15_INSTALACE.md](docs/15_INSTALACE.md).
 

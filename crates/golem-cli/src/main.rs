@@ -1,11 +1,13 @@
 //! `golem` – CLI, TUI (ratatui, F1) a headless režim (docs/04 kap. 12).
 //!
-//! F1 hotovo: headless `golem -p "úloha" [--project DIR] [--mode …] [--json]` – agentní smyčka
-//! přímo nad llama-serverem (démon a WS API přijdou s TUI), eventy do `data/golem.db`;
-//! `golem eval` – runner golem-bench (modul `eval`).
+//! F1 hotovo: TUI (`golem`, modul `tui`), headless `golem -p "úloha" [--project DIR] [--mode …]
+//! [--json] [--resume …]` – agentní smyčka přímo nad llama-serverem (démon a WS API přijdou
+//! později), eventy do `data/golem.db`; `golem eval` – runner golem-bench (modul `eval`).
 
 mod eval;
+mod session;
 mod setup;
+mod tui;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -13,15 +15,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use clap::{Parser, Subcommand, ValueEnum};
-use golem_agent::{ApprovalRequest, Approver, RunOutcome, Session};
+use golem_agent::{ApprovalRequest, Approver, RunOutcome};
 use golem_bus::{EventBus, EventStore};
 use golem_context::environment_block;
-use golem_llm::LlmBackend;
 use golem_store::SqliteStore;
-use golem_tools::ToolContext;
 use golem_types::PermissionMode;
 
-use setup::{GolemEnv, clean_abs};
+use setup::GolemEnv;
 
 #[derive(Parser)]
 #[command(
@@ -261,68 +261,16 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
     })
 }
 
-/// Stav relace mimo zprávy: viděné soubory (pravidlo „přečti než přepíšeš“) a taint.
-fn session_state(s: &Session) -> serde_json::Value {
-    let seen: serde_json::Map<String, serde_json::Value> = s
-        .tool_ctx
-        .seen_file_hashes
-        .iter()
-        .map(|(p, h)| {
-            (
-                p.to_string_lossy().to_string(),
-                serde_json::Value::String(h.clone()),
-            )
-        })
-        .collect();
-    serde_json::json!({"seen_file_hashes": seen, "tainted": s.tainted})
-}
-
-fn restore_state(s: &mut Session, state: &serde_json::Value) {
-    if let Some(seen) = state.get("seen_file_hashes").and_then(|v| v.as_object()) {
-        for (p, h) in seen {
-            if let Some(h) = h.as_str() {
-                s.tool_ctx
-                    .seen_file_hashes
-                    .insert(PathBuf::from(p), h.to_string());
-            }
-        }
-    }
-    s.tainted = state
-        .get("tainted")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-}
-
 async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
     let env = GolemEnv::load()?;
     let store = Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
 
     // Pokračování: relace určuje projekt i stabilní prefix (systémový prompt se nemění).
-    let resumed = match cli.resume.as_deref() {
-        None => None,
-        Some(which) => {
-            let id = if which == "last" {
-                let project = clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?;
-                store
-                    .latest_session_id(&project.to_string_lossy())
-                    .await?
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("projekt {} nemá žádnou uloženou relaci", project.display())
-                    })?
-            } else {
-                which.to_string()
-            };
-            Some(
-                store
-                    .load_session(&id)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("relace {id} neexistuje"))?,
-            )
-        }
-    };
+    let resumed =
+        session::find_resumed(&store, cli.resume.as_deref(), cli.project.as_deref()).await?;
     let project = match &resumed {
         Some((rec, _)) => PathBuf::from(&rec.project),
-        None => clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?,
+        None => session::project_dir(cli.project.as_deref())?,
     };
 
     let url = env.llm_url(cli.llm_url.as_deref());
@@ -341,45 +289,25 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         bus.clone(),
     )?;
 
-    let (mut session, mut record) = match resumed {
-        Some((rec, messages)) => {
-            let mut s = Session::new(String::new(), ToolContext::new(&project));
-            s.id = golem_types::SessionId(rec.id.clone());
-            s.messages = messages;
-            s.compactions = rec.compactions;
-            restore_state(&mut s, &rec.state);
-            // KV slot relace z disku → bez nového přepočtu celé historie (docs/03 kap. 5).
-            if let Some(file) = &rec.kv_slot_file {
-                let t = std::time::Instant::now();
-                match llm.slot_restore(0, file).await {
-                    Ok(()) if !cli.json => {
-                        eprintln!(
-                            "↺ KV relace obnovena z {file} za {:.1} s",
-                            t.elapsed().as_secs_f32()
-                        )
-                    }
-                    Ok(()) => {}
-                    Err(e) => {
-                        eprintln!("⚠ KV relace se neobnovila ({e}) – první tah přepočítá historii")
-                    }
-                }
-            }
-            (s, rec)
-        }
-        None => {
-            let s = Session::new(
-                env.system_prompt(&project, cli.mode.name())?,
-                ToolContext::new(&project),
-            );
-            let rec = golem_store::SessionRecord {
-                id: s.id.to_string(),
-                project: project.to_string_lossy().to_string(),
-                title: Some(prompt.chars().take(80).collect()),
-                ..Default::default()
-            };
-            (s, rec)
-        }
-    };
+    let opened = session::open(
+        &env,
+        llm.as_ref(),
+        &project,
+        resumed,
+        cli.mode.name(),
+        Some(prompt.chars().take(80).collect()),
+    )
+    .await?;
+    match &opened.kv_restore {
+        Some(Ok(s)) if !cli.json => eprintln!("↺ KV relace obnovena za {s:.1} s"),
+        Some(Err(e)) => eprintln!("⚠ KV relace se neobnovila ({e}) – první tah přepočítá historii"),
+        _ => {}
+    }
+    let session::Opened {
+        mut session,
+        mut record,
+        ..
+    } = opened;
     if !cli.json {
         eprintln!(
             "GOLEM · projekt {} · režim {} · profil {} · relace {}{} · okno {}",
@@ -421,23 +349,11 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
     let _ = printer.await;
 
     // Uložit relaci a její KV slot (pokračování přes --resume).
-    let kv_file = format!("{}.bin", session.id);
-    let t = std::time::Instant::now();
-    match llm.slot_save(0, &kv_file).await {
-        Ok(()) => {
-            record.kv_slot_file = Some(kv_file.clone());
-            if !cli.json {
-                eprintln!(
-                    "💾 KV relace uložena ({kv_file}, {:.1} s)",
-                    t.elapsed().as_secs_f32()
-                );
-            }
-        }
-        Err(e) => eprintln!("⚠ KV relace se neuložila: {e}"),
+    match session::persist(llm.as_ref(), &store, &session, &mut record, true).await? {
+        Some(Ok(s)) if !cli.json => eprintln!("💾 KV relace uložena ({s:.1} s)"),
+        Some(Err(e)) => eprintln!("⚠ KV relace se neuložila: {e}"),
+        _ => {}
     }
-    record.compactions = session.compactions;
-    record.state = session_state(&session);
-    store.save_session(&record, &session.messages).await?;
     if !cli.json {
         eprintln!("↪ pokračování: golem -p \"…\" --resume {}", session.id);
     }
@@ -515,7 +431,21 @@ async fn main() -> anyhow::Result<()> {
             println!("[F1] status: připoj se k démonu na 127.0.0.1:7700")
         }
         (None, None) => {
-            println!("[F1] TUI zatím není – použij headless: golem -p \"úloha\" --project <složka>")
+            if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+                anyhow::bail!(
+                    "TUI potřebuje terminál – bez něj použij headless: golem -p \"úloha\""
+                );
+            }
+            tui::run(tui::TuiOptions {
+                project: cli.project.clone(),
+                resume: cli.resume.clone(),
+                mode: cli.mode.permission(),
+                profile: cli.profile.clone(),
+                max_turns: cli.max_turns,
+                show_thinking: cli.thinking,
+                llm_url: cli.llm_url.clone(),
+            })
+            .await?;
         }
     }
     Ok(())
