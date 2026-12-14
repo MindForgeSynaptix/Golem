@@ -16,6 +16,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use golem_agent::{ApprovalRequest, Approver, RunOutcome, Session};
 use golem_bus::{EventBus, EventStore};
 use golem_context::environment_block;
+use golem_llm::LlmBackend;
 use golem_store::SqliteStore;
 use golem_tools::ToolContext;
 use golem_types::PermissionMode;
@@ -53,6 +54,9 @@ struct Cli {
     /// Adresa OpenAI-kompatibilního serveru (výchozí z [llm.main] v config/golem.toml)
     #[arg(long)]
     llm_url: Option<String>,
+    /// Pokračovat v uložené relaci: její id, nebo `last` = poslední relace projektu
+    #[arg(long)]
+    resume: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -239,6 +243,17 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
                     eprintln!("  ⛔ zamítnuto: {}", first_line(&text("reason"), 160))
                 }
                 "agent.stuck" => eprintln!("  ⚠ zacyklení: {}", text("reason")),
+                "session.compaction.started" => eprintln!(
+                    "⟳ komprimuji historii ({} tokenů, {} zpráv)…",
+                    p["tokens"], p["messages"]
+                ),
+                "session.compacted" => eprintln!(
+                    "  ✓ historie zkomprimována: {} zpráv → souhrn {} znaků ({:.1} s)",
+                    p["removed_messages"],
+                    p["summary_chars"],
+                    p["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0
+                ),
+                "session.compaction.failed" => eprintln!("  ⚠ komprese selhala: {}", text("error")),
                 "model.error" => eprintln!("  ✗ model: {}", first_line(&text("error"), 200)),
                 _ => {}
             }
@@ -246,33 +261,141 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
     })
 }
 
+/// Stav relace mimo zprávy: viděné soubory (pravidlo „přečti než přepíšeš“) a taint.
+fn session_state(s: &Session) -> serde_json::Value {
+    let seen: serde_json::Map<String, serde_json::Value> = s
+        .tool_ctx
+        .seen_file_hashes
+        .iter()
+        .map(|(p, h)| {
+            (
+                p.to_string_lossy().to_string(),
+                serde_json::Value::String(h.clone()),
+            )
+        })
+        .collect();
+    serde_json::json!({"seen_file_hashes": seen, "tainted": s.tainted})
+}
+
+fn restore_state(s: &mut Session, state: &serde_json::Value) {
+    if let Some(seen) = state.get("seen_file_hashes").and_then(|v| v.as_object()) {
+        for (p, h) in seen {
+            if let Some(h) = h.as_str() {
+                s.tool_ctx
+                    .seen_file_hashes
+                    .insert(PathBuf::from(p), h.to_string());
+            }
+        }
+    }
+    s.tainted = state
+        .get("tainted")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+}
+
 async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
     let env = GolemEnv::load()?;
-    let project = clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?;
+    let store = Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
+
+    // Pokračování: relace určuje projekt i stabilní prefix (systémový prompt se nemění).
+    let resumed = match cli.resume.as_deref() {
+        None => None,
+        Some(which) => {
+            let id = if which == "last" {
+                let project = clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?;
+                store
+                    .latest_session_id(&project.to_string_lossy())
+                    .await?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("projekt {} nemá žádnou uloženou relaci", project.display())
+                    })?
+            } else {
+                which.to_string()
+            };
+            Some(
+                store
+                    .load_session(&id)
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("relace {id} neexistuje"))?,
+            )
+        }
+    };
+    let project = match &resumed {
+        Some((rec, _)) => PathBuf::from(&rec.project),
+        None => clean_abs(&cli.project.clone().unwrap_or(std::env::current_dir()?))?,
+    };
+
     let url = env.llm_url(cli.llm_url.as_deref());
     let llm = env.llm(&url, &[cli.profile.as_str()]).await?;
-    let system = env.system_prompt(&project, cli.mode.name())?;
-    let store: Arc<dyn EventStore> =
-        Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
+    let limits = env.context_limits(&llm).await;
+    let llm = Arc::new(llm);
+    let event_store: Arc<dyn EventStore> = store.clone();
     let bus = EventBus::new(4096);
     let runtime = env.runtime(
         &project,
-        Arc::new(llm),
+        llm.clone(),
         Arc::new(TerminalApprover {
             interactive: std::io::stdin().is_terminal(),
         }),
-        Some(store),
+        Some(event_store),
         bus.clone(),
     )?;
 
-    let mut session = Session::new(system, ToolContext::new(&project));
+    let (mut session, mut record) = match resumed {
+        Some((rec, messages)) => {
+            let mut s = Session::new(String::new(), ToolContext::new(&project));
+            s.id = golem_types::SessionId(rec.id.clone());
+            s.messages = messages;
+            s.compactions = rec.compactions;
+            restore_state(&mut s, &rec.state);
+            // KV slot relace z disku → bez nového přepočtu celé historie (docs/03 kap. 5).
+            if let Some(file) = &rec.kv_slot_file {
+                let t = std::time::Instant::now();
+                match llm.slot_restore(0, file).await {
+                    Ok(()) if !cli.json => {
+                        eprintln!(
+                            "↺ KV relace obnovena z {file} za {:.1} s",
+                            t.elapsed().as_secs_f32()
+                        )
+                    }
+                    Ok(()) => {}
+                    Err(e) => {
+                        eprintln!("⚠ KV relace se neobnovila ({e}) – první tah přepočítá historii")
+                    }
+                }
+            }
+            (s, rec)
+        }
+        None => {
+            let s = Session::new(
+                env.system_prompt(&project, cli.mode.name())?,
+                ToolContext::new(&project),
+            );
+            let rec = golem_store::SessionRecord {
+                id: s.id.to_string(),
+                project: project.to_string_lossy().to_string(),
+                title: Some(prompt.chars().take(80).collect()),
+                ..Default::default()
+            };
+            (s, rec)
+        }
+    };
     if !cli.json {
         eprintln!(
-            "GOLEM · projekt {} · režim {} · profil {} · relace {}",
+            "GOLEM · projekt {} · režim {} · profil {} · relace {}{} · okno {}",
             project.display(),
             cli.mode.name(),
             cli.profile,
-            session.id
+            session.id,
+            if cli.resume.is_some() {
+                " (pokračování)"
+            } else {
+                ""
+            },
+            limits
+                .ctx_size
+                .map(|n| format!("{n} tok"))
+                .unwrap_or_else(|| "?".into())
         );
     }
     let printer = spawn_printer(&bus, cli.thinking, cli.json);
@@ -285,6 +408,7 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         max_turns: cli.max_turns,
         profile: cli.profile.clone(),
         parallel_readonly_tools: false,
+        context: limits,
     };
     let outcome = tokio::select! {
         out = runtime.run(&mut session, &user, &cfg) => out,
@@ -295,6 +419,28 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         }
     };
     let _ = printer.await;
+
+    // Uložit relaci a její KV slot (pokračování přes --resume).
+    let kv_file = format!("{}.bin", session.id);
+    let t = std::time::Instant::now();
+    match llm.slot_save(0, &kv_file).await {
+        Ok(()) => {
+            record.kv_slot_file = Some(kv_file.clone());
+            if !cli.json {
+                eprintln!(
+                    "💾 KV relace uložena ({kv_file}, {:.1} s)",
+                    t.elapsed().as_secs_f32()
+                );
+            }
+        }
+        Err(e) => eprintln!("⚠ KV relace se neuložila: {e}"),
+    }
+    record.compactions = session.compactions;
+    record.state = session_state(&session);
+    store.save_session(&record, &session.messages).await?;
+    if !cli.json {
+        eprintln!("↪ pokračování: golem -p \"…\" --resume {}", session.id);
+    }
 
     if cli.json {
         let report = serde_json::json!({

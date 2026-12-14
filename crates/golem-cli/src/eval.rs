@@ -414,7 +414,9 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
         .iter()
         .map(|t| t.profile.as_deref().unwrap_or("think"))
         .collect();
-    let llm: Arc<dyn LlmBackend> = Arc::new(env.llm(&url, &profiles).await?);
+    let client = env.llm(&url, &profiles).await?;
+    let limits = env.context_limits(&client).await;
+    let llm: Arc<dyn LlmBackend> = Arc::new(client);
 
     let run_id = ulid::Ulid::new().to_string();
     let run_dir = env.data_dir().join("eval").join("runs").join(&run_id);
@@ -467,6 +469,7 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
                 llm.clone(),
                 &store,
                 opts,
+                &limits,
                 &mut row,
             )
             .await
@@ -513,6 +516,7 @@ async fn run_attempt(
     llm: Arc<dyn LlmBackend>,
     store: &Arc<SqliteStore>,
     opts: &EvalOptions,
+    limits: &golem_agent::ContextLimits,
     row: &mut EvalResultRow,
 ) -> anyhow::Result<()> {
     let slot = run_dir
@@ -567,6 +571,7 @@ async fn run_attempt(
         max_turns: task.max_turns.unwrap_or(40),
         profile,
         parallel_readonly_tools: false,
+        context: limits.clone(),
     };
     let timeout = Duration::from_secs(task.timeout_s.unwrap_or(900));
     let started = Instant::now();

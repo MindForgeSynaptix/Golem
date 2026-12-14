@@ -13,3 +13,6 @@ golem-types.workspace = true
 serde.workspace = true
 minijinja.workspace = true
 chrono.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -130,6 +130,38 @@ pub struct RunConfig {
     pub max_turns: u32,
     pub profile: String,
     pub parallel_readonly_tools: bool,
+    /// Rozpočet okna a komprese historie (docs/03 kap. 5).
+    pub context: ContextLimits,
+}
+
+/// Hlídání velikosti kontextu. Bez `ctx_size` nebo `compaction_prompt` se nekomprimuje.
+#[derive(Debug, Clone)]
+pub struct ContextLimits {
+    /// Okno slotu v tokenech (z `/props` serveru, jinak z konfigurace).
+    pub ctx_size: Option<u32>,
+    /// Při jakém zaplnění okna komprimovat (`[context] compact_at_ratio`).
+    pub compact_at_ratio: f32,
+    /// Vykreslený `prompts/context/compaction.md` (systémová zpráva shrnutí).
+    pub compaction_prompt: Option<String>,
+    /// Profil shrnutí – bez přemýšlení (`[context] compact_profile`).
+    pub compact_profile: String,
+    /// Slot pro shrnutí (pomocný slot 1, ať se nevytlačí KV hlavní relace).
+    pub summary_slot: Option<u32>,
+    /// Kam uložit celý přepis zkomprimované části.
+    pub transcript_dir: Option<std::path::PathBuf>,
+}
+
+impl Default for ContextLimits {
+    fn default() -> Self {
+        Self {
+            ctx_size: None,
+            compact_at_ratio: 0.75,
+            compaction_prompt: None,
+            compact_profile: "fast".into(),
+            summary_slot: None,
+            transcript_dir: None,
+        }
+    }
 }
 
 #[cfg(test)]

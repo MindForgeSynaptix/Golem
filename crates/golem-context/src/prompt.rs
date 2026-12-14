@@ -44,6 +44,26 @@ pub fn render_system_prompt(template: &str, vars: &SystemVars) -> Result<String,
     Ok(text.trim().to_string())
 }
 
+/// Obecné vykreslení šablony z `prompts/` se zadanými proměnnými (chybějící = undefined).
+pub fn render_template(template: &str, vars: &[(&str, String)]) -> Result<String, String> {
+    let mut env = minijinja::Environment::new();
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .trim_blocks(true)
+            .build()
+            .map_err(|e| e.to_string())?,
+    );
+    env.add_template("t", template).map_err(|e| e.to_string())?;
+    let ctx: std::collections::BTreeMap<&str, minijinja::Value> = vars
+        .iter()
+        .map(|(k, v)| (*k, minijinja::Value::from(v.as_str())))
+        .collect();
+    env.get_template("t")
+        .and_then(|t| t.render(ctx))
+        .map(|s| s.trim().to_string())
+        .map_err(|e| e.to_string())
+}
+
 /// Instrukce projektu: první existující soubor z `files` v kořeni projektu, oříznutý na
 /// `max_chars` (rozpočet `instructions_max_tokens` ≈ 4 znaky na token).
 pub fn project_instructions(
@@ -114,6 +134,16 @@ mod tests {
         )
         .unwrap();
         assert!(with_persona.contains("# Persona\nMluv jako pirát."));
+    }
+
+    #[test]
+    fn renders_compaction_prompt_with_target() {
+        let tpl = include_str!("../../../prompts/context/compaction.md");
+        let out = render_template(tpl, &[("target_tokens", "1500".into())]).unwrap();
+        assert!(out.starts_with("Shrň dosavadní průběh"), "{}", &out[..60]);
+        assert!(out.contains("maximálně 1500 tokenů") && out.contains("## Cíl"));
+        let default = render_template(tpl, &[]).unwrap();
+        assert!(default.contains("maximálně 2000 tokenů"));
     }
 
     #[test]

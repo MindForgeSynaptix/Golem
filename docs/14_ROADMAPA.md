@@ -46,8 +46,12 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ `golem eval` runner (docs/16 kap. 4): čisté kopie úloh, verifikátory command/regex/exact/
   composite (+ `event_absent` nad event storem), výsledky v `data/eval/eval.db` a reportech;
   první běh sady dev 5/5, validní tool calls 100 % – [eval/reports/F1-eval-dev.md](../eval/reports/F1-eval-dev.md)
-- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor, komprese kontextu a rozpočty, KV sloty relací,
-  supervisor llama-serveru v démonu, TUI (ratatui), nástroje `todo`/`task`/`skill`
+- ✅ golem-context v1 – zbytek: rozpočet okna (skutečné okno slotu z `/props`), komprese historie
+  při 75 % (profil `fast`, pomocný slot 1, celý přepis do `data/sessions/`, zadání zůstává),
+  relace v SQLite (`sessions`, `messages`) a `golem -p … --resume <id|last>` s uložením/obnovou
+  KV slotu – obnova 18K tokenů za 0,7 s, 98 % promptu z cache
+  ([eval/reports/F1-context-kv.md](../eval/reports/F1-context-kv.md))
+- ⏳ další: sandbox pro spouštění kódu v evalu (Job Object/AppContainer), judge verifikátor, supervisor llama-serveru v démonu, TUI (ratatui), nástroje `todo`/`task`/`skill`
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

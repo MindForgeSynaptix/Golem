@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use golem_agent::{AgentRuntime, Approver, load_policy};
+use golem_agent::{AgentRuntime, Approver, ContextLimits, load_policy};
 use golem_bus::{EventBus, EventStore};
-use golem_context::{SystemVars, project_instructions, render_system_prompt};
+use golem_context::{SystemVars, project_instructions, render_system_prompt, render_template};
 use golem_llm::{LlmBackend, OpenAiClient, profiles_from_toml};
 use golem_tools::ToolRegistry;
 use golem_types::AgentId;
@@ -139,6 +139,41 @@ impl GolemEnv {
             system.push_str(&format!("\n\n# Instrukce projektu ({name})\n{text}"));
         }
         Ok(system)
+    }
+
+    /// Rozpočet okna a komprese: skutečné okno slotu ze serveru (`/props`), jinak konfigurace.
+    pub async fn context_limits(&self, llm: &OpenAiClient) -> ContextLimits {
+        let (n_ctx, slots) = llm.slot_info().await.unwrap_or((None, None));
+        let ctx_size = n_ctx.or_else(|| {
+            self.get(&["llm", "main", "ctx_size"])
+                .and_then(|v| v.as_integer())
+                .map(|n| n as u32)
+        });
+        let ratio = self
+            .get(&["context", "compact_at_ratio"])
+            .and_then(|v| v.as_float())
+            .unwrap_or(0.75) as f32;
+        let target = self
+            .get(&["context", "compact_target_tokens"])
+            .and_then(|v| v.as_integer())
+            .unwrap_or(2000);
+        let profile = self
+            .get(&["context", "compact_profile"])
+            .and_then(|v| v.as_str())
+            .unwrap_or("fast")
+            .to_string();
+        let prompt = std::fs::read_to_string(self.root.join("prompts/context/compaction.md"))
+            .ok()
+            .and_then(|t| render_template(&t, &[("target_tokens", target.to_string())]).ok());
+        ContextLimits {
+            ctx_size,
+            compact_at_ratio: ratio,
+            compaction_prompt: prompt,
+            compact_profile: profile,
+            // Pomocný slot 1 jen tehdy, když ho server má (jinak by požadavek selhal).
+            summary_slot: slots.filter(|n| *n >= 2).map(|_| 1),
+            transcript_dir: Some(self.data_dir().join("sessions")),
+        }
     }
 
     pub fn runtime(
