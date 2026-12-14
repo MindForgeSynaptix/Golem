@@ -791,6 +791,7 @@ dependencies = [
  "async-trait",
  "futures",
  "golem-bus",
+ "golem-context",
  "golem-llm",
  "golem-policy",
  "golem-store",
@@ -846,6 +847,7 @@ dependencies = [
  "golem-types",
  "minijinja",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

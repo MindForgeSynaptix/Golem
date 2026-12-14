@@ -18,6 +18,7 @@ serde_json.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 golem-bus.workspace = true
+golem-context.workspace = true
 tokio.workspace = true
 futures.workspace = true
 tracing.workspace = true

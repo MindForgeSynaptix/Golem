@@ -70,6 +70,12 @@ pub struct Session {
     pub tainted: bool,
     /// KV slot llama-serveru přidělený relaci.
     pub slot: Option<u32>,
+    /// Velikost kontextu po posledním tahu (prompt + výstup, ze serveru); 0 = neznámá.
+    pub context_tokens: u32,
+    /// Počet zpráv, ke kterému se `context_tokens` vztahuje (novější se odhadují).
+    pub counted_len: usize,
+    /// Kolikrát se historie komprimovala.
+    pub compactions: u32,
 }
 
 impl Session {
@@ -80,7 +86,33 @@ impl Session {
             tool_ctx,
             tainted: false,
             slot: Some(0),
+            context_tokens: 0,
+            counted_len: 0,
+            compactions: 0,
         }
+    }
+
+    /// Odhad aktuální velikosti kontextu: poslední změřená + nové zprávy (~3 znaky na token).
+    pub fn estimated_tokens(&self) -> u32 {
+        let new_chars: usize = self
+            .messages
+            .iter()
+            .skip(self.counted_len)
+            .map(|m| {
+                m.content
+                    .iter()
+                    .map(|p| match p {
+                        ContentPart::Text { text } => text.chars().count(),
+                        _ => 0,
+                    })
+                    .sum::<usize>()
+                    + m.tool_calls
+                        .iter()
+                        .map(|c| c.arguments.to_string().len())
+                        .sum::<usize>()
+            })
+            .sum();
+        self.context_tokens + (new_chars / 3) as u32
     }
 }
 
@@ -170,6 +202,12 @@ impl AgentRuntime {
         let tools = self.tools.openai_schemas();
         'turns: while out.turns < cfg.max_turns {
             out.turns += 1;
+            if let Some(limit) = cfg.context.ctx_size
+                && session.context_tokens > 0
+                && session.estimated_tokens() as f32 >= cfg.context.compact_at_ratio * limit as f32
+            {
+                self.compact(session, cfg).await;
+            }
             let req = ChatRequest {
                 messages: session.messages.clone(),
                 tools: tools.clone(),
@@ -231,6 +269,11 @@ impl AgentRuntime {
                 tool_call_id: None,
                 reasoning: (!turn.reasoning.is_empty()).then(|| turn.reasoning.clone()),
             });
+
+            if turn.usage.prompt_tokens > 0 {
+                session.context_tokens = turn.usage.prompt_tokens + turn.usage.completion_tokens;
+                session.counted_len = session.messages.len();
+            }
 
             let truncated = turn.finish == "length";
             if turn.calls.is_empty() && turn.invalid_calls.is_empty() {
@@ -368,30 +411,145 @@ impl AgentRuntime {
         }
     }
 
+    /// Komprese historie (docs/03 kap. 5): prostřední část relace nahradí souhrn od modelu
+    /// (profil bez přemýšlení, pomocný slot), celý přepis jde do souboru. Při jakékoli chybě
+    /// se historie nemění – raději delší kontext než ztracená data.
+    async fn compact(&self, session: &mut Session, cfg: &RunConfig) -> bool {
+        let lim = &cfg.context;
+        let Some(prompt) = &lim.compaction_prompt else {
+            return false;
+        };
+        let Some((start, end)) = golem_context::compaction_range(&session.messages) else {
+            return false;
+        };
+        let tokens_before = session.estimated_tokens();
+        // Zadání (první zpráva uživatele) zůstává v historii; shrnutí ho ale musí znát,
+        // jinak neví, k čemu vynechaná práce směřovala.
+        let task = session.messages[..start]
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::User)
+            .map(|m| golem_context::transcript_text(std::slice::from_ref(m), 4000))
+            .unwrap_or_default();
+        let max_chars = lim.ctx_size.map(|c| c as usize * 2).unwrap_or(60_000);
+        let transcript = golem_context::transcript_text(&session.messages[start..end], max_chars);
+        self.emit(
+            session,
+            "session.compaction.started",
+            json!({"tokens": tokens_before, "messages": end - start}),
+            false,
+        )
+        .await;
+        let started = Instant::now();
+        let req = ChatRequest {
+            messages: vec![
+                text_message(Role::System, prompt.clone()),
+                text_message(
+                    Role::User,
+                    format!(
+                        "Zadání relace (zůstává v kontextu beze změny, NEshrnuj ho, jen podle něj \
+                         urči cíl a co zbývá):\n{task}\n\n---\nHistorie ke shrnutí:\n\n{transcript}"
+                    ),
+                ),
+            ],
+            tools: vec![],
+            profile: ProfileName(lim.compact_profile.clone()),
+            slot: lim.summary_slot.or(session.slot),
+            json_schema: None,
+        };
+        let summary = match self.model_turn_opts(session, req, false).await {
+            Ok(t) if !t.text.trim().is_empty() => t.text,
+            Ok(_) => {
+                self.emit(
+                    session,
+                    "session.compaction.failed",
+                    json!({"error": "prázdné shrnutí"}),
+                    true,
+                )
+                .await;
+                return false;
+            }
+            Err(e) => {
+                self.emit(
+                    session,
+                    "session.compaction.failed",
+                    json!({"error": e.to_string()}),
+                    true,
+                )
+                .await;
+                return false;
+            }
+        };
+        let number = session.compactions + 1;
+        let file = lim.transcript_dir.as_ref().and_then(|dir| {
+            let path = dir.join(format!("{}-compaction-{number}.json", session.id));
+            std::fs::create_dir_all(dir).ok()?;
+            let json = serde_json::to_string_pretty(&session.messages[start..end]).ok()?;
+            std::fs::write(&path, json).ok()?;
+            Some(path.to_string_lossy().replace('\\', "/"))
+        });
+        let removed = end - start;
+        let summary_msg = golem_context::summary_message(&summary, file.as_deref(), removed);
+        session.messages =
+            golem_context::apply_compaction(&session.messages, start, end, summary_msg);
+        session.compactions = number;
+        session.context_tokens = 0; // přesnou velikost změří další tah
+        session.counted_len = session.messages.len();
+        self.emit(
+            session,
+            "session.compacted",
+            json!({
+                "number": number,
+                "removed_messages": removed,
+                "tokens_before": tokens_before,
+                "summary_chars": summary.chars().count(),
+                "transcript_file": file,
+                "duration_ms": started.elapsed().as_millis() as u64,
+            }),
+            true,
+        )
+        .await;
+        true
+    }
+
     /// Stream jednoho tahu modelu; delty jdou na bus, výsledek se složí.
     async fn model_turn(&self, session: &Session, req: ChatRequest) -> Result<ModelTurn, LlmError> {
+        self.model_turn_opts(session, req, true).await
+    }
+
+    /// `live = false`: delty nejdou do UI (pomocné volání, např. shrnutí historie).
+    async fn model_turn_opts(
+        &self,
+        session: &Session,
+        req: ChatRequest,
+        live: bool,
+    ) -> Result<ModelTurn, LlmError> {
         let mut stream = self.llm.chat_stream(req).await?;
         let mut turn = ModelTurn::default();
         while let Some(delta) = stream.next().await {
             match delta {
                 Ok(Delta::Text(t)) => {
-                    self.emit(
-                        session,
-                        "message.assistant.delta",
-                        json!({"text": t}),
-                        false,
-                    )
-                    .await;
+                    if live {
+                        self.emit(
+                            session,
+                            "message.assistant.delta",
+                            json!({"text": t}),
+                            false,
+                        )
+                        .await;
+                    }
                     turn.text.push_str(&t);
                 }
                 Ok(Delta::Reasoning(r)) => {
-                    self.emit(
-                        session,
-                        "message.reasoning.delta",
-                        json!({"text": r}),
-                        false,
-                    )
-                    .await;
+                    if live {
+                        self.emit(
+                            session,
+                            "message.reasoning.delta",
+                            json!({"text": r}),
+                            false,
+                        )
+                        .await;
+                    }
                     turn.reasoning.push_str(&r);
                 }
                 Ok(Delta::ToolCall(c)) => turn.calls.push(c),
@@ -665,7 +823,115 @@ mod tests {
             max_turns: 10,
             profile: "fast".into(),
             parallel_readonly_tools: false,
+            context: crate::ContextLimits::default(),
         }
+    }
+
+    fn usage(prompt: u32) -> Result<Delta, LlmError> {
+        Ok(Delta::Usage(Usage {
+            prompt_tokens: prompt,
+            completion_tokens: 20,
+            ..Default::default()
+        }))
+    }
+
+    #[tokio::test]
+    async fn compacts_history_when_window_fills() {
+        let dir = temp("compact");
+        std::fs::write(dir.join("a.txt"), "data\n").unwrap();
+        let (rt, llm, store) = runtime(
+            vec![
+                vec![
+                    call("c1", "read", json!({"path": "a.txt"})),
+                    usage(300),
+                    Ok(Delta::Done),
+                ],
+                vec![
+                    call("c2", "grep", json!({"pattern": "data"})),
+                    usage(500),
+                    Ok(Delta::Done),
+                ],
+                vec![
+                    call("c3", "glob", json!({"pattern": "*.txt"})),
+                    usage(800),
+                    Ok(Delta::Done),
+                ],
+                // shrnutí (pomocné volání bez nástrojů)
+                vec![
+                    Ok(Delta::Text("## Cíl\nnajít data".into())),
+                    Ok(Delta::Done),
+                ],
+                vec![
+                    Ok(Delta::Text("Hotovo.".into())),
+                    usage(200),
+                    Ok(Delta::Done),
+                ],
+            ],
+            &dir,
+        )
+        .await;
+        let mut c = cfg(PermissionMode::Ask);
+        c.context = crate::ContextLimits {
+            ctx_size: Some(1000),
+            compact_at_ratio: 0.75,
+            compaction_prompt: Some("Shrň.".into()),
+            compact_profile: "fast".into(),
+            summary_slot: Some(1),
+            transcript_dir: Some(dir.join("prepisy")),
+        };
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "najdi data", &c).await;
+        assert_eq!(out.stop, StopReason::Completed);
+        assert_eq!(out.final_text, "Hotovo.");
+        assert_eq!(s.compactions, 1);
+        // system, user, souhrn, poslední tah (glob + výsledek), závěr
+        let roles: Vec<Role> = s.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            [
+                Role::System,
+                Role::User,
+                Role::User,
+                Role::Assistant,
+                Role::Tool,
+                Role::Assistant
+            ]
+        );
+        let ContentPart::Text { text } = &s.messages[2].content[0] else {
+            panic!()
+        };
+        assert!(
+            text.contains("4 zpráv")
+                && text.contains("compaction-1.json")
+                && text.contains("najít data"),
+            "{text}"
+        );
+        {
+            let seen = llm.seen.lock().unwrap();
+            let summary_req = &seen[3];
+            assert!(summary_req.tools.is_empty());
+            let ContentPart::Text { text } = &summary_req.messages[1].content[0] else {
+                panic!()
+            };
+            assert!(
+                text.contains("Zadání relace") && text.contains("najdi data"),
+                "{text}"
+            );
+            assert_eq!(
+                (summary_req.slot, summary_req.profile.0.as_str()),
+                (Some(1), "fast")
+            );
+            // další tah modelu už jde se zkrácenou historií
+            assert_eq!(seen[4].messages.len(), 5);
+        }
+        let files: Vec<_> = std::fs::read_dir(dir.join("prepisy")).unwrap().collect();
+        assert_eq!(files.len(), 1);
+        let ev = store.read_after(&s.id, 0, 1000).await.unwrap();
+        assert!(
+            ev.iter()
+                .any(|e| e.kind == "session.compacted" && e.payload["removed_messages"] == 4)
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn temp(name: &str) -> std::path::PathBuf {

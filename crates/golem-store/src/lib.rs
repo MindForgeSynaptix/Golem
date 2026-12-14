@@ -4,9 +4,11 @@
 //! - F3: LanceDB (vektory + FTS) pro NCM a knowledge base.
 
 pub mod eval;
+pub mod sessions;
 pub mod sqlite;
 
 pub use eval::EvalResultRow;
+pub use sessions::SessionRecord;
 pub use sqlite::SqliteStore;
 
 use std::fs;

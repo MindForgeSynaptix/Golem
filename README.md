@@ -30,8 +30,9 @@ python scripts\validate_eval.py --check-reference # kontrola eval sady a verifik
 (smoke test 10/10 se skutečným modelem na llama.cpp; A/B s enginem Strata dokončeno – výchozím zůstává llama.cpp, viz [eval/reports/F0-backend-ab.md](eval/reports/F0-backend-ab.md)). **Rust kostra (`crates/`) se překládá** (14. 12. 2026, rustc 1.100.1):
 `cargo test --workspace` OK. Fáze F1 běží – hotové: event store na SQLite s hash řetězem,
 streamovací LLM klient (živý test 8/8), nástroje `read/write/edit/grep/glob/shell`, smyčka agenta
-s policy, headless režim `golem -p "úloha" --project <složka>` a eval runner `golem eval` –
-první běh sady dev 5/5 ([eval/reports/F1-eval-dev.md](eval/reports/F1-eval-dev.md)).
+s policy, headless režim `golem -p "úloha" --project <složka>` eval runner `golem eval` –
+první běh sady dev 5/5 ([eval/reports/F1-eval-dev.md](eval/reports/F1-eval-dev.md)) – a kontext v1:
+komprese historie a pokračování relace s KV slotem (`--resume`, obnova 18K tokenů za 0,7 s).
 
 Instalace vývojového prostředí (Rust, pnpm, Python 3.12 pro ML): [docs/15_INSTALACE.md](docs/15_INSTALACE.md).
 

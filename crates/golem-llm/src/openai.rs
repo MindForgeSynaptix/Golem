@@ -430,6 +430,34 @@ impl OpenAiClient {
         Ok(resp.status().is_success())
     }
 
+    /// `GET /props` (llama-server): skutečné okno slotu a počet slotů. `None` = server to neuvádí.
+    pub async fn slot_info(&self) -> Result<(Option<u32>, Option<u32>), LlmError> {
+        let resp = self
+            .http
+            .get(format!("{}/props", self.base_url))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .map_err(|e| LlmError::Connection(e.to_string()))?;
+        if !resp.status().is_success() {
+            return Ok((None, None));
+        }
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|e| LlmError::Protocol(e.to_string()))?;
+        let n_ctx = v
+            .pointer("/default_generation_settings/n_ctx")
+            .or_else(|| v.get("n_ctx"))
+            .and_then(Value::as_u64)
+            .map(|n| n as u32);
+        let slots = v
+            .get("total_slots")
+            .and_then(Value::as_u64)
+            .map(|n| n as u32);
+        Ok((n_ctx, slots))
+    }
+
     async fn post_json(&self, path: &str, body: Value) -> Result<Value, LlmError> {
         let resp = self
             .post(path)
