@@ -106,3 +106,9 @@ expertů ve VRAM, na kartách ≥ 11 GB řádově rychlejší prefill než llama
 **Z toho plyne nejdůležitější návrhové pravidlo:** prefill je drahý (4 minuty na 43K tokenů),
 proto GOLEM drží **stabilní prefix kontextu, znovupoužívá KV cache a ukládá ji na disk**
 (viz [03](docs/03_MODEL_A_INFERENCE.md) a [04](docs/04_AGENT_RUNTIME.md)).
+
+## Licence
+
+GOLEM je licencovaný pod [Apache License 2.0](LICENSE) (viz též [NOTICE](NOTICE)).
+Modely, jejich váhy a externí nástroje (llama.cpp, Strata, Unsloth, ACE-Step …) mají vlastní licence
+a nejsou součástí tohoto repozitáře.
