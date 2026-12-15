@@ -15,6 +15,36 @@
 //! rodičovského PID (s časem vzniku proti recyklaci PID) a uniklé procesy na konci ukončí.
 //! Izolace souborů a sítě (AppContainer / MXC) přijde později.
 
+/// Kdy spouštět `shell` v AppContaineru (izolace souborů a sítě, docs/11 kap. 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppContainerWhen {
+    Off,
+    /// jen v režimu `sandbox-yolo` (docs/04: „vše povoleno, ale jen v sandboxu bez sítě“)
+    #[default]
+    SandboxYolo,
+    Always,
+}
+
+/// Izolace souborů a sítě pro `shell` (`[sandbox]` v config/golem.toml).
+#[derive(Debug, Clone, Default)]
+pub struct Isolation {
+    pub appcontainer: AppContainerWhen,
+    /// Složky, které kontejner smí číst a spouštět (interprety a nástroje v profilu uživatele,
+    /// např. Python, cargo). Projekt dostane plný přístup vždy.
+    pub read_paths: Vec<std::path::PathBuf>,
+}
+
+impl Isolation {
+    pub fn applies(&self, mode: golem_types::PermissionMode) -> bool {
+        cfg!(windows)
+            && match self.appcontainer {
+                AppContainerWhen::Off => false,
+                AppContainerWhen::Always => true,
+                AppContainerWhen::SandboxYolo => mode == golem_types::PermissionMode::SandboxYolo,
+            }
+    }
+}
+
 /// Limity Job Objectu.
 #[derive(Debug, Clone, Copy)]
 pub struct JobLimits {

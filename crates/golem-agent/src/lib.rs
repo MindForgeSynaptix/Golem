@@ -3,11 +3,13 @@
 //! - `runner`: `AgentRuntime::run` – smyčka v1, `Approver`, `Session`, `RunOutcome`.
 
 pub mod runner;
+pub mod subagent;
 
 pub use golem_policy::{PolicyMatcher, load_policy};
 pub use runner::{
     AgentRuntime, ApprovalRequest, Approver, DenyAll, RunOutcome, Session, text_message,
 };
+pub use subagent::TaskTool;
 
 use golem_types::{PermissionMode, ToolCall};
 use serde::Deserialize;

@@ -238,6 +238,21 @@ impl App {
     pub fn on_event(&mut self, ev: &Event) {
         let p = &ev.payload;
         let s = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        // Subagent (nástroj `task`): v transcriptu jen jeho nástroje se jménem subagenta.
+        let sub = golem_agent::subagent::subagent_of(ev);
+        if sub.is_some()
+            && !matches!(
+                ev.kind.as_str(),
+                "tool.call.requested"
+                    | "tool.call.started"
+                    | "tool.call.finished"
+                    | "tool.call.failed"
+                    | "tool.call.denied"
+                    | "agent.stuck"
+            )
+        {
+            return;
+        }
         match ev.kind.as_str() {
             "message.assistant.delta" => {
                 let t = s("text");
@@ -283,7 +298,10 @@ impl App {
                 let args = p.get("args").cloned().unwrap_or_default();
                 self.entries.push(Entry::Tool {
                     id: s("id"),
-                    tool: s("tool"),
+                    tool: match sub {
+                        Some(name) => format!("{name} › {}", s("tool")),
+                        None => s("tool"),
+                    },
                     args: compact_args(&args, &self.header.project_root),
                     status: ToolStatus::Pending,
                     detail: String::new(),
@@ -675,5 +693,24 @@ mod tests {
             Some(Action::Command(SlashCommand::Unknown("xyz".into())))
         );
         assert_eq!(parse_slash("ahoj /mode"), None);
+    }
+
+    #[test]
+    fn subagent_events_show_only_tools() {
+        let mut a = app();
+        let sub = |kind: &str, payload: serde_json::Value| {
+            ev(kind, payload).by_agent(golem_types::AgentId("sub:reviewer".into()))
+        };
+        a.on_event(&sub(
+            "message.assistant.delta",
+            json!({"text": "interní text"}),
+        ));
+        a.on_event(&sub(
+            "tool.call.requested",
+            json!({"id": "s1", "tool": "read", "args": {"path": "x.py"}}),
+        ));
+        a.on_event(&sub("agent.finished", json!({})));
+        assert_eq!(a.entries.len(), 1);
+        assert!(matches!(&a.entries[0], Entry::Tool { tool, .. } if tool == "reviewer › read"));
     }
 }

@@ -195,7 +195,8 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(_) => break,
             };
-            if ev.kind == "agent.finished" {
+            let sub = golem_agent::subagent::subagent_of(&ev).map(String::from);
+            if ev.kind == "agent.finished" && sub.is_none() {
                 break;
             }
             if quiet {
@@ -203,6 +204,28 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
             }
             let p = &ev.payload;
             let text = |k: &str| p.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if let Some(sub) = &sub {
+                // subagent: jen jeho nástroje, odsazeně
+                match ev.kind.as_str() {
+                    "tool.call.requested" => {
+                        let args = p.get("args").map(|a| a.to_string()).unwrap_or_default();
+                        eprintln!(
+                            "  ↳ [{sub}] {} {}",
+                            text("tool"),
+                            dim(&first_line(&args, 120))
+                        );
+                    }
+                    "tool.call.failed" => {
+                        eprintln!("    ✗ {}", first_line(&text("error"), 140))
+                    }
+                    "tool.call.denied" => {
+                        eprintln!("    ⛔ zamítnuto: {}", first_line(&text("reason"), 140))
+                    }
+                    "agent.stuck" => eprintln!("    ⚠ [{sub}] zacyklení: {}", text("reason")),
+                    _ => {}
+                }
+                continue;
+            }
             match ev.kind.as_str() {
                 "message.assistant.delta" => {
                     let t = text("text");
@@ -291,6 +314,7 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         }),
         Some(event_store),
         bus.clone(),
+        &limits,
     )?;
 
     let opened = session::open(

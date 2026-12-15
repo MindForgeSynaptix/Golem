@@ -1,7 +1,9 @@
 //! Nástroj `shell` (docs/04 kap. 3): PowerShell na Windows, bash jinde.
 //! F1: neinteraktivní běh s časovým limitem, stdout+stderr, výstup v UTF-8, každý příkaz
 //! v Job Objectu (`sandbox`): konec/timeout/přerušení zabije celý strom procesů, limit paměti.
-//! Později (F2): PTY (`portable-pty`), běh na pozadí, AppContainer.
+//! V režimu `sandbox-yolo` (nebo vždy, `[sandbox] appcontainer`) běží příkaz navíc
+//! v AppContaineru: bez sítě, zápis jen do projektu (`appcontainer.rs`).
+//! Později (F2): PTY (`portable-pty`), běh na pozadí.
 
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -12,14 +14,14 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::process::Command;
 
-use crate::sandbox::{JobLimits, Sandbox};
+use crate::sandbox::{Isolation, JobLimits, JobStats, Sandbox};
 use crate::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec, parse_args, truncate_middle};
 
 const DEFAULT_TIMEOUT_S: u64 = 120;
 const MAX_TIMEOUT_S: u64 = 600;
 const MAX_OUTPUT_CHARS: usize = 12_000;
 
-pub struct ShellTool(ToolSpec, JobLimits);
+pub struct ShellTool(ToolSpec, JobLimits, Isolation);
 
 impl ShellTool {
     pub fn new() -> Self {
@@ -27,6 +29,10 @@ impl ShellTool {
     }
 
     pub fn with_limits(limits: JobLimits) -> Self {
+        Self::with_isolation(limits, Isolation::default())
+    }
+
+    pub fn with_isolation(limits: JobLimits, isolation: Isolation) -> Self {
         let (shell, hint) = if cfg!(windows) {
             (
                 "PowerShell",
@@ -61,6 +67,7 @@ impl ShellTool {
                 gpu_lease: None,
             },
             limits,
+            isolation,
         )
     }
 }
@@ -136,6 +143,11 @@ impl Tool for ShellTool {
             )));
         }
 
+        if self.2.applies(ctx.mode) {
+            #[cfg(windows)]
+            return self.run_isolated(&a.command, &cwd, timeout, ctx).await;
+        }
+
         let mut cmd = build_command(&a.command);
         cmd.current_dir(&cwd)
             .env("PYTHONIOENCODING", "utf-8")
@@ -180,51 +192,81 @@ impl Tool for ShellTool {
         // ukončí i procesy, které příkaz nechal běžet na pozadí (v jobu i uniklé)
         let stats = sandbox.finish();
         let code = output.status.code().unwrap_or(-1);
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let mut text = format!(
-            "exit code: {code} ({:.1} s)\n",
-            started.elapsed().as_secs_f32()
-        );
-        if !stdout.trim().is_empty() {
-            text.push_str(&format!(
-                "--- stdout ---\n{}\n",
-                truncate_middle(stdout.trim_end(), MAX_OUTPUT_CHARS)
-            ));
-        }
-        if !stderr.trim().is_empty() {
-            text.push_str(&format!(
-                "--- stderr ---\n{}\n",
-                truncate_middle(stderr.trim_end(), MAX_OUTPUT_CHARS / 2)
-            ));
-        }
-        if stdout.trim().is_empty() && stderr.trim().is_empty() {
-            text.push_str("(bez výstupu)\n");
-        }
-        if let Some(limit) = self.1.memory_mb
-            && stats.peak_memory_mb * 100 >= limit * 95
-        {
-            text.push_str(&format!(
-                "⚠ sandbox: příkaz narazil na limit paměti {limit} MB (špička {} MB)\n",
-                stats.peak_memory_mb
-            ));
-        }
-        if stats.escaped_killed > 0 {
-            text.push_str(&format!(
-                "sandbox: ukončeno {} procesů mimo izolaci (aplikace spuštěné přes alias \
-                 WindowsApps, např. python ze Storu) – procesy nepřežijí příkaz\n",
-                stats.escaped_killed
-            ));
-        }
-        if stats.active_processes > 0 {
-            text.push_str(&format!(
-                "sandbox: ukončeno {} procesů, které příkaz nechal běžet na pozadí\n",
-                stats.active_processes
-            ));
-        }
-        Ok(ToolOutput::text(code == 0, text))
+        Ok(format_output(
+            code,
+            &output.stdout,
+            &output.stderr,
+            started,
+            &stats,
+            self.1,
+            false,
+        ))
     }
 }
+
+/// Text výsledku pro model (společný pro běh s izolací i bez).
+fn format_output(
+    code: i32,
+    stdout: &[u8],
+    stderr: &[u8],
+    started: Instant,
+    stats: &JobStats,
+    limits: JobLimits,
+    isolated: bool,
+) -> ToolOutput {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    let mut text = format!(
+        "exit code: {code} ({:.1} s)\n",
+        started.elapsed().as_secs_f32()
+    );
+    if !stdout.trim().is_empty() {
+        text.push_str(&format!(
+            "--- stdout ---\n{}\n",
+            truncate_middle(stdout.trim_end(), MAX_OUTPUT_CHARS)
+        ));
+    }
+    if !stderr.trim().is_empty() {
+        text.push_str(&format!(
+            "--- stderr ---\n{}\n",
+            truncate_middle(stderr.trim_end(), MAX_OUTPUT_CHARS / 2)
+        ));
+    }
+    if stdout.trim().is_empty() && stderr.trim().is_empty() {
+        text.push_str("(bez výstupu)\n");
+    }
+    if let Some(limit) = limits.memory_mb
+        && stats.peak_memory_mb * 100 >= limit * 95
+    {
+        text.push_str(&format!(
+            "⚠ sandbox: příkaz narazil na limit paměti {limit} MB (špička {} MB)\n",
+            stats.peak_memory_mb
+        ));
+    }
+    if stats.escaped_killed > 0 {
+        text.push_str(&format!(
+            "sandbox: ukončeno {} procesů mimo izolaci (aplikace spuštěné přes alias \
+             WindowsApps, např. python ze Storu) – procesy nepřežijí příkaz\n",
+            stats.escaped_killed
+        ));
+    }
+    if stats.active_processes > 0 {
+        text.push_str(&format!(
+            "sandbox: ukončeno {} procesů, které příkaz nechal běžet na pozadí\n",
+            stats.active_processes
+        ));
+    }
+    if isolated {
+        text.push_str(
+            "sandbox: AppContainer – bez sítě (ani localhost), zápis jen v projektu; soubory \
+             mimo projekt (kromě povolených nástrojů) jsou nepřístupné (\"Přístup odepřen\")\n",
+        );
+    }
+    ToolOutput::text(code == 0, text)
+}
+
+#[cfg(windows)]
+mod isolated;
 
 #[cfg(test)]
 mod tests {

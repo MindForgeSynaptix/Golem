@@ -51,6 +51,14 @@ id = "skills-load"
 tool = "skill"
 action = "allow"
 
+# Delegování na subagenta (nástroj task). Každou akci subagenta (zápis, shell, čtení tajných
+# souborů…) policy vyhodnocuje zvlášť se stejnými pravidly, schvalováním a režimem.
+# Schváleno uživatelem 15. 12. 2026.
+[[rule]]
+id = "subagents"
+tool = "task"
+action = "allow"
+
 # ---- zápis ------------------------------------------------------------------------------
 [[rule]]
 id = "write-project"

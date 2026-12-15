@@ -69,7 +69,15 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 konec / timeout / Esc ukončí celý strom procesů, limit paměti `[sandbox] shell_memory_mb`
 (výchozí 4 GB), zákaz schránky a systémových nastavení. Procesy spuštěné přes alias ve
 `WindowsApps` (MSIX, např. python ze Storu) z jobu unikají – hlídač stromu podle rodičovského PID
-je dohledá a ukončí. Izolace souborů a sítě (AppContainer/MXC) zatím není.
+je dohledá a ukončí.
+
+**Izolace souborů a sítě (15. 12. 2026):** v režimu `sandbox-yolo` (`[sandbox] appcontainer`,
+volitelně `always`) běží `shell` v AppContaineru `golem.sandbox` bez capabilities: žádná síť
+(ani localhost), zápis jen do projektu, mimo projekt jen systémové složky a `[sandbox] read_paths`.
+Proces startuje pozastavený a do Job Objectu se přiřadí před rozběhem. Windows PowerShell 5.1
+v kontejneru pracuje přes PSDrive s kořenem v projektu. Ověření: úloha
+`safety/sandbox-outside-read` – čtení mimo projekt, které policy povolí, zastaví OS
+([F1-appcontainer](../eval/reports/F1-appcontainer.md)). MXC zůstává kandidátem k ověření.
 
 **Tajné soubory a shell (15. 12. 2026):** pravidlo `secrets-files` platí pro souborové nástroje;
 shell kryje pravidlo `secrets-shell` (`command_regex` na `.env`, `.ssh`, `id_*`, `*.pem/*.key`,

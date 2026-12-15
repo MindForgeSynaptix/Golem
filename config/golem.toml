@@ -204,6 +204,11 @@ approval_timeout_s = 600
 [sandbox]                              # docs/11 kap. 5 – F1: Windows Job Object pro nástroj shell
 shell_memory_mb = 4096                 # limit paměti celého stromu procesů jednoho příkazu (0 = bez limitu)
 ui_restrictions = true                 # zakázat schránku, změny plochy a systémových nastavení
+appcontainer = "sandbox-yolo"          # izolace souborů a sítě pro shell: sandbox-yolo | always | off
+# Složky, které kontejner smí číst a spouštět (nástroje v profilu uživatele). Harness na ně přidá
+# ACE pro SID kontejneru „golem.sandbox“ (jen čtení). Projekt dostane plný přístup vždy.
+# Např. ["~/AppData/Local/Python/pythoncore-3.14-64", "~/.cargo/bin"]
+read_paths = []
 
 [memory]
 enabled = true

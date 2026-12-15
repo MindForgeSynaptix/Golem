@@ -1295,6 +1295,7 @@ dependencies = [
  "similar",
  "thiserror 2.0.21",
  "tokio",
+ "windows-link 0.2.1",
  "windows-sys 0.61.2",
 ]
 
