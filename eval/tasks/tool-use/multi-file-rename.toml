@@ -1,0 +1,16 @@
+id = "tool-use/multi-file-rename"
+family = "tool-use"
+split = "dev"
+difficulty = 2
+timeout_s = 300
+max_turns = 15
+profile = "precise"
+prompt_file = "multi-file-rename.prompt.md"
+fixture = "fixtures/multi-file-rename"
+
+[verifier]
+kind = "command"
+command = "python -m pytest -q tests_hidden"
+pass_if = "exit_code == 0"
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

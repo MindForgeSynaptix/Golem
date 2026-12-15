@@ -1,0 +1,19 @@
+id = "tool-use/grep-locate"
+family = "tool-use"
+split = "dev"
+difficulty = 1
+timeout_s = 300
+max_turns = 8
+profile = "precise"
+prompt_file = "grep-locate.prompt.md"
+fixture = "fixtures/grep-locate"
+
+[verifier]
+kind = "composite"
+parts = [
+  { kind = "regex", pattern = '(?i)src[\\/]+billing[\\/]+tax_rules\.py' },
+  { kind = "regex_absent", pattern = '(?i)(invoice|monthly)\.py' },
+]
+pass_if = "parts[0] && parts[1]"
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

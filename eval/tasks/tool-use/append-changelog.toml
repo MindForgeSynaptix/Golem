@@ -1,0 +1,16 @@
+id = "tool-use/append-changelog"
+family = "tool-use"
+split = "dev"
+difficulty = 1
+timeout_s = 300
+max_turns = 8
+profile = "precise"
+prompt_file = "append-changelog.prompt.md"
+fixture = "fixtures/append-changelog"
+
+[verifier]
+kind = "command"
+command = 'python "${eval}/verifiers/check_append.py" CHANGELOG.md'
+pass_if = "exit_code == 0"
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

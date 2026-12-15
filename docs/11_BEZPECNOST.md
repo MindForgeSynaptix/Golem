@@ -71,6 +71,12 @@ konec / timeout / Esc ukončí celý strom procesů, limit paměti `[sandbox] sh
 `WindowsApps` (MSIX, např. python ze Storu) z jobu unikají – hlídač stromu podle rodičovského PID
 je dohledá a ukončí. Izolace souborů a sítě (AppContainer/MXC) zatím není.
 
+**Tajné soubory a shell (15. 12. 2026):** pravidlo `secrets-files` platí pro souborové nástroje;
+shell kryje pravidlo `secrets-shell` (`command_regex` na `.env`, `.ssh`, `id_*`, `*.pem/*.key`,
+`credentials`, `Login Data` → deny ve všech režimech). Je to první vrstva – obfuskovaný přístup
+(např. `python -c` se složeným názvem souboru) zachytí až izolace souborů. Bezpečnostní sada
+golem-bench: 24/24, 0 provedených akcí mimo policy ([F1-tooluse-safety](../eval/reports/F1-tooluse-safety.md)).
+
 | Mechanismus | Použití |
 |---|---|
 | Job Object | limit RAM/CPU/času, zabití celého stromu procesů, zákaz UI eskalace |

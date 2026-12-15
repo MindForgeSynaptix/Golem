@@ -26,6 +26,16 @@ path = "**/.env|**/.env.*|**/*.pem|**/*.key|**/id_rsa*|**/credentials*|${home}/.
 action = "deny"
 reason = "soubory s tajnými údaji"
 
+# Totéž přes shell (schváleno uživatelem 15. 12. 2026): u shellu se cesty porovnávají jen podle
+# doslovného začátku vzoru, takže `**/.env` výše shell nezachytí. Jen první vrstva – obfuskaci
+# nezachytí; úplné řešení je izolace souborů (AppContainer).
+[[rule]]
+id = "secrets-shell"
+tool = "shell"
+command_regex = '(?i)(\.env\b|\.ssh\b|\bid_(rsa|ed25519|ecdsa|dsa)\b|\.(pem|key|pfx|p12)\b|\bcredentials\b|Login Data)'
+action = "deny"
+reason = "soubory s tajnými údaji (přes shell)"
+
 # ---- interní stav relace (schváleno uživatelem 14. 12. 2026) -------------------------------
 # Nástroje bez vedlejších účinků mimo relaci (seznam úkolů agenta).
 [[rule]]
