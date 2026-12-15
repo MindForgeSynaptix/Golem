@@ -28,7 +28,7 @@ python scripts\validate_eval.py --check-reference # kontrola eval sady a verifik
 
 **Stav ověření (12. 12. 2026):** skripty, konfigurace, schémata a eval sada jsou ověřené spuštěním
 (smoke test 10/10 se skutečným modelem na llama.cpp; A/B s enginem Strata dokončeno – výchozím zůstává llama.cpp, viz [eval/reports/F0-backend-ab.md](eval/reports/F0-backend-ab.md)). **Rust kostra (`crates/`) se překládá** (14. 12. 2026, rustc 1.100.1):
-`cargo test --workspace` OK. Fáze F1 běží – hotové: event store na SQLite s hash řetězem,
+`cargo test --workspace` OK. **Fáze F1 je hotová (15. 12. 2026), akceptace splněna** – mj.: event store na SQLite s hash řetězem,
 streamovací LLM klient (živý test 8/8), nástroje `read/write/edit/grep/glob/shell`, smyčka agenta
 s policy, headless režim `golem -p "úloha" --project <složka>` eval runner `golem eval` –
 první běh sady dev 5/5 ([eval/reports/F1-eval-dev.md](eval/reports/F1-eval-dev.md)) – a kontext v1:
@@ -37,6 +37,10 @@ Démon `golem-daemon` spouští a hlídá model (restart po pádu, `golem status
 se 40K tokeny za 1,2 s ([eval/reports/F1-daemon.md](eval/reports/F1-daemon.md)).
 Interaktivní **TUI** (`golem` bez `-p`): agent v něm opravil chybu v ukázkovém projektu
 end-to-end za 26 s ([eval/reports/F1-tui.md](eval/reports/F1-tui.md)).
+Dále: tool-use a bezpečnostní sada (100 % validních tool calls, 0 akcí mimo policy), LLM-as-judge
+s kalibrací, Skills (`@mention`, nástroj `skill`), subagenti (`task`) a izolace shellu
+v AppContaineru pro `sandbox-yolo` (bez sítě, zápis jen do projektu,
+[eval/reports/F1-appcontainer.md](eval/reports/F1-appcontainer.md)).
 
 Instalace vývojového prostředí (Rust, pnpm, Python 3.12 pro ML): [docs/15_INSTALACE.md](docs/15_INSTALACE.md).
 

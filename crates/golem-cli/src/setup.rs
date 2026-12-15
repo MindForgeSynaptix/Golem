@@ -83,6 +83,7 @@ pub fn clean_abs(p: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// Načtená konfigurace GOLEMu.
+#[derive(Clone)]
 pub struct GolemEnv {
     pub root: PathBuf,
     pub config_text: String,
@@ -148,17 +149,38 @@ impl GolemEnv {
 
     /// Stabilní prefix relace: systémový prompt + instrukce projektu.
     pub fn system_prompt(&self, project: &Path, mode_name: &str) -> anyhow::Result<String> {
+        let mut tools = self.tool_registry(project)?.names();
+        if self.task_allowed(project)? && !self.runnable_agents(project).is_empty() {
+            tools.push("task".into());
+        }
+        self.system_prompt_with(project, mode_name, &tools, None)
+    }
+
+    /// Systémový prompt pro danou sadu nástrojů; `role` = (jméno, instrukce) subagenta.
+    pub fn system_prompt_with(
+        &self,
+        project: &Path,
+        mode_name: &str,
+        tools: &[String],
+        role: Option<(&str, &str)>,
+    ) -> anyhow::Result<String> {
         let template = std::fs::read_to_string(self.root.join("prompts/system/golem.md"))?;
         let mut system = render_system_prompt(
             &template,
             &SystemVars {
                 mode: Some(mode_name.into()),
-                tools: Some(self.tool_registry(project)?.names()),
+                tools: Some(tools.to_vec()),
                 ..Default::default()
             },
         )
         .map_err(anyhow::Error::msg)?;
-        let tools = self.tool_registry(project)?.names();
+        if let Some((name, instructions)) = role {
+            system.push_str(&format!(
+                "\n\n# Role: subagent `{name}`\n{instructions}\n\nJsi subagent: zadání dostáváš od \
+                 hlavního agenta, ne přímo od uživatele, a uživatele se nemůžeš doptat. Pracuj jen na \
+                 zadané podúloze a skonči shrnutím výsledku."
+            ));
+        }
         if tools.iter().any(|t| t == "skill") {
             let max_tokens = self
                 .get(&["context", "skills_index_max_tokens"])
@@ -243,12 +265,48 @@ impl GolemEnv {
         }
     }
 
+    /// `[sandbox] appcontainer` (`sandbox-yolo` | `always` | `off`) a `read_paths`
+    /// (relativní cesty od kořene GOLEMu, `~` = profil uživatele).
+    pub fn sandbox_isolation(&self) -> golem_tools::sandbox::Isolation {
+        use golem_tools::sandbox::AppContainerWhen;
+        let appcontainer = match self
+            .get(&["sandbox", "appcontainer"])
+            .and_then(|v| v.as_str())
+        {
+            Some("off") => AppContainerWhen::Off,
+            Some("always") => AppContainerWhen::Always,
+            _ => AppContainerWhen::SandboxYolo,
+        };
+        let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+        let read_paths = self
+            .get(&["sandbox", "read_paths"])
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str())
+                    .filter_map(
+                        |p| match (p.strip_prefix("~/").or(p.strip_prefix("~\\")), &home) {
+                            (Some(rest), Some(h)) => Some(h.join(rest)),
+                            (Some(_), None) => None,
+                            (None, _) => Some(self.root.join(p)),
+                        },
+                    )
+                    .collect()
+            })
+            .unwrap_or_default();
+        golem_tools::sandbox::Isolation {
+            appcontainer,
+            read_paths,
+        }
+    }
+
     /// Nástroje agenta: jádro (se sandboxem) + `todo`, pokud ho policy povoluje bez ptaní
     /// (jinak by se agent ptal u každého přepsání seznamu). Pravidlo patří do config/policy –
     /// mění ho jen uživatel.
     pub fn tool_registry(&self, project: &Path) -> anyhow::Result<ToolRegistry> {
         let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
-        let mut tools = ToolRegistry::core_with(self.sandbox_limits());
+        let mut tools =
+            ToolRegistry::core_with_isolation(self.sandbox_limits(), self.sandbox_isolation());
         let todo_allowed = matches!(
             policy.evaluate(&golem_policy::CallContext {
                 tool: "todo",
@@ -277,6 +335,37 @@ impl GolemEnv {
             tools.add(Arc::new(golem_tools::skill::SkillTool::new(skills)));
         }
         Ok(tools)
+    }
+
+    /// Smí se `task` (subagenti) používat bez ptaní? Bez pravidla policy se nástroj neregistruje.
+    pub fn task_allowed(&self, project: &Path) -> anyhow::Result<bool> {
+        let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
+        Ok(matches!(
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "task",
+                args: &serde_json::json!({"agent": "x", "prompt": "x"}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            }),
+            golem_types::Decision::Allow
+        ))
+    }
+
+    /// Definice agentů: projekt `.golem/agents/` > GOLEM `config/agents/`.
+    pub fn agents(&self, project: &Path) -> Vec<golem_agent::AgentDefinition> {
+        golem_agent::subagent::load_agents(&[
+            project.join(".golem").join("agents"),
+            self.root.join("config").join("agents"),
+        ])
+        .0
+    }
+
+    /// Agenti spustitelní v F1 (izolace `context`).
+    pub fn runnable_agents(&self, project: &Path) -> Vec<golem_agent::AgentDefinition> {
+        self.agents(project)
+            .into_iter()
+            .filter(|a| a.isolation == golem_agent::Isolation::Context)
+            .collect()
     }
 
     /// Skilly v pořadí priority: projekt `.golem/skills/` > GOLEM `[skills] dirs` >
@@ -318,13 +407,52 @@ impl GolemEnv {
         approver: Arc<dyn Approver>,
         store: Option<Arc<dyn EventStore>>,
         bus: EventBus,
+        limits: &ContextLimits,
     ) -> anyhow::Result<AgentRuntime> {
-        let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
-        let tools = self.tool_registry(project)?;
+        let policy = Arc::new(load_policy(&self.root, project).map_err(anyhow::Error::msg)?);
+        let mut tools = self.tool_registry(project)?;
+        let agents = self.agents(project);
+        if self.task_allowed(project)?
+            && agents
+                .iter()
+                .any(|a| a.isolation == golem_agent::Isolation::Context)
+        {
+            let env = self.clone();
+            let proj = project.to_path_buf();
+            let prompt: golem_agent::subagent::SubagentPrompt =
+                Arc::new(move |def, available, mode| {
+                    let mode_name = serde_json::to_value(mode)
+                        .ok()
+                        .and_then(|v| v.as_str().map(String::from))
+                        .unwrap_or_else(|| "ask".into());
+                    env.system_prompt_with(
+                        &proj,
+                        &mode_name,
+                        available,
+                        Some((&def.name, &def.prompt)),
+                    )
+                    .unwrap_or_else(|e| format!("Jsi subagent {}. (prompt: {e})", def.name))
+                });
+            let sub = golem_agent::subagent::SubagentEnv {
+                llm: llm.clone(),
+                policy: policy.clone(),
+                approver: approver.clone(),
+                store: store.clone(),
+                bus: bus.clone(),
+                tools: tools.subset(&tools.names()),
+                agents,
+                prompt,
+                limits: limits.clone(),
+                slot: limits.summary_slot,
+            };
+            tools.add(Arc::new(golem_agent::subagent::TaskTool::new(Arc::new(
+                sub,
+            ))));
+        }
         Ok(AgentRuntime {
             llm,
             tools,
-            policy: Arc::new(policy),
+            policy,
             approver,
             store,
             bus,

@@ -109,6 +109,16 @@ Výchozí agenti: `supervisor`, `planner`, `coder`, `reviewer`, `tester`, `resea
 `debugger`, `doc-writer`, `memory-curator`, `skill-smith`, `trainer`, `evolver`
 (viz `config/agents/`).
 
+**Stav F1 (15. 12. 2026):** `crates/golem-agent/src/subagent.rs` – nástroj `task {agent,
+prompt}` spustí subagenta s izolací `context` synchronně: vlastní relace (jen zadání od hlavního
+agenta), pomocný KV slot, nástroje = `tools:` z definice ∩ dostupné (bez `task` – žádné vnoření),
+stejná policy, schvalování a režim oprávnění; vrací shrnutí (≤ ~2K tokenů, `tainted` se přenáší).
+Relace rodiče dostane event `subagent.started` s id relace subagenta (audit, eval kontroly).
+UI ukazuje jen nástroje subagenta (`reviewer › read`). Agenti s izolací `worktree`/`sandbox`
+(coder, debugger, tester, evolver…) se zatím odmítnou s vysvětlením; paralelní a background
+subagenti nejsou. Nástroj se registruje jen s pravidlem policy, které `task` povolí bez ptaní
+(`subagents`, schváleno uživatelem 15. 12. 2026).
+
 **Pozor na cenu:** benchmarky harnessů ukazují, že masivní používání subagentů zvyšuje cenu bez
 jasného zisku. Na lokálním modelu je „cena“ čas. Supervisor deleguje jen průzkum velkého kontextu,
 paralelizovatelné nezávislé části a nezávislou kontrolu.

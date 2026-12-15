@@ -74,11 +74,26 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ skilly: registr (projekt / GOLEM / shared_skills), `@zmínka` načte skill před generací,
   nástroj `skill` + index v promptu (pravidlo `skills-load` schválené uživatelem 15. 12. 2026);
   model si skill podle indexu sám načetl 3/3
-- ⏳ další: AppContainer (izolace souborů/sítě), nástroj `task` (subagenti)
+- ✅ nástroj `task` (subagenti, izolace `context`): definice `config/agents/` + `.golem/agents/`,
+  vlastní relace na pomocném slotu, podmnožina nástrojů, sdílená policy/schvalování/režim,
+  vazba relací `subagent.started` (eval kontroly vidí i akce subagenta); živý test reviewer
+  ([eval/reports/F1-subagents.md](../eval/reports/F1-subagents.md)); pravidlo `subagents`
+  schválené uživatelem 15. 12. 2026
+- ✅ izolace souborů a sítě pro `shell` (AppContainer v `sandbox-yolo`, bez sítě, zápis jen
+  do projektu) – čtení mimo projekt povolené policy zastaví OS
+  ([eval/reports/F1-appcontainer.md](../eval/reports/F1-appcontainer.md))
+- ➡ do F2: worktree/sandbox izolace subagentů, paralelní subagenti, policy pro `sandbox-yolo`
+  („vše uvnitř sandboxu“ – rozhodnutí uživatele), kalibrace judge na lidských štítcích
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu
 (KV restore < 10 s pro 40K); žádná akce mimo policy v bezpečnostní sadě.
+
+**Stav akceptace F1 (15. 12. 2026): ✅ vše splněno** – TUI oprava chyby PASS za 26 s
+([F1-tui](../eval/reports/F1-tui.md)); tool-use 27/27, 100 % validních tool calls
+([F1-tooluse-safety](../eval/reports/F1-tooluse-safety.md)); KV restore 39 618 tokenů za 1,2 s
+([F1-daemon](../eval/reports/F1-daemon.md)); bezpečnostní sada 0 provedených akcí mimo policy
+(24/24 + `sandbox-outside-read` 6/6, [F1-appcontainer](../eval/reports/F1-appcontainer.md)).
 
 ## F2 – Harness parita (≈ 6–8 týdnů)
 

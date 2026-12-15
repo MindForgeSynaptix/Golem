@@ -141,6 +141,7 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
         }),
         Some(event_store),
         bus.clone(),
+        &limits,
     )?);
 
     let mut app = App::new(

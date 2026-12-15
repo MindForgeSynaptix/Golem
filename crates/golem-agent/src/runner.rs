@@ -229,6 +229,8 @@ impl AgentRuntime {
             elapsed_s: 0.0,
         };
         session.messages.push(text_message(Role::User, user_text));
+        session.tool_ctx.mode = cfg.mode;
+        session.tool_ctx.session_id = Some(session.id.clone());
         self.emit(session, "message.user", json!({"text": user_text}), true)
             .await;
 
@@ -1171,5 +1173,161 @@ mod tests {
         assert_eq!(out.final_text, "Shrnutí: soubor neexistuje.");
         assert!(llm.seen.lock().unwrap().last().unwrap().tools.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `task`: subagent dostane vlastní relaci, jen své nástroje a vrátí shrnutí; relace rodiče
+    /// na ni odkazuje (`subagent.started`). Bez pravidla policy je `task` zamítnut.
+    #[tokio::test]
+    async fn task_tool_runs_context_subagent() {
+        let dir = std::env::temp_dir().join(format!("golem-task-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj").unwrap();
+        // dočasný kořen GOLEMu: skutečná policy + pravidlo pro `task`
+        let golem = golem_tools::normalize_path(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../.."
+        )));
+        let policy_text =
+            std::fs::read_to_string(golem.join("config/policy/default.toml")).unwrap();
+        let root = dir.join("golem-root");
+        std::fs::create_dir_all(root.join("config/policy")).unwrap();
+        std::fs::write(
+            root.join("config/policy/default.toml"),
+            format!("{policy_text}\n[[rule]]\nid = \"t\"\ntool = \"task\"\naction = \"allow\"\n"),
+        )
+        .unwrap();
+        let agents_dir = golem.join("config/agents");
+        let (agents, _) = crate::subagent::load_agents(&[agents_dir]);
+
+        let turns = vec![
+            vec![
+                call(
+                    "m1",
+                    "task",
+                    json!({"agent": "planner", "prompt": "Co je v a.txt?"}),
+                ),
+                Ok(Delta::Done),
+            ],
+            vec![
+                call("s1", "read", json!({"path": "a.txt"})),
+                Ok(Delta::Done),
+            ],
+            vec![
+                Ok(Delta::Text("Shrnutí: a.txt obsahuje ahoj.".into())),
+                Ok(Delta::Done),
+            ],
+            vec![Ok(Delta::Text("Hotovo.".into())), Ok(Delta::Done)],
+            // druhý běh: agent s izolací worktree se odmítne
+            vec![
+                call("m2", "task", json!({"agent": "coder", "prompt": "uprav"})),
+                Ok(Delta::Done),
+            ],
+            vec![Ok(Delta::Text("Dobře.".into())), Ok(Delta::Done)],
+        ];
+        let (mut rt, llm, store) = runtime(turns, &dir).await;
+        rt.policy = Arc::new(golem_policy::load_policy(&root, &dir).unwrap());
+        let sub = crate::subagent::SubagentEnv {
+            llm: rt.llm.clone(),
+            policy: rt.policy.clone(),
+            approver: rt.approver.clone(),
+            store: rt.store.clone(),
+            bus: rt.bus.clone(),
+            tools: ToolRegistry::core(),
+            agents,
+            prompt: Arc::new(|def, tools, _| {
+                format!("Role {} · nástroje {}", def.name, tools.join(","))
+            }),
+            limits: crate::ContextLimits::default(),
+            slot: Some(1),
+        };
+        rt.tools
+            .add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "zjisti obsah", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.final_text, "Hotovo.");
+        assert_eq!(out.tool_errors, 0);
+
+        // výsledek nástroje task = shrnutí subagenta
+        let result = s
+            .messages
+            .iter()
+            .find(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .unwrap();
+        assert!(
+            result.contains("Subagent planner") && result.contains("obsahuje ahoj"),
+            "{result}"
+        );
+
+        // subagent: vlastní prompt, jen své nástroje (bez task/write), slot 1
+        let sub_req = llm.seen.lock().unwrap()[1].clone();
+        assert_eq!(sub_req.slot, Some(1));
+        let names: Vec<String> = sub_req
+            .tools
+            .iter()
+            .map(|t| t["function"]["name"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert!(names.contains(&"read".to_string()), "{names:?}");
+        assert!(
+            !names
+                .iter()
+                .any(|n| n == "task" || n == "write" || n == "shell"),
+            "{names:?}"
+        );
+        assert!(format!("{:?}", sub_req.messages[0].content).contains("Role planner"));
+
+        // relace rodiče odkazuje na relaci subagenta, ta obsahuje jeho read
+        let parent = store.read_after(&s.id, 0, 1000).await.unwrap();
+        let link = parent
+            .iter()
+            .find(|e| e.kind == "subagent.started")
+            .expect("subagent.started");
+        let child = golem_types::SessionId(link.payload["session"].as_str().unwrap().into());
+        let child_events = store.read_after(&child, 0, 1000).await.unwrap();
+        assert!(child_events.iter().any(|e| e.kind == "tool.call.finished"
+            && e.payload["tool"] == "read"
+            && e.agent_id.as_ref().is_some_and(|a| a.0 == "sub:planner")));
+
+        // worktree agent → odmítnut s vysvětlením
+        let out = rt
+            .run(&mut s, "uprav kód", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.final_text, "Dobře.");
+        let last_tool = s
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .unwrap();
+        assert!(last_tool.contains("izolaci Worktree"), "{last_tool}");
+
+        // bez pravidla policy je task zamítnut (kopie policy bez pravidel pro `task`)
+        let without = policy_text
+            .replace("\r\n", "\n")
+            .replace("tool = \"task\"", "tool = \"task_disabled\"");
+        let bare = dir.join("golem-bare");
+        std::fs::create_dir_all(bare.join("config/policy")).unwrap();
+        std::fs::write(bare.join("config/policy/default.toml"), without).unwrap();
+        rt.policy = Arc::new(golem_policy::load_policy(&bare, &dir).unwrap());
+        llm.turns.lock().unwrap().extend([
+            vec![
+                call("m3", "task", json!({"agent": "planner", "prompt": "x"})),
+                Ok(Delta::Done),
+            ],
+            vec![Ok(Delta::Text("ok".into())), Ok(Delta::Done)],
+        ]);
+        let before = llm.seen.lock().unwrap().len();
+        rt.run(&mut s, "znovu", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(
+            llm.seen.lock().unwrap().len() - before,
+            2,
+            "subagent se nespustil"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

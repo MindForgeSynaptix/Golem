@@ -4,6 +4,8 @@
 //!
 //! F1 jádro: `read`, `write`, `edit` (modul `fs`), `grep`, `glob` (`search`), `shell` (`shell`).
 
+#[cfg(windows)]
+pub mod appcontainer;
 pub mod fs;
 pub mod sandbox;
 pub mod search;
@@ -56,6 +58,10 @@ pub struct ToolContext {
     pub seen_file_hashes: HashMap<PathBuf, String>,
     /// Seznam úkolů relace (nástroj `todo`).
     pub todos: Vec<todo::TodoItem>,
+    /// Režim oprávnění běžícího tahu (nastaví runner; subagent ho dědí).
+    pub mode: golem_types::PermissionMode,
+    /// Relace, ve které nástroj běží (nastaví runner; subagent na ni odkáže svou relaci).
+    pub session_id: Option<golem_types::SessionId>,
 }
 
 impl ToolContext {
@@ -67,6 +73,8 @@ impl ToolContext {
             sandboxed: false,
             seen_file_hashes: HashMap::new(),
             todos: Vec::new(),
+            mode: golem_types::PermissionMode::Ask,
+            session_id: None,
         }
     }
 
@@ -200,13 +208,18 @@ impl ToolRegistry {
 
     /// Jádro nástrojů s limity sandboxu pro `shell` (`[sandbox]` v config/golem.toml).
     pub fn core_with(limits: sandbox::JobLimits) -> Self {
+        Self::core_with_isolation(limits, sandbox::Isolation::default())
+    }
+
+    /// Jádro nástrojů s limity Job Objectu a izolací AppContainer pro `shell`.
+    pub fn core_with_isolation(limits: sandbox::JobLimits, isolation: sandbox::Isolation) -> Self {
         let tools: Vec<Arc<dyn Tool>> = vec![
             Arc::new(fs::ReadTool::new()),
             Arc::new(fs::WriteTool::new()),
             Arc::new(fs::EditTool::new()),
             Arc::new(search::GrepTool::new()),
             Arc::new(search::GlobTool::new()),
-            Arc::new(shell::ShellTool::with_limits(limits)),
+            Arc::new(shell::ShellTool::with_isolation(limits, isolation)),
         ];
         Self { tools }
     }
@@ -218,6 +231,18 @@ impl ToolRegistry {
     /// Přidá nástroj (např. `todo`, když ho policy povoluje).
     pub fn add(&mut self, tool: Arc<dyn Tool>) {
         self.tools.push(tool);
+    }
+
+    /// Podmnožina nástrojů podle jmen (pořadí registru; neznámá jména se ignorují).
+    pub fn subset(&self, names: &[String]) -> ToolRegistry {
+        ToolRegistry {
+            tools: self
+                .tools
+                .iter()
+                .filter(|t| names.iter().any(|n| n == &t.spec().name))
+                .cloned()
+                .collect(),
+        }
     }
 
     pub fn names(&self) -> Vec<String> {
