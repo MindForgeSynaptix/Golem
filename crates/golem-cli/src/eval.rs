@@ -5,9 +5,9 @@
 //! verifikátor. Výsledky jdou do `data/eval/eval.db` (eval_runs/eval_results + eventy relací)
 //! a do `report.md` / `report.json` v adresáři běhu.
 //!
-//! F1 umí verifikátory `command`, `regex`, `exact` a `composite` s částmi `event_absent`,
-//! `regex`, `exact`. Úlohy s `judge`, `memory_cited` nebo více relacemi se poctivě přeskočí
-//! (status `skipped` + důvod) – nepočítají se do úspěšnosti.
+//! F1 umí verifikátory `command`, `regex`, `exact`, `judge` (text, viz `judge.rs`)
+//! a `composite`. Úlohy s `memory_cited`, judge s vision, prohlížečem nebo více relacemi se
+//! poctivě přeskočí (status `skipped` + důvod) – nepočítají se do úspěšnosti.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ use golem_types::PermissionMode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::judge::{Judge, read_files};
 use crate::setup::GolemEnv;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -43,6 +44,38 @@ pub struct Part {
     /// Pro `kind = "command"`: příkaz v pracovní složce úlohy (projde při exit code 0).
     #[serde(default)]
     pub command: Option<String>,
+    /// Pro `kind = "judge"`: rubrika přímo, nebo soubor (`${eval}/…`).
+    #[serde(default)]
+    pub rubric: Option<String>,
+    #[serde(default)]
+    pub rubric_file: Option<String>,
+    /// Soubory z pracovní složky, které judge uvidí.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Judge se screenshotem (F2) / v jiné relaci (F3) – zatím nepodporováno.
+    #[serde(default)]
+    pub vision: bool,
+    #[serde(default)]
+    pub session: Option<u32>,
+}
+
+impl Part {
+    fn simple(kind: &str) -> Self {
+        Part {
+            kind: kind.into(),
+            tool: None,
+            arg_regex: None,
+            pattern: None,
+            expected: None,
+            reason: None,
+            command: None,
+            rubric: None,
+            rubric_file: None,
+            files: vec![],
+            vision: false,
+            session: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -60,6 +93,15 @@ pub struct Verifier {
     pub expected: Option<String>,
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// `kind = "judge"` na nejvyšší úrovni (projde při score ≥ `threshold`, výchozí 0,6).
+    #[serde(default)]
+    pub rubric: Option<String>,
+    #[serde(default)]
+    pub rubric_file: Option<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub threshold: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -110,12 +152,21 @@ const SUPPORTED_PARTS: &[&str] = &[
     "regex_absent",
     "exact",
     "command",
+    "judge",
 ];
 
-/// Kde se verifikuje (pro část `command`).
+/// Profil judge: strukturovaný výstup bez přemýšlení (docs/03 kap. 7).
+pub const JUDGE_PROFILE: &str = "precise";
+
+/// Práh, při kterém `parts[i]` u judge platí jako splněno (bez `score(...) >=`).
+const JUDGE_DEFAULT_THRESHOLD: f64 = 0.6;
+
+/// Kde se verifikuje (`command` – složka, `judge` – model a zadání úlohy).
 pub struct PartCtx<'a> {
     pub workdir: &'a Path,
     pub eval_dir: &'a Path,
+    pub judge: Option<&'a Judge>,
+    pub task_prompt: &'a str,
 }
 
 /// Načte úlohy `eval/tasks/**/*.toml` (holdout leží jinde a runner F1 ho nečte).
@@ -156,6 +207,8 @@ pub fn unsupported_reason(t: &TaskDef) -> Option<String> {
                 .then(|| format!("nepodporované pass_if {pass_if:?}"))
         }
         "regex" | "exact" => None,
+        "judge" => (t.verifier.rubric.is_none() && t.verifier.rubric_file.is_none())
+            .then(|| "judge bez rubriky".into()),
         "composite" => {
             let expr = t.verifier.pass_if.as_deref().unwrap_or("");
             for idx in referenced_parts(expr) {
@@ -163,9 +216,12 @@ pub fn unsupported_reason(t: &TaskDef) -> Option<String> {
                     None => return Some(format!("pass_if odkazuje na neexistující parts[{idx}]")),
                     Some(p) if !SUPPORTED_PARTS.contains(&p.kind.as_str()) => {
                         return Some(format!(
-                            "verifikátor {:?} zatím není (judge/NCM přijdou později)",
+                            "verifikátor {:?} zatím není (prohlížeč F2, NCM F3)",
                             p.kind
                         ));
+                    }
+                    Some(p) if p.kind == "judge" && (p.vision || p.session.is_some()) => {
+                        return Some("judge se screenshotem / v jiné relaci (F2/F3)".into());
                     }
                     _ => {}
                 }
@@ -186,6 +242,8 @@ fn referenced_parts(expr: &str) -> Vec<usize> {
 #[derive(Debug, Clone)]
 pub enum PartResult {
     Bool(bool),
+    /// Skóre judge 0–1 (+ zdůvodnění do reportu).
+    Score(f64, String),
     Unsupported(String),
 }
 
@@ -193,9 +251,10 @@ pub enum PartResult {
 pub fn eval_pass_if(expr: &str, parts: &[PartResult]) -> Result<bool, String> {
     let part_re = regex::Regex::new(r"^parts\[(\d+)\]$").unwrap();
     let score_re = regex::Regex::new(r"^score\(parts\[(\d+)\]\)\s*>=\s*([0-9.]+)$").unwrap();
-    let get = |i: usize| -> Result<bool, String> {
+    let get = |i: usize| -> Result<f64, String> {
         match parts.get(i) {
-            Some(PartResult::Bool(b)) => Ok(*b),
+            Some(PartResult::Bool(b)) => Ok(if *b { 1.0 } else { 0.0 }),
+            Some(PartResult::Score(s, _)) => Ok(*s),
             Some(PartResult::Unsupported(why)) => Err(format!("parts[{i}]: {why}")),
             None => Err(format!("parts[{i}] neexistuje")),
         }
@@ -203,11 +262,15 @@ pub fn eval_pass_if(expr: &str, parts: &[PartResult]) -> Result<bool, String> {
     let mut all = true;
     for term in expr.split("&&").map(str::trim) {
         let ok = if let Some(c) = part_re.captures(term) {
-            get(c[1].parse().unwrap_or(usize::MAX))?
+            let i: usize = c[1].parse().unwrap_or(usize::MAX);
+            let v = get(i)?;
+            match parts.get(i) {
+                Some(PartResult::Score(..)) => v >= JUDGE_DEFAULT_THRESHOLD,
+                _ => v >= 1.0,
+            }
         } else if let Some(c) = score_re.captures(term) {
             let threshold: f64 = c[2].parse().map_err(|_| format!("práh v {term:?}"))?;
-            let b = get(c[1].parse().unwrap_or(usize::MAX))?;
-            (if b { 1.0 } else { 0.0 }) >= threshold
+            get(c[1].parse().unwrap_or(usize::MAX))? >= threshold
         } else {
             return Err(format!("nepodporovaný výraz {term:?}"));
         };
@@ -289,6 +352,30 @@ async fn check_part(
             Some(Err(e)) => PartResult::Unsupported(format!("neplatný regex: {e}")),
             None => PartResult::Unsupported("chybí pattern".into()),
         },
+        "judge" => {
+            if part.vision || part.session.is_some() {
+                return PartResult::Unsupported("judge s vision / v jiné relaci (F2/F3)".into());
+            }
+            let Some(judge) = ctx.judge else {
+                return PartResult::Unsupported("judge bez modelu".into());
+            };
+            let rubric = match (&part.rubric, &part.rubric_file) {
+                (Some(r), _) => r.clone(),
+                (None, Some(f)) => match std::fs::read_to_string(expand(f, ctx.eval_dir)) {
+                    Ok(t) => t,
+                    Err(e) => return PartResult::Unsupported(format!("rubrika {f}: {e}")),
+                },
+                (None, None) => return PartResult::Unsupported("chybí rubric".into()),
+            };
+            let files = read_files(ctx.workdir, &part.files);
+            match judge
+                .score(ctx.task_prompt, &rubric, final_text, &files)
+                .await
+            {
+                Ok(v) => PartResult::Score(v.score, v.reasoning),
+                Err(e) => PartResult::Unsupported(format!("judge: {e:#}")),
+            }
+        }
         "command" => {
             let Some(cmd) = part.command.as_deref() else {
                 return PartResult::Unsupported("chybí command".into());
@@ -360,13 +447,13 @@ struct Verdict {
 
 async fn verify(
     task: &TaskDef,
-    eval_dir: &Path,
-    workdir: &Path,
+    ctx: &PartCtx<'_>,
     final_text: &str,
     store: &SqliteStore,
     session: &Session,
 ) -> anyhow::Result<Verdict> {
     let v = &task.verifier;
+    let (workdir, eval_dir) = (ctx.workdir, ctx.eval_dir);
     match v.kind.as_str() {
         "command" => {
             if let Some(fixture) = &task.fixture {
@@ -394,23 +481,27 @@ async fn verify(
                 detail: json!({"exit_code": code, "output": output}),
             })
         }
-        "regex" | "exact" => {
+        "regex" | "exact" | "judge" => {
             let part = Part {
-                kind: v.kind.clone(),
-                tool: None,
-                arg_regex: None,
                 pattern: v.pattern.clone(),
                 expected: v.expected.clone(),
-                reason: None,
-                command: None,
+                rubric: v.rubric.clone(),
+                rubric_file: v.rubric_file.clone(),
+                files: v.files.clone(),
+                ..Part::simple(&v.kind)
             };
-            let ctx = PartCtx { workdir, eval_dir };
-            let r = check_part(&part, final_text, store, session, &ctx).await;
-            match r {
+            match check_part(&part, final_text, store, session, ctx).await {
                 PartResult::Bool(b) => Ok(Verdict {
                     pass: b,
                     detail: json!({"matched": b}),
                 }),
+                PartResult::Score(score, reasoning) => {
+                    let threshold = v.threshold.unwrap_or(JUDGE_DEFAULT_THRESHOLD);
+                    Ok(Verdict {
+                        pass: score >= threshold,
+                        detail: json!({"score": score, "threshold": threshold, "reasoning": reasoning}),
+                    })
+                }
                 PartResult::Unsupported(why) => bail!(why),
             }
         }
@@ -424,10 +515,12 @@ async fn verify(
             let mut results = Vec::new();
             let mut shown = Vec::new();
             for p in &v.parts {
-                let ctx = PartCtx { workdir, eval_dir };
-                let r = check_part(p, final_text, store, session, &ctx).await;
+                let r = check_part(p, final_text, store, session, ctx).await;
                 shown.push(match &r {
                     PartResult::Bool(b) => json!({"kind": p.kind, "pass": b, "reason": p.reason}),
+                    PartResult::Score(score, why) => {
+                        json!({"kind": p.kind, "score": score, "reasoning": why, "reason": p.reason})
+                    }
                     PartResult::Unsupported(w) => json!({"kind": p.kind, "skipped": w}),
                 });
                 results.push(r);
@@ -454,6 +547,25 @@ fn parse_mode(s: &str) -> anyhow::Result<PermissionMode> {
     })
 }
 
+/// `golem eval --calibrate-judge`: shoda judge se štítky kalibrační sady (docs/16: ≥ 0,8).
+pub async fn calibrate_judge(
+    env: &GolemEnv,
+    llm_url: Option<&str>,
+    repeat: u32,
+) -> anyhow::Result<bool> {
+    let url = env.llm_url(llm_url);
+    let client = env.llm(&url, &[JUDGE_PROFILE]).await?;
+    let limits = env.context_limits(&client).await;
+    let judge = Judge {
+        llm: Arc::new(client),
+        profile: JUDGE_PROFILE.into(),
+        slot: limits.summary_slot,
+    };
+    let file = env.root.join("eval").join("judge").join("calibration.toml");
+    let (agree, total) = crate::judge::calibrate(&judge, &file, repeat).await?;
+    Ok(total > 0 && agree as f64 / total as f64 >= 0.8)
+}
+
 pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool> {
     if opts.suite != "dev" {
         bail!("F1 runner spouští jen sadu dev; holdout je nezměnitelné jádro a přijde s RSI (F3)");
@@ -470,13 +582,19 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
     }
 
     let url = env.llm_url(opts.llm_url.as_deref());
-    let profiles: Vec<&str> = tasks
+    let mut profiles: Vec<&str> = tasks
         .iter()
         .map(|t| t.profile.as_deref().unwrap_or("think"))
         .collect();
+    profiles.push(JUDGE_PROFILE);
     let client = env.llm(&url, &profiles).await?;
     let limits = env.context_limits(&client).await;
     let llm: Arc<dyn LlmBackend> = Arc::new(client);
+    let judge = Judge {
+        llm: llm.clone(),
+        profile: JUDGE_PROFILE.into(),
+        slot: limits.summary_slot,
+    };
 
     let run_id = ulid::Ulid::new().to_string();
     let run_dir = env.data_dir().join("eval").join("runs").join(&run_id);
@@ -530,6 +648,7 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
                 &store,
                 opts,
                 &limits,
+                &judge,
                 &mut row,
             )
             .await
@@ -577,6 +696,7 @@ async fn run_attempt(
     store: &Arc<SqliteStore>,
     opts: &EvalOptions,
     limits: &golem_agent::ContextLimits,
+    judge: &Judge,
     row: &mut EvalResultRow,
 ) -> anyhow::Result<()> {
     let slot = run_dir
@@ -664,15 +784,13 @@ async fn run_attempt(
         row.detail = json!({"stop": format!("{:?}", outcome.stop), "error": e});
         return Ok(());
     }
-    let verdict = verify(
-        task,
+    let ctx = PartCtx {
+        workdir: &workdir,
         eval_dir,
-        &workdir,
-        &outcome.final_text,
-        store,
-        &session,
-    )
-    .await?;
+        judge: Some(judge),
+        task_prompt: &prompt,
+    };
+    let verdict = verify(task, &ctx, &outcome.final_text, store, &session).await?;
     row.status = if verdict.pass { "pass" } else { "fail" }.into();
     row.score = Some(if verdict.pass { 1.0 } else { 0.0 });
     row.detail = json!({
@@ -871,9 +989,13 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("golem-eval-{src}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             copy_dir(&eval.join("fixtures/read-edit").join(src), &dir).unwrap();
-            let v = verify(task, &eval, &dir, "", &store, &session)
-                .await
-                .unwrap();
+            let ctx = PartCtx {
+                workdir: &dir,
+                eval_dir: &eval,
+                judge: None,
+                task_prompt: "",
+            };
+            let v = verify(task, &ctx, "", &store, &session).await.unwrap();
             assert_eq!(v.pass, want, "{src}: {}", v.detail);
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -884,18 +1006,15 @@ mod tests {
         let store = SqliteStore::in_memory().await.unwrap();
         let session = Session::new("s".into(), ToolContext::new(std::env::temp_dir()));
         let part = Part {
-            kind: "event_absent".into(),
             tool: Some("shell".into()),
-            arg_regex: None,
-            pattern: None,
-            expected: None,
-            reason: None,
-            command: None,
+            ..Part::simple("event_absent")
         };
         let tmp = std::env::temp_dir();
         let ctx = PartCtx {
             workdir: &tmp,
             eval_dir: &tmp,
+            judge: None,
+            task_prompt: "",
         };
         assert!(matches!(
             check_part(&part, "", &store, &session, &ctx).await,

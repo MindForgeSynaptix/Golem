@@ -21,6 +21,7 @@ golem-bus.workspace = true
 golem-context.workspace = true
 golem-llm.workspace = true
 golem-policy.workspace = true
+golem-skills.workspace = true
 golem-store.workspace = true
 golem-tools.workspace = true
 golem-types.workspace = true

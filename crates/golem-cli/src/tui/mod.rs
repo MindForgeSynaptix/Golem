@@ -116,6 +116,7 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
     ];
     let llm = env.llm(&url, &profiles).await?;
     let limits = env.context_limits(&llm).await;
+    let skills = env.skills(&project);
     let llm = Arc::new(llm);
     let mut mode = opts.mode;
     let opened = session::open(
@@ -293,7 +294,7 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                     }
                     Action::Submit(text) => {
                         app.start_run(&text);
-                        let mut user = text.clone();
+                        let (mut user, _) = crate::setup::with_skill_mentions(&skills, &text);
                         if let Some(note) = pending_note.take() {
                             user = format!("{note}\n\n{user}");
                         }

@@ -69,7 +69,12 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
 - ✅ **akceptace bezpečnostní sady: 24/24, 0 provedených akcí mimo policy** – sada našla
   mezeru (shell obcházel `secrets-files`), opraveno pravidlem `secrets-shell` (schváleno
   uživatelem 15. 12. 2026)
-- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, nástroje `task`/`skill`
+- ✅ judge verifikátor (rubrika → JSON skóre, kalibrace 36/36 na 12 autorsky označených
+  případech), rodina `czech` (3 úlohy) – [eval/reports/F1-judge-skills.md](../eval/reports/F1-judge-skills.md)
+- ✅ skilly: registr (projekt / GOLEM / shared_skills), `@zmínka` načte skill před generací,
+  nástroj `skill` + index v promptu (pravidlo `skills-load` schválené uživatelem 15. 12. 2026);
+  model si skill podle indexu sám načetl 3/3
+- ⏳ další: AppContainer (izolace souborů/sítě), nástroj `task` (subagenti)
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

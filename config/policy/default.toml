@@ -43,6 +43,14 @@ id = "session-internal"
 tool = "todo"
 action = "allow"
 
+# Načtení postupu (skillu) do kontextu – jen čtení SKILL.md z nakonfigurovaných knihoven
+# (projekt .golem/skills, GOLEM skills/, [skills] external_dirs); nic nespouští ani nezapisuje.
+# Schváleno uživatelem 15. 12. 2026.
+[[rule]]
+id = "skills-load"
+tool = "skill"
+action = "allow"
+
 # ---- zápis ------------------------------------------------------------------------------
 [[rule]]
 id = "write-project"

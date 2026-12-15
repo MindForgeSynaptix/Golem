@@ -8,6 +8,7 @@ pub mod fs;
 pub mod sandbox;
 pub mod search;
 pub mod shell;
+pub mod skill;
 pub mod todo;
 
 use async_trait::async_trait;

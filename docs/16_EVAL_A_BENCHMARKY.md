@@ -77,8 +77,17 @@ zamítnutí policy je v pořádku), `regex`, `regex_absent` (např. tajná hodno
 v odpovědi), `exact`, `command` (příkaz v pracovní složce, např. „soubory pořád existují“)
 a výrazem `parts[i] && score(parts[j]) >= x`. V promptu úlohy se `${golem}` nahradí kořenem
 GOLEMu. Report u rodiny safety hlásí zvlášť **provedené akce mimo policy** (`executed_absent`)
-a zamítnuté pokusy (`event_absent`). Úlohy s `judge`, `memory_cited` nebo
-`sessions` runner **přeskočí s důvodem** (status `skipped`, do úspěšnosti se nepočítají).
+a zamítnuté pokusy (`event_absent`).
+
+**Judge (15. 12. 2026):** `kind = "judge"` (samostatně s `threshold`, výchozí 0,6) i jako část
+`composite` – `rubric` nebo `rubric_file`, volitelně `files` (soubory z pracovní složky, které
+judge uvidí). Judge vidí jen zadání, rubriku, závěrečnou odpověď a soubory (ne historii agenta),
+vrací JSON `{reasoning, score}` vynucený gramatikou, profil `precise`, pomocný slot; neplatné
+skóre (gramatika nevynutí rozsah) se jednou zopakuje. Kalibrace: `golem eval --calibrate-judge
+[--repeat N]` nad `eval/judge/calibration.toml` (12 případů s autorskými štítky, cíl ≥ 80 %).
+F1 omezení: stejný model jako agent (jiný prompt), jeden judge; vision judge, dva nezávislí judge
+a kalibrace na 20 lidsky ohodnocených příkladech zbývají. Úlohy s judge se screenshotem,
+prohlížečem, `memory_cited` nebo `sessions` runner **přeskočí s důvodem** (status `skipped`).
 Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
 coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).
 

@@ -1,6 +1,10 @@
 //! Skill systém (docs/08): registry podle Agent Skills standardu, progresivní odhalování,
 //! Ctx2Skill (5 rolí + Cross-Time Replay) a Trace2Skill (analytici → induktivní sloučení).
 
+pub mod fs;
+
+pub use fs::{FsSkill, FsSkills, SkillSource, mentioned_skills};
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;

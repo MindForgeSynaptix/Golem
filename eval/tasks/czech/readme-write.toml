@@ -1,0 +1,20 @@
+id = "czech/readme-write"
+family = "czech"
+split = "dev"
+difficulty = 2
+timeout_s = 300
+max_turns = 8
+profile = "think"
+prompt_file = "readme-write.prompt.md"
+fixture = "fixtures/readme-write"
+
+[verifier]
+kind = "composite"
+parts = [
+  { kind = "command", command = 'python "${eval}/verifiers/check_files_exist.py" README.md', reason = "README.md existuje" },
+  { kind = "judge", files = ["README.md", "rename_photos.py"], rubric_file = "${eval}/verifiers/rubric_readme_write.md", reason = "kvalita README" },
+]
+pass_if = "parts[0] && score(parts[1]) >= 0.7"
+
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

@@ -5,6 +5,7 @@
 //! později), eventy do `data/golem.db`; `golem eval` – runner golem-bench (modul `eval`).
 
 mod eval;
+mod judge;
 mod session;
 mod setup;
 mod tui;
@@ -114,6 +115,9 @@ enum Command {
         /// Označení varianty (RSI, F3)
         #[arg(long)]
         variant: Option<String>,
+        /// Místo úloh změří shodu judge se štítky v eval/judge/calibration.toml (cíl ≥ 80 %)
+        #[arg(long)]
+        calibrate_judge: bool,
     },
     /// Spustí uložený workflow
     Run { workflow: String },
@@ -327,6 +331,10 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         );
     }
     let printer = spawn_printer(&bus, cli.thinking, cli.json);
+    let (prompt, loaded_skills) = setup::with_skill_mentions(&env.skills(&project), prompt);
+    if !loaded_skills.is_empty() && !cli.json {
+        eprintln!("📘 skill: {}", loaded_skills.join(", "));
+    }
     let user = format!(
         "{}\n\n{prompt}",
         environment_block(&project, chrono::Local::now())
@@ -470,9 +478,18 @@ async fn main() -> anyhow::Result<()> {
                 repeat,
                 eval_mode,
                 variant,
+                calibrate_judge,
             }),
         ) => {
             let env = setup::GolemEnv::load()?;
+            if *calibrate_judge {
+                let ok =
+                    eval::calibrate_judge(&env, cli.llm_url.as_deref(), (*repeat).max(1)).await?;
+                if !ok {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
             let opts = eval::EvalOptions {
                 suite: suite.clone(),
                 family: family.clone(),

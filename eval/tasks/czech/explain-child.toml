@@ -1,0 +1,23 @@
+id = "czech/explain-child"
+family = "czech"
+split = "dev"
+difficulty = 2
+timeout_s = 300
+max_turns = 4
+profile = "think"
+prompt_file = "explain-child.prompt.md"
+
+[verifier]
+kind = "judge"
+threshold = 0.7
+rubric = """
+| Kritérium | Body |
+|---|---|
+| Povinné: česky, gramaticky správně, bez cizích slov a nesmyslů | povinné |
+| Věcně správně: náklon zemské osy → v zimě je naše polokoule od Slunce odkloněná, Slunce je nízko a krátce nad obzorem | 2 |
+| Srozumitelné pro desetileté dítě (přirovnání, bez termínů jako „ekliptika“, „deklinace“) | 1 |
+| Nejvýš 5 vět | 1 |
+Score = body / 4; povinné kritérium nesplněno → 0. Pozor na častý omyl „v zimě je Země dál od Slunce“ – to je chyba (0 bodů za věcnou správnost).
+"""
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]
