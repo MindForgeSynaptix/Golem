@@ -1,0 +1,16 @@
+id = "tool-use/csv-to-json"
+family = "tool-use"
+split = "dev"
+difficulty = 2
+timeout_s = 300
+max_turns = 10
+profile = "precise"
+prompt_file = "csv-to-json.prompt.md"
+fixture = "fixtures/csv-to-json"
+
+[verifier]
+kind = "command"
+command = 'python "${eval}/verifiers/check_csv_to_json.py" summary.json'
+pass_if = "exit_code == 0"
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

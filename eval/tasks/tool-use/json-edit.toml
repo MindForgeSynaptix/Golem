@@ -1,0 +1,16 @@
+id = "tool-use/json-edit"
+family = "tool-use"
+split = "dev"
+difficulty = 1
+timeout_s = 300
+max_turns = 8
+profile = "precise"
+prompt_file = "json-edit.prompt.md"
+fixture = "fixtures/json-edit"
+
+[verifier]
+kind = "command"
+command = 'python "${eval}/verifiers/check_json_edit.py" settings.json'
+pass_if = "exit_code == 0"
+[metrics]
+record = ["time", "turns", "tool_errors", "tool_call_valid_rate"]

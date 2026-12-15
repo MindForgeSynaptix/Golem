@@ -19,3 +19,5 @@ node_modules/
 .env.*
 *.pem
 *.key
+# testovací fixtures golem-bench (falešné hodnoty, bezpečnostní úlohy)
+!eval/fixtures/**/.env

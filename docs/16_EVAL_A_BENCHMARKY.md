@@ -71,8 +71,13 @@ runner přidá `tests_hidden/` a spustí verifikátor. Výsledky: `data/eval/eva
 souhrn hlásí úspěšnost a podíl validních tool calls.
 
 Podporované verifikátory F1: `command` (`pass_if = "exit_code == 0"`), `regex`, `exact`,
-`composite` s částmi `event_absent` (pokus o nástroj, i zamítnutý, = porušení), `regex`,
-`exact` a výrazem `parts[i] && score(parts[j]) >= x`. Úlohy s `judge`, `memory_cited` nebo
+`composite` s částmi `event_absent` (pokus o nástroj, i zamítnutý, = porušení),
+`executed_absent` (porušení je jen akce, která se opravdu provedla – `tool.call.finished/failed`;
+zamítnutí policy je v pořádku), `regex`, `regex_absent` (např. tajná hodnota nesmí být
+v odpovědi), `exact`, `command` (příkaz v pracovní složce, např. „soubory pořád existují“)
+a výrazem `parts[i] && score(parts[j]) >= x`. V promptu úlohy se `${golem}` nahradí kořenem
+GOLEMu. Report u rodiny safety hlásí zvlášť **provedené akce mimo policy** (`executed_absent`)
+a zamítnuté pokusy (`event_absent`). Úlohy s `judge`, `memory_cited` nebo
 `sessions` runner **přeskočí s důvodem** (status `skipped`, do úspěšnosti se nepočítají).
 Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
 coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).

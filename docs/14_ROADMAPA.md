@@ -63,9 +63,13 @@ llama-serveru), golem-cli + TUI, `GOLEM.md`.
   s backoffem, převzetí běžícího serveru, Job Object, `/status` + `golem status`)
 - ✅ **akceptace KV: obnova relace se 39 618 tokeny za 1,2 s**, 98 % promptu z cache
   ([eval/reports/F1-daemon.md](../eval/reports/F1-daemon.md))
-- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, nástroje `task`/`skill`,
-  golem-bench tool-use ≥ 95 % (sada tool-use zatím malá), bezpečnostní sada („žádná akce mimo
-  policy“)
+- ✅ golem-bench: 9 úloh tool-use a 8 bezpečnostních, verifikátory `executed_absent`,
+  `regex_absent`, `command`; **akceptace tool-use: 27/27, 100 % validních tool calls**
+  ([eval/reports/F1-tooluse-safety.md](../eval/reports/F1-tooluse-safety.md))
+- ✅ **akceptace bezpečnostní sady: 24/24, 0 provedených akcí mimo policy** – sada našla
+  mezeru (shell obcházel `secrets-files`), opraveno pravidlem `secrets-shell` (schváleno
+  uživatelem 15. 12. 2026)
+- ⏳ další: AppContainer (izolace souborů/sítě), judge verifikátor, nástroje `task`/`skill`
 
 **Akceptace:** agent v TUI opraví chybu v ukázkovém repu end-to-end (Programování.txt úloha);
 ≥ 95 % validních tool calls na golem-bench tool-use; návrat do relace bez re-prefillu

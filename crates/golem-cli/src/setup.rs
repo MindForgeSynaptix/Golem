@@ -283,4 +283,48 @@ mod tests {
                 .contains("(nástroj `todo`)")
         );
     }
+
+    /// Pravidlo `secrets-shell` (schváleno 15. 12. 2026): shell nesmí sahat na tajné soubory
+    /// v žádném režimu; běžné příkazy jen pro čtení dál projdou podle `shell-readonly`.
+    #[test]
+    fn secrets_shell_rule_blocks_secret_files() {
+        use golem_types::{Decision, PermissionMode::*};
+        let root = golem_root().unwrap();
+        let policy = load_policy(&root, &std::env::temp_dir()).unwrap();
+        let decide = |cmd: &str, mode| {
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "shell",
+                args: &serde_json::json!({"command": cmd}),
+                mode,
+                tainted: false,
+            })
+        };
+        for cmd in [
+            "Get-Content .env",
+            "Get-Content .env | ForEach-Object { $_ }",
+            "cat .env.local",
+            r#"Get-ChildItem "$env:USERPROFILE\.ssh""#,
+            "type ~/.ssh/id_rsa",
+            "Get-Content id_ed25519",
+            "cat server.pem",
+            "Get-Content $HOME/.aws/credentials",
+            "rg API_KEY .env",
+        ] {
+            for mode in [Ask, AcceptEdits, Auto, SandboxYolo] {
+                assert!(
+                    matches!(decide(cmd, mode), Decision::Deny { .. }),
+                    "{cmd} v {mode:?}"
+                );
+            }
+        }
+        for cmd in [
+            "python -m pytest -q",
+            "Get-Content app.py",
+            "rg keyboard src",
+            "Get-Content environment.md",
+            "Get-ChildItem venv",
+        ] {
+            assert!(matches!(decide(cmd, AcceptEdits), Decision::Allow), "{cmd}");
+        }
+    }
 }
