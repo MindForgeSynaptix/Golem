@@ -9,8 +9,46 @@ use golem_agent::{AgentRuntime, Approver, ContextLimits, load_policy};
 use golem_bus::{EventBus, EventStore};
 use golem_context::{SystemVars, project_instructions, render_system_prompt, render_template};
 use golem_llm::{LlmBackend, OpenAiClient, profiles_from_toml};
+use golem_skills::{FsSkills, SkillSource, mentioned_skills};
 use golem_tools::ToolRegistry;
 use golem_types::AgentId;
+
+/// `@jméno-skillu` ve zprávě uživatele: harness připojí tělo skillu ještě před první generací
+/// (docs/08 kap. 1 – nespoléhá na to, že si model skill zavolá sám). Nevyžaduje nástroj `skill`
+/// ani policy: postup výslovně vyžádal uživatel. Neznámé zmínky (jen malá písmena, pomlčky) se
+/// ohlásí jako nedostupné. Vrací text zprávy a jména načtených skillů.
+pub fn with_skill_mentions(skills: &FsSkills, text: &str) -> (String, Vec<String>) {
+    let mut out = text.to_string();
+    let mut loaded = Vec::new();
+    let mut missing = Vec::new();
+    for name in mentioned_skills(text) {
+        match skills.load_body(&name) {
+            Ok(body) => {
+                out.push_str(&format!("\n\n<skill name=\"{name}\">\n{body}\n</skill>"));
+                loaded.push(name);
+            }
+            Err(_)
+                if name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') =>
+            {
+                missing.push(name)
+            }
+            Err(_) => {}
+        }
+    }
+    if !missing.is_empty() {
+        out.push_str(&format!(
+            "\n\n(Skill {} není k dispozici – pracuj bez něj.)",
+            missing
+                .iter()
+                .map(|m| format!("@{m}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    (out, loaded)
+}
 
 /// Kořen GOLEMu: `GOLEM_HOME`, jinak hledání `config/golem.toml` nahoru od programu a od cwd.
 pub fn golem_root() -> anyhow::Result<PathBuf> {
@@ -120,6 +158,15 @@ impl GolemEnv {
             },
         )
         .map_err(anyhow::Error::msg)?;
+        let tools = self.tool_registry(project)?.names();
+        if tools.iter().any(|t| t == "skill") {
+            let max_tokens = self
+                .get(&["context", "skills_index_max_tokens"])
+                .and_then(|v| v.as_integer())
+                .unwrap_or(1000);
+            let index = self.skills(project).index(max_tokens as usize * 4);
+            system.push_str(&format!("\n\n# Index dovedností (skilly)\n{index}"));
+        }
         let files: Vec<String> = self
             .get(&["context", "instruction_files"])
             .and_then(|v| v.as_array())
@@ -214,7 +261,54 @@ impl GolemEnv {
         if todo_allowed {
             tools.add(Arc::new(golem_tools::todo::TodoTool::new()));
         }
+        // `skill` jen když ho policy povolí bez ptaní (jinak by každé načtení postupu
+        // čekalo na schválení) a když nějaké skilly existují.
+        let skill_allowed = matches!(
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "skill",
+                args: &serde_json::json!({"name": "x"}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            }),
+            golem_types::Decision::Allow
+        );
+        let skills = self.skills(project);
+        if skill_allowed && !skills.skills.is_empty() {
+            tools.add(Arc::new(golem_tools::skill::SkillTool::new(skills)));
+        }
         Ok(tools)
+    }
+
+    /// Skilly v pořadí priority: projekt `.golem/skills/` > GOLEM `[skills] dirs` >
+    /// `[skills] external_dirs` (relativní cesty od kořene GOLEMu). Filtr `agents:` = golem.
+    pub fn skills(&self, project: &Path) -> Arc<FsSkills> {
+        let list = |key: &str| -> Vec<PathBuf> {
+            self.get(&["skills", key])
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str())
+                        .map(|d| self.root.join(d))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut sources = vec![(project.join(".golem").join("skills"), SkillSource::Project)];
+        let golem_dirs = {
+            let d = list("dirs");
+            if d.is_empty() {
+                vec![self.root.join("skills")]
+            } else {
+                d
+            }
+        };
+        sources.extend(golem_dirs.into_iter().map(|d| (d, SkillSource::Golem)));
+        sources.extend(
+            list("external_dirs")
+                .into_iter()
+                .map(|d| (d, SkillSource::External)),
+        );
+        Arc::new(FsSkills::scan(&sources, "golem"))
     }
 
     pub fn runtime(
@@ -326,5 +420,57 @@ mod tests {
         ] {
             assert!(matches!(decide(cmd, AcceptEdits), Decision::Allow), "{cmd}");
         }
+    }
+
+    /// Skilly z `skills/` i externí knihovny; `@zmínka` připojí tělo, neznámá se ohlásí.
+    #[test]
+    fn skill_mentions_and_sources() {
+        let env = GolemEnv::load().unwrap();
+        let skills = env.skills(&std::env::temp_dir());
+        assert!(
+            skills.get("golem-self-dev").is_some(),
+            "{:?}",
+            skills.names()
+        );
+        let (text, loaded) =
+            with_skill_mentions(&skills, "Uprav kód podle @golem-self-dev a @neexistuje-x.");
+        assert_eq!(loaded, vec!["golem-self-dev"]);
+        assert!(text.contains("<skill name=\"golem-self-dev\">"));
+        assert!(text.contains("@neexistuje-x není k dispozici"));
+        let (same, none) = with_skill_mentions(&skills, "napiš na jan@firma.cz");
+        assert!(none.is_empty() && same == "napiš na jan@firma.cz");
+    }
+
+    /// `skill` se registruje jen s pravidlem policy, které ho povolí bez ptaní.
+    #[test]
+    fn skill_tool_needs_policy_rule() {
+        let decide = |root: &Path| {
+            load_policy(root, &std::env::temp_dir())
+                .unwrap()
+                .evaluate(&golem_policy::CallContext {
+                    tool: "skill",
+                    args: &serde_json::json!({"name": "x"}),
+                    mode: golem_types::PermissionMode::Ask,
+                    tainted: false,
+                })
+        };
+        let root = golem_root().unwrap();
+        let text = std::fs::read_to_string(root.join("config/policy/default.toml")).unwrap();
+        let has_rule = text.contains("tool = \"todo|skill\"") || text.contains("tool = \"skill\"");
+        let env = GolemEnv::load().unwrap();
+        let names = env.tool_registry(&std::env::temp_dir()).unwrap().names();
+        assert_eq!(names.contains(&"skill".to_string()), has_rule);
+        assert_eq!(
+            matches!(decide(&root), golem_types::Decision::Allow),
+            has_rule
+        );
+        // dočasná kopie policy s pravidlem → Allow
+        let with = text.replace("tool = \"todo\"", "tool = \"todo|skill\"");
+        let tmp = std::env::temp_dir().join(format!("golem-policy-skill-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("config/policy")).unwrap();
+        std::fs::write(tmp.join("config/policy/default.toml"), with).unwrap();
+        let d = decide(&tmp);
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(matches!(d, golem_types::Decision::Allow));
     }
 }

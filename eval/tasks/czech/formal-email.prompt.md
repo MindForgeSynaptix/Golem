@@ -1,0 +1,1 @@
+Napiš krátký formální e-mail vedoucí oddělení, paní Novákové: kvůli nemoci nestihnu odevzdat čtvrtletní zprávu v pátek, odevzdám ji v úterý. Omluv se a nabídni, že dílčí výsledky pošlu už ve čtvrtek. Jen text e-mailu s předmětem.

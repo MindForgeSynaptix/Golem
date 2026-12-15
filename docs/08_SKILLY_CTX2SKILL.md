@@ -51,6 +51,14 @@ Skill s negativní deltou → návrh na vyřazení.
 **Bezpečnost:** skripty skillů z cizích zdrojů se před prvním spuštěním skenují a vyžadují
 schválení; generované skilly nesmí obsahovat instrukce měnící policy (kontrola validátorem).
 
+**Stav F1 (15. 12. 2026):** registr skillů ze souborů (`crates/golem-skills/src/fs.rs`):
+zdroje projekt `.golem/skills/` > `[skills] dirs` > `[skills] external_dirs`, filtr `agents:`,
+varování u chybějících polí a popisu > 160 znaků. **`@jméno-skillu`** ve zprávě uživatele připojí
+tělo skillu před první generací (headless i TUI; neznámá zmínka se ohlásí jako nedostupná).
+Nástroj `skill` + index v systémovém promptu: nástroj se registruje jen s pravidlem policy, které
+`skill` povolí bez ptaní – pravidlo `skills-load` schválil uživatel 15. 12. 2026.
+Vygenerované skilly a metriky skillů přijdou s Ctx2Skill/Trace2Skill (F2).
+
 ## 2. Ctx2Skill (dovednosti z kontextu)
 
 Zdroj: *From Context to Skills: Can Language Models Learn from Context Skillfully?*

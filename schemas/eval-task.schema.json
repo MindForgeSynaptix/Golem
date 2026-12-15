@@ -23,7 +23,10 @@
         "pass_if": {"type": "string"},
         "expected": {"type": "string"},
         "pattern": {"type": "string"},
+        "rubric": {"type": "string"},
         "rubric_file": {"type": "string"},
+        "files": {"type": "array", "items": {"type": "string"}},
+        "threshold": {"type": "number", "minimum": 0, "maximum": 1},
         "parts": {"type": "array"}
       }
     },
