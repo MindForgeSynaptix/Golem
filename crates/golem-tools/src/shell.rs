@@ -3,7 +3,8 @@
 //! v Job Objectu (`sandbox`): konec/timeout/přerušení zabije celý strom procesů, limit paměti.
 //! V režimu `sandbox-yolo` (nebo vždy, `[sandbox] appcontainer`) běží příkaz navíc
 //! v AppContaineru: bez sítě, zápis jen do projektu (`appcontainer.rs`).
-//! Později (F2): PTY (`portable-pty`), běh na pozadí.
+//! F2: běh na pozadí (`background: true`, `shell/jobs.rs`, nástroj `shell_job`).
+//! Později: PTY (`portable-pty`).
 
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -14,14 +15,20 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::process::Command;
 
+use std::sync::Arc;
+
+use crate::background::BackgroundTasks;
 use crate::sandbox::{Isolation, JobLimits, JobStats, Sandbox};
+
+pub mod jobs;
+pub use jobs::{ShellJobTool, ShellJobs};
 use crate::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec, parse_args, truncate_middle};
 
 const DEFAULT_TIMEOUT_S: u64 = 120;
 const MAX_TIMEOUT_S: u64 = 600;
 const MAX_OUTPUT_CHARS: usize = 12_000;
 
-pub struct ShellTool(ToolSpec, JobLimits, Isolation);
+pub struct ShellTool(ToolSpec, JobLimits, Isolation, Arc<ShellJobs>, Arc<BackgroundTasks>);
 
 impl ShellTool {
     pub fn new() -> Self {
@@ -46,15 +53,18 @@ impl ShellTool {
                 name: "shell".into(),
                 description: format!(
                     "Spustí příkaz v {shell} v pracovní složce a vrátí exit code, stdout a stderr. \
-                 Neinteraktivní (žádné dotazy na vstup). Procesy spuštěné příkazem skončí s ním \
-                 (servery na pozadí nepřežijí). {hint}"
+                 Neinteraktivní (žádné dotazy na vstup). Procesy spuštěné příkazem skončí s ním. \
+                 Dlouhé nebo neukončující se příkazy (dev server, watch, dlouhý build) spusť \
+                 s background: true – vrátí hned id úlohy, výstup čti nástrojem shell_job a \
+                 o doběhnutí dostaneš zprávu. {hint}"
                 ),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "command": {"type": "string", "description": "příkaz ke spuštění"},
-                        "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_S,
-                                      "description": "časový limit v sekundách (výchozí 120)"},
+                        "timeout_s": {"type": "integer", "minimum": 1, "maximum": jobs::MAX_BG_TIMEOUT_S,
+                                      "description": "časový limit v sekundách (výchozí 120, nejvýš 600; s background výchozí 3600, nejvýš 86400)"},
+                        "background": {"type": "boolean", "description": "spustit na pozadí (servery, watch, dlouhé úlohy)"},
                         "cwd": {"type": "string", "description": "pracovní složka (výchozí: projekt)"}
                     },
                     "required": ["command"]
@@ -68,7 +78,16 @@ impl ShellTool {
             },
             limits,
             isolation,
+            ShellJobs::global(),
+            BackgroundTasks::global(),
         )
+    }
+
+    /// Vlastní evidence úloh (testy).
+    pub fn with_jobs(mut self, jobs: Arc<ShellJobs>, bg: Arc<BackgroundTasks>) -> Self {
+        self.3 = jobs;
+        self.4 = bg;
+        self
     }
 }
 
@@ -85,9 +104,12 @@ struct ShellArgs {
     timeout_s: Option<u64>,
     #[serde(default)]
     cwd: Option<String>,
+    #[serde(default)]
+    background: bool,
 }
 
-fn build_command(command: &str) -> Command {
+/// Příkaz shellu (PowerShell s UTF-8 výstupem na Windows, bash jinde) – i pro hooky.
+pub fn build_command(command: &str) -> Command {
     if cfg!(windows) {
         let mut c = Command::new("powershell.exe");
         // UTF-8 výstup, jinak se čeština z konzole (cp852/cp1250) rozpadne.
@@ -127,10 +149,11 @@ impl Tool for ShellTool {
         if a.command.trim().is_empty() {
             return Err(ToolError::InvalidArgs("prázdný příkaz".into()));
         }
-        let timeout = a
-            .timeout_s
-            .unwrap_or(DEFAULT_TIMEOUT_S)
-            .clamp(1, MAX_TIMEOUT_S);
+        let timeout = if a.background {
+            a.timeout_s.unwrap_or(jobs::DEFAULT_BG_TIMEOUT_S).clamp(1, jobs::MAX_BG_TIMEOUT_S)
+        } else {
+            a.timeout_s.unwrap_or(DEFAULT_TIMEOUT_S).clamp(1, MAX_TIMEOUT_S)
+        };
         let cwd = a
             .cwd
             .as_deref()
@@ -144,8 +167,24 @@ impl Tool for ShellTool {
         }
 
         if self.2.applies(ctx.mode) {
+            if a.background {
+                return Err(ToolError::Failed(
+                    "běh na pozadí v izolaci AppContainer (režim sandbox-yolo) zatím není – spusť příkaz bez background, nebo v jiném režimu".into(),
+                ));
+            }
             #[cfg(windows)]
             return self.run_isolated(&a.command, &cwd, timeout, ctx).await;
+        }
+
+        if a.background {
+            let mut cmd = build_command(&a.command);
+            cmd.current_dir(&cwd)
+                .env("PYTHONIOENCODING", "utf-8")
+                .env("PYTHONUTF8", "1")
+                .env("PYTHONUNBUFFERED", "1")
+                .env("NO_COLOR", "1");
+            let session = ctx.session_id.as_ref().map(|s| s.0.clone()).unwrap_or_default();
+            return self.3.spawn(cmd, &a.command, &session, self.1, timeout, self.4.clone()).await;
         }
 
         let mut cmd = build_command(&a.command);
@@ -271,6 +310,78 @@ mod isolated;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Příkaz na pozadí: vrátí hned s prvním výstupem, shell_job čte další výstup, doběhnutí se
+    /// doručí; dlouhý příkaz `kill` ukončí i s potomky a nedoručí se.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn background_job_lifecycle() {
+        let jobs = Arc::new(ShellJobs::default());
+        let bg = Arc::new(BackgroundTasks::new());
+        let t = ShellTool::new().with_jobs(jobs.clone(), bg.clone());
+        let jt = ShellJobTool::new(jobs.clone());
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        ctx.session_id = Some(golem_types::SessionId("S".into()));
+        let started = Instant::now();
+        let out = t
+            .run(
+                json!({"command": "Write-Output 'start'; Start-Sleep -Seconds 4; Write-Output 'konec'", "background": true}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        let text = out.as_text();
+        assert!(started.elapsed() < Duration::from_secs(4), "vrátí dřív, než příkaz skončí");
+        assert!(text.contains("Spuštěno na pozadí jako sh-1") && text.contains("start"), "{text}");
+        assert!(bg.pending("S").is_empty(), "na shell se před koncem tahu nečeká");
+        let o = jt.run(json!({"action": "output", "id": "sh-1", "wait_s": 10}), &mut ctx).await.unwrap().as_text();
+        assert!(o.contains("konec"), "{o}");
+        assert!(!o.contains("start"), "jen nový výstup: {o}");
+        assert!(bg.wait("S", Duration::from_secs(10)).await);
+        // doběhnutí se doručí (chvíli po konci procesu)
+        let mut done = Vec::new();
+        for _ in 0..50 {
+            done = bg.take("S");
+            if !done.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(done.len(), 1);
+        assert!(done[0].output.ok && done[0].output.as_text().contains("exit code 0"), "{:?}", done[0].output);
+        let l = jt.run(json!({"action": "list"}), &mut ctx).await.unwrap().as_text();
+        assert!(l.contains("sh-1") && l.contains("skončil"), "{l}");
+
+        // dlouhý příkaz s potomkem: kill ukončí strom, nic se nedoručí
+        let out = t
+            .run(
+                json!({"command": "$p = Start-Process -PassThru -WindowStyle Hidden ping -ArgumentList '-n','120','127.0.0.1'; Write-Output \"PID=$($p.Id)\"; Start-Sleep -Seconds 120", "background": true}),
+                &mut ctx,
+            )
+            .await
+            .unwrap()
+            .as_text();
+        let pid: u32 = out.split("PID=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse().ok()).expect(&out);
+        assert!(crate::sandbox::pid_alive(pid));
+        let k = jt.run(json!({"action": "kill", "id": "sh-2"}), &mut ctx).await.unwrap().as_text();
+        assert!(k.contains("ukončen"), "{k}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!crate::sandbox::pid_alive(pid), "potomek ukončen");
+        assert!(bg.take("S").is_empty(), "ukončené agentem se nedoručuje");
+        // okamžitá chyba: výsledek nese už odpověď nástroje, doručení ani notifikace navíc
+        let out = t.run(json!({"command": "exit 3", "background": true}), &mut ctx).await.unwrap();
+        assert!(!out.ok && out.as_text().contains("skončil hned"), "{}", out.as_text());
+        let mut fin = bg.subscribe();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(bg.take("S").is_empty(), "okamžitý konec se nedoručuje podruhé");
+        while let Ok((_, f)) = fin.try_recv() {
+            assert!(f.quiet, "{f:?}");
+        }
+        // cizí relace úlohu nevidí
+        let mut other = ToolContext::new(std::env::temp_dir());
+        other.session_id = Some(golem_types::SessionId("X".into()));
+        assert!(jt.run(json!({"action": "output", "id": "sh-1"}), &mut other).await.is_err());
+    }
 
     #[cfg(windows)]
     #[tokio::test]

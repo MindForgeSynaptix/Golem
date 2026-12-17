@@ -37,13 +37,13 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Adaptivní expert cache MoE ve VRAM | backend Strata | F0 (A/B) |
 | Elastická VRAM (uvolnění pro média bez vypnutí LLM) | Strata `POST /v1/vram` + GPU arbiter | F4 |
 | Deterministický režim (opakovatelné eval běhy) | Strata `--deterministic` / llama.cpp seed + temp 0 | F1 |
-| `golem connect` (Claude Code, Codex, OpenCode, Hermes na lokálním modelu) | golem-server `/v1/messages`, `/v1/responses` | F2 |
+| `golem connect` (Claude Code, Codex, OpenCode, Hermes na lokálním modelu) | golem-server `/v1/messages`, `/v1/responses` | F2 ✅ |
 | Streaming tool execution | golem-agent (paralelní read-only nástroje, stream výstupu) | F1 |
 | Rate limiting, správa nákladů | golem-server, golem-llm (cloud rozpočty) | F2 |
 | Model registry, správa verzí modelů | golem-trainer (registry) | F2/F7 |
 | A/B testování | golem-evolve (shadow/canary) | F6 |
 | Benchmarking | golem-evolve (golem-bench) | F0/F1 |
-| Automatické aktualizace | Tauri updater + kontrola llama.cpp buildů (port `novy_model.py`) | F2 |
+| Automatické aktualizace | kontrola GOLEMu (git) a buildů llama.cpp v démonu, `golem update` (instalace llama.cpp se SHA-256, pin ručně); Tauri updater s instalátorem | F2 ✅ (Tauri updater později) |
 
 ## Kód a soubory
 
@@ -51,7 +51,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 |---|---|---|
 | Generování, analýza, refaktoring kódu, debugging | golem-agent + agenti coder/debugger/reviewer | F1 |
 | Code execution, terminál, shell execution | golem-tools `shell` (PTY, sandbox) | F1 |
-| Správa / čtení / zápis / editace souborů, vyhledávání v souborech | golem-tools `read/write/edit/grep/glob` | F1 |
+| Správa / čtení / zápis / editace souborů, vyhledávání v souborech | golem-tools `read/write/edit/grep/glob` (F2: tolerantní `edit`, pojistky `write`, strop `read`) | F1/F2 |
 | Indexace souborů | golem-tools (tree-sitter repo mapa) + embeddings | F2 |
 | Git integrace, verzování | golem-tools `git_*` (gix) | F2 |
 | Správa závislostí, instalace balíčků, správa prostředí | `shell` + policy (ask) + skilly | F2 |
@@ -92,7 +92,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | MCP integrace | golem-mcp (klient i server) | F2 |
 | Plugin systém, rozšiřitelnost, modularita | golem-plugins (WASM) + MCP + skilly | F2 |
 | Automatizace, řízení pracovních postupů | workflow engine (durable) | F2 |
-| Plánování úloh, spouštění na pozadí, asynchronní úlohy | scheduler, background tasks | F2 |
+| Plánování úloh, spouštění na pozadí, asynchronní úlohy | scheduler, background tasks (subagenti, `shell` na pozadí + `shell_job`) | F2 ✅ |
 | Hooky (harness parita) | golem-plugins hooks | F2 |
 
 ## Agentnost
@@ -104,7 +104,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Delegování úloh, multi-agent systém, koordinace agentů, specializovaní agenti | subagenti + týmy | F2 |
 | Samostatné rozhodování | golem-agent + policy (auto režim) | F2 |
 | Sebehodnocení, sebekontrola, reflexe, ověřování výsledků | Reflection modul, reviewer agent | F2 |
-| Iterativní řešení problémů, retry s opravou | smyčka + StuckDetector | F1 |
+| Iterativní řešení problémů, retry s opravou | smyčka + LoopGuard (varování → stop), pojistky konce tahu, oprava volání nástrojů (`guards.rs`, F2) | F1/F2 |
 | Správa chyb, obnova po chybě | supervisor, checkpointy úloh | F1/F2 |
 | Správa projektů, správa úkolů, projektová dokumentace, generování dokumentace | projekty + doc-writer agent | F2 |
 | Automatická tvorba reportů | workflow + šablony | F2 |
@@ -140,11 +140,11 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Sandbox, izolace procesů | golem-policy (Job Objects, AppContainer, WASM) | F1/F2 |
 | Správa tajných údajů | keyring + redakce | F1 |
 | Auditní logy, historie akcí | event store + hash řetěz | F1 |
-| Monitoring, diagnostika, metriky výkonu, tokenové statistiky, měření rychlosti generování, logování | tracing, `/metrics`, golem-gpu, UI status bar | F1/F2 |
+| Monitoring, diagnostika, metriky výkonu, tokenové statistiky, měření rychlosti generování, logování | tracing, `/metrics`, golem-gpu, UI status bar | F1/F2 ✅ |
 | Správa konfigurace | `config/golem.toml` + UI nastavení | F1 |
-| Uživatelské rozhraní, dashboard, notifikace | apps/desktop, TUI | F2 |
+| Uživatelské rozhraní, dashboard, notifikace | apps/desktop, TUI; notifikace v démonu (desktop, Windows, Telegram) | F2 ✅ |
 | Autentizace, autorizace, uživatelské role, správa účtů | golem-server (lokální token; role pro web/Telegram) | F2 |
-| Synchronizace dat, zálohování, obnova dat | zálohy `data/` (snapshot SQLite + LanceDB + bloby), volitelně sync složky | F2 |
+| Synchronizace dat, zálohování, obnova dat | zálohy `data/` (snapshot SQLite + LanceDB + bloby), volitelně sync složky; `golem backup`, démon, panel Monitoring | F2 ✅ |
 | Offline režim | vše lokální kromě webu/cloudu | F1 |
 | Optimalizace výkonu | context engine, KV sloty, benchmarky | F1+ |
 

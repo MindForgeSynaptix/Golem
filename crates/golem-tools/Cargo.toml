@@ -21,6 +21,16 @@ regex.workspace = true
 globset.workspace = true
 ignore.workspace = true
 similar.workspace = true
+toml.workspace = true
+reqwest.workspace = true
+htmd.workspace = true
+dom_smoothie.workspace = true
+dom_query.workspace = true
+url.workspace = true
+encoding_rs = "0.8"
+chromiumoxide.workspace = true
+futures.workspace = true
+process-wrap = { version = "11", features = ["tokio1"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-link = "0.2"

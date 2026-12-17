@@ -1,0 +1,5 @@
+{
+  "url": "https://example.invalid/api",
+  "timeout": 30,
+  "retries": 3
+}

@@ -1,0 +1,41 @@
+import { useGolem, type Toast } from "../store";
+
+const accent: Record<Toast["level"], string> = {
+  info: "border-l-verdigris",
+  warn: "border-l-brass",
+  error: "border-l-cinnabar",
+};
+
+/** Upozornění od démonu (konec úlohy, příkaz na pozadí, záloha, aktualizace…). */
+export function Toasts() {
+  const { toasts, dismissToast, openToast } = useGolem();
+  if (toasts.length === 0) return null;
+  return (
+    <div className="pointer-events-none fixed bottom-10 right-4 z-30 flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2" role="status" aria-live="polite">
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={`pointer-events-auto rounded-lg border border-clay-700 border-l-4 ${accent[t.level] ?? accent.info} bg-clay-850 px-4 py-3 shadow-xl`}
+        >
+          <div className="flex items-start gap-3">
+            <button
+              onClick={() => openToast(t)}
+              className={`min-w-0 flex-1 text-left ${t.session_id ? "cursor-pointer" : "cursor-default"}`}
+              title={t.session_id ? "Otevřít relaci" : undefined}
+            >
+              <p className="text-[14px] font-medium text-parchment">{t.title}</p>
+              {t.body && <p className="mt-0.5 line-clamp-3 text-[13px] text-parchment-dim">{t.body}</p>}
+            </button>
+            <button
+              onClick={() => dismissToast(t.id)}
+              className="-mr-1 rounded px-1.5 text-[16px] leading-none text-clay-400 hover:bg-clay-800 hover:text-parchment"
+              aria-label="Zavřít upozornění"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

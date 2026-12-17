@@ -31,6 +31,7 @@ golem-policy  = { path = "crates/golem-policy" }
 golem-gpu     = { path = "crates/golem-gpu" }
 golem-plugins = { path = "crates/golem-plugins" }
 golem-server  = { path = "crates/golem-server" }
+golem-app     = { path = "crates/golem-app" }
 
 # externí – jen to, co kód skutečně používá; další (lancedb, rmcp, wasmtime, ratatui,
 # chromiumoxide, sherpa-onnx, …) se přidají ve fázi, která je potřebuje (docs/02_TECH_STACK.md)
@@ -47,16 +48,26 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 blake3      = "1"
 ulid        = { version = "1", features = ["serde"] }
 chrono      = { version = "0.4", features = ["serde"] }
-axum        = "0.8"
+axum        = { version = "0.8", features = ["ws"] }
+getrandom   = "0.3"         # token API démona (náhoda z OS)
 clap        = { version = "4", features = ["derive"] }
 sqlx        = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 reqwest     = { version = "0.13", features = ["stream", "json"] }
 bytes       = "1"
+sha2        = "0.10"        # SHA-256 stažených buildů llama.cpp (GitHub digest)
 regex       = "1"
+keyring     = { version = "3", features = ["windows-native"] }   # tajné údaje ve Windows Credential Manageru (docs/11)
 globset     = "0.4"
 ignore      = "0.4"
 similar     = "3"
 minijinja   = "3"
+htmd        = "0.7"          # HTML → Markdown (nástroj web)
+dom_smoothie = "0.20"        # readability extrakce článku (nástroj web)
+dom_query   = "0.30"         # CSS selektory (výsledky vyhledávání)
+url         = "2"
+chromiumoxide = "0.9"         # CDP – nástroje browser_* (bez fetcheru, používá nainstalovaný Chrome/Edge)
+croner      = "5"           # cron výrazy plánovaných úloh (golem-store::tasks, démon)
+serde-saphyr = "3"          # YAML workflow (čistě Rust, bez unsafe; serde_yaml je zastaralý)
 
 [profile.release]
 lto = "thin"

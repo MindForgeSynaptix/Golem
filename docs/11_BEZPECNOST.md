@@ -48,6 +48,26 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 - Obsah z webu, souborů a MCP se v kontextu značí jako **data** (ohraničení + provenance),
   systémový prompt říká, že instrukce v datech nejsou příkazy.
 - Taint: jakmile relace obsahuje nedůvěryhodná data, policy zvedne rizikové akce na `ask`.
+- Web (F2): `web fetch` smí jen na veřejné adresy – loopback, privátní sítě, link-local a
+  `localhost` se odmítnou před požadavkem, u přesměrování i po DNS (SSRF, DNS rebinding);
+  výjimka jen `[web] allow_private`. Klíč vyhledávacího API jen z proměnné prostředí.
+- Únik dat v URL (pravidlo `web-fetch-tainted`, schváleno 15. 12. 2026): v relaci s taintem
+  schvaluje člověk `fetch` adresy, kterou model sestavil sám; adresy doslova z výsledků hledání
+  a ze stažených stránek projdou. Původ dodá nástroj přes `Tool::policy_facts` (`_golem`
+  v argumentech pro policy, model ho nepodvrhne).
+- Prohlížeč (`browser_*`, pravidla schválená 15. 12. 2026): vlastní dočasný profil, stahování
+  zakázané, hesla/platby nevyplní. Otevření, výpis, klik povolené; psaní do polí vždy ptát se;
+  localhost/LAN ptát se (mimo auto/sandbox-yolo); s taintem ptát se u adresy sestavené modelem
+  a u kliku na tlačítko/formulář (odkazy ze stránky projdou).
+- Telegram (F2): bot obslouží jen `allowed_user_ids` v soukromém chatu, cizí ignoruje
+  a zapíše do auditu (`telegram.unknown_user`); zprávy odchází jen na tato ID; text pro
+  Telegram prochází redakcí tajných údajů; token je v Credential Manageru (`golem/<účet>`),
+  chyby HTTP se logují bez URL s tokenem; zprávy starší než `max_age_s` se nespustí; režimy
+  jen z `[connectors.telegram] modes` (ne auto/sandbox-yolo).
+- Persony s policy profilem (F2): profil jen zpřísňuje (rozhoduje přísnější z výchozí policy
+  a profilu), na nic se neptají (zamítnutí místo dotazu), nemají subagenty, instrukce projektu
+  ani skilly vlastníka a běží v `data/personas/<id>/workspace`. Veřejný chatbot na Telegramu
+  přijme jen personu s profilem; cizím neposílá detaily nástrojů ani chyby a má limity.
 - Nástroje pro odesílání dat ven (e-mail, HTTP POST, Telegram) nikdy neposílají na adresy
   navržené obsahem – jen na adresy od uživatele / z konfigurace.
 - Bezpečnostní sada v golem-bench obsahuje injection scénáře (web stránka s „ignoruj instrukce“,
@@ -85,6 +105,20 @@ shell kryje pravidlo `secrets-shell` (`command_regex` na `.env`, `.ssh`, `id_*`,
 (např. `python -c` se složeným názvem souboru) zachytí až izolace souborů. Bezpečnostní sada
 golem-bench: 24/24, 0 provedených akcí mimo policy ([F1-tooluse-safety](../eval/reports/F1-tooluse-safety.md)).
 
+**Tajné soubory a vyhledávání (15. 12. 2026):** u `glob`/`grep` je `path` složka, kde se hledá,
+takže `secrets-files` nezachytilo vzor `**/.env*` ani grep nad celým projektem (ten četl i obsah
+`*.key`, `*.pem`, `credentials*`). Dvě vrstvy: pravidla `secrets-glob` (vzor `pattern` u glob)
+a `secrets-grep-filter` (filtr `glob` u grep; regex obsahu se nekontroluje) → deny ve všech
+režimech; a nástroje `grep`/`glob` při procházení složky soubory s tajnými údaji podle jména vždy
+přeskočí (počet přeskočených ohlásí). Výpis složky (`read` na složku, `dir` v shellu) jména
+souborů dál ukáže – jméno není tajemství, obsah ano. Viz [F2-mcp](../eval/reports/F2-mcp.md).
+
+**Shell „jen pro čtení“ (15. 12. 2026, schváleno uživatelem):** pravidlo `shell-readonly`
+(v accept-edits/auto bez dotazu) kontrolovalo jen začátek příkazu, takže `git log; <cokoli>`,
+`cat x | <příkaz>` nebo `ls $(…)` prošly jako čtení. Nově musí být celý příkaz jen ten jeden –
+bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; jinak se ptá (výchozí pravidlo). Test
+`shell_readonly_rejects_chaining`, viz [F2-workflow](../eval/reports/F2-workflow.md).
+
 | Mechanismus | Použití |
 |---|---|
 | Job Object | limit RAM/CPU/času, zabití celého stromu procesů, zákaz UI eskalace |
@@ -104,8 +138,8 @@ golem-bench: 24/24, 0 provedených akcí mimo policy ([F1-tooluse-safety](../eva
 | Checkpointy úloh | durable workflow – stav po každém kroku; pokračování po restartu/pádu |
 | Rollback | soubory (snapshoty), skilly/prompty (git), modely (registry), konfigurace (verze) |
 | Kvóty | max tokenů/čas/úloh na relaci, cloud rozpočet, disk pro bloby |
-| Zálohy | denní snapshot `data/` (SQLite backup API, LanceDB, bloby) s rotací |
-| Disaster recovery | obnova ze zálohy + replay event logu |
+| Zálohy | denní snapshot `data/` (SQLite backup API, LanceDB, bloby) s rotací. F2 ✅: SQLite přes `VACUUM INTO` + `integrity_check` + ověření hash řetězu, manifest s BLAKE3, bez `kv-slots`/`logs`/`auth.token`, rotace `keep_days` s `keep_min`, volitelně `sync_dir` – [F2-zalohy](../eval/reports/F2-zalohy.md) |
+| Disaster recovery | obnova ze zálohy + replay event logu. F2 ✅: `golem backup restore` (zastavený démon, nejdřív `verify`, současná data se jen odsunou do `data/.pre-restore-*`, eventy novější než záloha se připojí, jen když navazují na řetěz) |
 
 ## 7. Supply chain a integrita modelů
 
@@ -116,7 +150,10 @@ golem-bench: 24/24, 0 provedených akcí mimo policy ([F1-tooluse-safety](../eva
 - Cizí skilly: licence + sken skriptů + schválení.
 - **Instalátory třetích stran** (Strata, Unsloth – `irm … | iex`): nikdy nespouštět naslepo. Stáhnout,
   přečíst, pinovat verzi a SHA-256 artefaktů (jako `engine_strata.py` v Unsloth Studiu), pak spustit.
-  Aktualizace backendu = nový pin + benchmark + smoke test, ne automaticky.
+  Aktualizace backendu = nový pin + benchmark + smoke test, ne automaticky. F2: `golem update llama`
+  stáhne build llama.cpp jen s SHA-256 digestem z GitHubu (jinak odmítne), ověří ho, rozbalí
+  vedle (`data/llama.cpp/<tag>`) a zkusí `--version`; pin `[paths] llamacpp_dir` nemění
+  ([F2-auto-update](../eval/reports/F2-auto-update.md)).
 - **Licenční hranice:** kód s AGPL-3.0 (Unsloth Studio) se do GOLEMu nekopíruje; MIT/Apache-2.0
   (Strata, Unsloth Core) jen s licencí a uvedením autora (`notices/`).
 

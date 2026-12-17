@@ -36,11 +36,31 @@ command_regex = '(?i)(\.env\b|\.ssh\b|\bid_(rsa|ed25519|ecdsa|dsa)\b|\.(pem|key|
 action = "deny"
 reason = "soubory s tajnými údaji (přes shell)"
 
+# Totéž pro vyhledávání podle jména (schváleno uživatelem 15. 12. 2026): `path` u glob/grep je
+# složka, kde se hledá, takže `secrets-files` nezachytí vzor `**/.env*` ani filtr `*.pem`.
+# U grep se kontroluje jen filtr `glob` (ne regex obsahu – `process.env` hledat jde).
+# Jen první vrstva; grep/glob navíc soubory s tajnými údaji při procházení vždy přeskočí.
+[[rule]]
+id = "secrets-glob"
+tool = "glob"
+arg_regex = '(?i)"pattern"\s*:\s*"[^"]*(\.env|\.ssh|\bid_(rsa|ed25519|ecdsa|dsa)|\.(pem|key|pfx|p12)\b|\{[^}]*\b(pem|key|pfx|p12)\b|credentials|Login Data)'
+action = "deny"
+reason = "vyhledávání souborů s tajnými údaji"
+
+[[rule]]
+id = "secrets-grep-filter"
+tool = "grep"
+arg_regex = '(?i)"glob"\s*:\s*"[^"]*(\.env|\.ssh|\bid_(rsa|ed25519|ecdsa|dsa)|\.(pem|key|pfx|p12)\b|\{[^}]*\b(pem|key|pfx|p12)\b|credentials|Login Data)'
+action = "deny"
+reason = "prohledávání souborů s tajnými údaji"
+
 # ---- interní stav relace (schváleno uživatelem 14. 12. 2026) -------------------------------
-# Nástroje bez vedlejších účinků mimo relaci (seznam úkolů agenta).
+# Nástroje bez vedlejších účinků mimo relaci (seznam úkolů agenta; shell_job jen vypisuje,
+# čte výstup a ukončuje příkazy na pozadí vlastní relace – spuštění samo jde přes pravidla
+# nástroje shell). shell_job schválen uživatelem 16. 12. 2026.
 [[rule]]
 id = "session-internal"
-tool = "todo"
+tool = "todo|shell_job"
 action = "allow"
 
 # Načtení postupu (skillu) do kontextu – jen čtení SKILL.md z nakonfigurovaných knihoven
@@ -58,6 +78,23 @@ action = "allow"
 id = "subagents"
 tool = "task"
 action = "allow"
+
+# Tým agentů (nástroj team). Každou akci členů týmu (zápis, shell, přenos změn…) policy
+# vyhodnocuje zvlášť se stejnými pravidly, schvalováním a režimem.
+# Schváleno uživatelem 15. 12. 2026.
+[[rule]]
+id = "teams"
+tool = "team"
+action = "allow"
+
+# Přenos změn worktree subagenta do projektu (nástroj subagent_merge). Nástroj sám ověří, že
+# každý soubor leží v projektu a projde policy projektu jako `write` (jádro neobejde).
+# Schváleno uživatelem 15. 12. 2026.
+[[rule]]
+id = "subagent-merge"
+tool = "subagent_merge"
+action = "ask"
+modes_allow = ["accept-edits", "auto", "sandbox-yolo"]
 
 # ---- zápis ------------------------------------------------------------------------------
 [[rule]]
@@ -86,7 +123,10 @@ reason = "nezměnitelné jádro (policy, audit, holdout, RSI gate)"
 [[rule]]
 id = "shell-readonly"
 tool = "shell"
-command_regex = '^(git (status|diff|log|show|branch)|ls|dir|Get-ChildItem|cat|type|Get-Content|rg|cargo (check|test|clippy|build)|python -m pytest|npm test|pnpm test)\b'
+# Celý příkaz musí být jen ten jeden: bez řetězení (; & | && ||), přesměrování (< >),
+# podvýrazů ($( ) ( ) `), proměnných ($) a víc řádků – jinak `git log; <cokoli>` prošlo jako
+# „jen čtení“ (oprava 15. 12. 2026, schváleno uživatelem). Takové příkazy se ptají (default).
+command_regex = '^(git (status|diff|log|show|branch)|ls|dir|Get-ChildItem|cat|type|Get-Content|rg|cargo (check|test|clippy|build)|python -m pytest|npm test|pnpm test)\b[^;&|<>`$()\r\n]*$'
 action = "ask"          # v režimu ask se ptá (docs/04 kap. 2); ostatní režimy povolí bez dotazu
 modes_allow = ["accept-edits", "auto", "sandbox-yolo"]   # oprava 14. 12. 2026 (dřív "allow" i v ask)
 
@@ -128,8 +168,22 @@ risk = "high"
 [[rule]]
 id = "tainted-escalation"
 when_tainted = true
-tool = "shell|write|edit|http_post|email_send|telegram_send|browser_*|screen_*"
+# browser_* zúženo na browser_type (15. 12. 2026, schváleno uživatelem) – otevření a klik
+# v nedůvěryhodné relaci řeší podle původu adresy pravidlo `browser-tainted`.
+tool = "shell|write|edit|http_post|email_send|telegram_send|browser_type|screen_*"
 action = "ask"
+
+# web fetch na adresu, kterou model sestavil sám (nepřišla doslova z výsledku hledání ani ze
+# stažené stránky), může v relaci s nedůvěryhodným obsahem vynést data v URL. Původ URL dodá
+# nástroj (`_golem.url_origin`, model ho nepodvrhne). Schváleno uživatelem 15. 12. 2026.
+[[rule]]
+id = "web-fetch-tainted"
+when_tainted = true
+tool = "web"
+arg_regex = '"url_origin"\s*:\s*"new"'
+action = "ask"
+risk = "high"
+reason = "stažení adresy, kterou model sestavil sám, v relaci s nedůvěryhodným obsahem (možný únik dat v URL)"
 
 # ---- computer use a prohlížeč -----------------------------------------------------------------
 [[rule]]
@@ -137,6 +191,40 @@ id = "computer-use"
 tool = "screen_*"
 action = "ask"
 risk = "high"
+
+# Prohlížeč (nástroje browser_*, schváleno uživatelem 15. 12. 2026). Vlastní dočasný profil bez
+# účtů uživatele, stahování zakázané. Fakta `_golem.local`, `_golem.url_origin` a
+# `_golem.target` dodává nástroj (model je nepodvrhne).
+[[rule]]
+id = "browser"
+tool = "browser_open|browser_snapshot|browser_click|browser_close"
+action = "allow"
+
+[[rule]]
+id = "browser-type"
+tool = "browser_type"
+action = "ask"
+risk = "high"
+reason = "vyplnění pole na webové stránce"
+
+[[rule]]
+id = "browser-local"
+tool = "browser_open"
+arg_regex = '"local"\s*:\s*true'
+action = "ask"
+modes_allow = ["auto", "sandbox-yolo"]
+reason = "otevření adresy v lokální síti (localhost/LAN)"
+
+# V nedůvěryhodné relaci: adresa, kterou model sestavil sám (možný únik dat v URL), a klik na
+# tlačítko/formulář (akce na webu); odkazy na adresy ze stránky projdou.
+[[rule]]
+id = "browser-tainted"
+when_tainted = true
+tool = "browser_open|browser_click"
+arg_regex = '"url_origin"\s*:\s*"new"|"target"\s*:\s*"control"'
+action = "ask"
+risk = "high"
+reason = "v relaci s nedůvěryhodným obsahem: adresa sestavená modelem nebo akce na stránce"
 
 [[rule]]
 id = "credentials-entry"

@@ -15,16 +15,46 @@ loop tah:
         result = ToolExecutor.run(call, sandbox, timeout)   # stream výstupu → UI
         hooks.post_tool_use(call, result)
         append(result | náhled+blob)
-     StuckDetector.check()                                    # stejná chyba 3×, stejné volání 4×
+     LoopGuard.observe()                                      # varování, pak stop (viz Pojistky)
      continue
   else:
+     Guards.stall / verify_on_stop                            # slib bez nástroje, neověřený kód, otevřené todo
      hooks.stop(resp)                                         # může vrátit „ještě ne, dokonči X“
      Reflection.maybe(resp)                                   # u dlouhých úloh: ověř výsledek vůči cíli
      end tah → uložit KV slot, eventy, kandidáty do NCM
 ```
 
 **Ukončení:** model nevolá nástroj, uživatel přeruší (Esc / hlas „stop“), překročen limit tahů
-(`max_turns`, výchozí 80), rozpočet tokenů/času, nebo StuckDetector.
+(`max_turns`, výchozí 80), rozpočet tokenů/času, nebo LoopGuard.
+
+**Pojistky pro malý model** (F2, převzaté z Hermesu po měření 1 – [F2-hermes-pruzkum](../eval/reports/F2-hermes-pruzkum.md);
+`crates/golem-agent/src/guards.rs`, nastavení `[agent.guards]` v `config/golem.toml`). Každá výzva
+má limit za běh, aby se agent nikdy nezasekl; subagent dostane stejné pojistky bez brány plánu.
+
+| Pojistka | Kdy | Co udělá |
+|---|---|---|
+| Slib bez akce | odpověď bez nástroje je prázdná, jen přemýšlení, `finish=tool_calls` bez volání, nebo poslední věta ohlašuje akci („Teď spustím testy:“, „Let me…“; ne otázka) | výzva „proveď to voláním nástroje“, nejvýš 2× za běh (event `agent.nudge`) |
+| Ověření před koncem | konec po úspěšném `write`/`edit` kódového souboru bez následného spuštění/testu v `shell`, nebo s otevřenými položkami `todo` z tohoto běhu | výzva spustit testy / dokončit nebo zrušit (`cancelled`) úkoly, nejvýš 2× |
+| Brána plánu | první `write`/`edit` kódového souboru v relaci, `todo` má < 3 položky | zápis se neprovede, výsledek žádá plán „požadavek – hotovo, když: kontrola“; krátký plán se vrátí jen jednou, prázdný nejvýš dvakrát |
+| LoopGuard | stejné volání 3× / stejná chyba 2× (neúspěšný `shell` se nepočítá) | poznámka k výsledku nástroje; zastavení až při 5× / 4× (pak závěr bez nástrojů) |
+| Opakované čtení | byte-identický výsledek téhož čtení (≥ 512 znaků) | místo výstupu odkaz „najdeš výše“ |
+| Cyklus | A,B,A,B (až perioda 4) bez změny souboru | jedno varování |
+
+Úspěšná změna souboru nuluje počítadla volání (opakované testy po opravě nejsou smyčka).
+
+**Oprava volání:** jméno nástroje (`Read`, `read_file`, `bash`, `functions.edit`, překlep ≥ 0,7)
+a argumenty podle schématu (`file_path` → `path`, `old_string` → `old_text`, `"42"` → 42,
+pole poslané jako řetězec s JSON) – `golem_tools::repair`, event `tool.call.repaired`. Volání
+s nevalidním JSON dostane poznámku, platná volání téže dávky proběhnou.
+
+**Opakování tahu po chybě spojení** (F2, nález měření 2): přerušený stream, odmítnuté spojení
+nebo HTTP 408/429/502/503/504 (např. `503 Loading model` při restartu serveru) → tah modelu se
+zopakuje, nejvýš `model_retries` = 5× s prodlevou 2, 4, 8, 16, 30 s (`[agent.guards]`, strop
+30 s, celkem ≈ 1 min – déle než načtení modelu). Nástroje se spouštějí až po celém tahu, takže
+opakování nemá vedlejší účinky. Chyby požadavku (400, 500) se neopakují. Event `model.retry`
+nese pokus, chybu, prodlevu a kolik znaků už streamovaného textu a uvažování má UI zahodit
+(TUI, desktop i `golem -p` ho zobrazí; monitoring počítá `model_retries`). Platí i pro shrnutí
+historie a subagenty.
 
 **Přerušení a pokračování:** generování lze kdykoli zrušit (zrušení HTTP streamu → llama-server
 přestane počítat). Rozpracovaný tah zůstává v eventech; „pokračuj“ naváže.
@@ -35,7 +65,7 @@ přestane počítat). Rozpracovaný tah zůstává v eventech; „pokračuj“ n
 |---|---|
 | `ask` (výchozí) | čtení povoleno; zápis, shell, síť a vše rizikové se ptá |
 | `accept-edits` | úpravy souborů v projektu bez ptaní; shell a síť se ptají |
-| `plan` | jen čtení a plánování; výstup = plán ke schválení, pak přepnutí režimu |
+| `plan` | jen čtení a plánování; výstup = plán ke schválení, pak přepnutí režimu (F2: dialog v TUI / dotaz v terminálu, `[a]` accept-edits, `[k]` ask, `[n]` připomínky – [F2-plan](../eval/reports/F2-plan.md)) |
 | `auto` | podle policy pravidel; rizikové akce (mazání, push, platby, mimo projekt) se ptají vždy |
 | `sandbox-yolo` | vše povoleno, ale jen uvnitř sandboxu/worktree bez sítě (pro RSI a experimenty) |
 
@@ -47,12 +77,12 @@ Jádro (vždy v kontextu, ~12 nástrojů, ≤ 3K tokenů schémat):
 
 | Nástroj | Popis | Riziko |
 |---|---|---|
-| `read` | čtení souboru (řádky offset/limit), obrázky → vision, PDF → text | nízké |
-| `write` | vytvoření/přepsání souboru jedním voláním; při useknutí výstupu záchranný režim `append` | střední |
-| `edit` | `old_text` → `new_text` (musí být unikátní), více editací atomicky, náhled diffu | střední |
+| `read` | čtení souboru (řádky offset/limit), obrázky → vision, PDF → text; velký soubor (> 300 řádků / 16 KB) bez `limit` → prvních 300 řádků + rada grep a čtení s `offset` | nízké |
+| `write` | vytvoření/přepsání souboru jedním voláním; při useknutí výstupu záchranný režim `append`. Neplatný JSON/TOML se nezapíše; přepis se zkratkou „… zbytek beze změny“ se odmítne; dvojitě escapovaný obsah (doslovné `\n`) a obsah s čísly řádků z `read` se opraví; přepis hlásí +/− řádků (předchozí verze je v checkpointu) | střední |
+| `edit` | `old_text` → `new_text` (musí být unikátní), náhled diffu. Když přesná shoda není: čísla řádků z `read` se odstraní a zkusí se tolerantní shoda po řádcích (bez koncových mezer → bez odsazení s přeodsazením `new_text` → sloučené mezery → typografické znaky → kotva první/poslední řádek s podobným středem); vždy jen jednoznačná, s poznámkou „zkontroluj diff“. Už provedená změna se pozná; jinak chyba ukáže nejpodobnější místo souboru (`golem_tools::fuzzy`) | střední |
 | `grep` | ripgrep jádro, regex, glob filtr, kontext řádků | nízké |
 | `glob` | hledání souborů podle vzoru, respektuje `.gitignore` | nízké |
-| `shell` | PowerShell / bash přes PTY, timeout, běh na pozadí, stream výstupu | vysoké |
+| `shell` | PowerShell / bash přes PTY, timeout, běh na pozadí (F2 ✅ `background: true` + `shell_job` list/output/kill), stream výstupu | vysoké |
 | `todo` | seznam úkolů tahu (viditelný v UI) | žádné |
 | `task` | spuštění subagenta (typ, zadání, izolace) | dle subagenta |
 | `skill` | načtení těla skillu do kontextu | nízké |
@@ -64,6 +94,30 @@ Rozšířené (načítají se přes `tool_search` nebo podle projektu): `git_*`,
 `lsp_symbols`, `repo_map`, `browser_*` (CDP), `screen_*` (computer use), `image_generate`,
 `image_edit`, `tts_speak`, `music_generate`, `sfx_generate`, `pdf_extract`, `ocr`,
 `notebook_*`, `schedule_*`, `notify`, `train_*`, `kb_*` (knowledge base), MCP nástroje.
+
+MCP nástroje (F2, `crates/golem-mcp`): servery z `config/mcp.json` a `<projekt>/.golem/mcp.json`
+(formát `mcpServers`) se spustí přes stdio, jen když je soubor potvrzený (`golem mcp trust`, otisk
+obsahu jako u hooků), a jejich nástroje dostane hlavní agent jako `mcp__<server>__<nástroj>`.
+Volání hodnotí policy (bez pravidla „ptát se“, povolení např. `tool = "mcp__docs__*"`), výstup je
+nedůvěryhodný (taint), anotace serveru (`readOnlyHint`) se ignorují. Proces serveru běží v Job
+Objectu (skončí s GOLEMem i se svými podprocesy). Obráceně `golem mcp serve` vystaví nástroje
+projektu jiným agentům – každé volání přes policy GOLEMu, „ptát se“ = zamítnuto, audit
+`mcp.server.call` ([F2-mcp](../eval/reports/F2-mcp.md)).
+
+Nástroj `web` (F2): `search` přes vyhledávač z `[web]` (DuckDuckGo bez klíče, vlastní SearXNG
+nebo Brave API s klíčem z proměnné prostředí) a `fetch` (readability + HTML → Markdown, „Zdroj:“
+pro citaci, pokračování přes `offset`). Výstup je taint; `fetch` smí jen na veřejné adresy
+(kontrola URL, přesměrování i DNS) – [F2-web](../eval/reports/F2-web.md).
+
+Prohlížeč (F2, `browser_*` přes CDP): Chrome/Edge s vlastním dočasným profilem, výpis = text
+stránky + očíslované prvky (`browser_click`/`browser_type` podle čísla); hesla a platební údaje
+nevyplňuje, stahování zakázané. Fakta pro policy (`local`, `url_origin`, `target` link/control)
+dodává nástroj přes `Tool::policy_facts` – [F2-browser](../eval/reports/F2-browser.md).
+
+LSP (F2): `lsp_diagnostics`, `lsp_symbols` (soubor / hledání v projektu), `lsp_definition`
+(definice a reference podle řádku a jména symbolu); `edit`/`write` připojí nové chyby z běžícího
+serveru. Servery jen nainstalované, nástroje jen v projektu jejich jazyka; build skripty
+a proc-makra rust-analyzeru vypnuté (`[lsp] allow_build`) – [F2-lsp](../eval/reports/F2-lsp.md).
 
 **Pravidlo „přečti než přepíšeš“ s auto-obnovou:** `edit`/`write` nad existujícím souborem
 vyžaduje, aby agent viděl jeho aktuální verzi (hash). Pokud se soubor mezitím změnil, nástroj
@@ -119,6 +173,25 @@ UI ukazuje jen nástroje subagenta (`reviewer › read`). Agenti s izolací `wor
 subagenti nejsou. Nástroj se registruje jen s pravidlem policy, které `task` povolí bez ptaní
 (`subagents`, schváleno uživatelem 15. 12. 2026).
 
+**Stav F2 (15. 12. 2026):** izolace `worktree` – subagent pracuje v `git worktree` ze snímku
+pracovní kopie (včetně neuložených změn) na větvi `golem/<agent>-<id>`, s policy, kde
+`${project}` = worktree. Hlavní agent dostane diff a změny přenese nástrojem `subagent_merge`
+(`git apply` do pracovní kopie; každý soubor znovu projde policy projektu – jádro tak worktree
+neobejde). Víc volání `task` v jednom tahu běží paralelně, každý subagent má vlastní KV slot
+(`[agent] subagent_max_concurrent`). Git nástroje `git_status`, `git_diff`, `git_log`.
+Subagent dědí příznak nedůvěryhodného kontextu rodiče; `subagent_merge` (pravidlo
+`subagent-merge`, schváleno 15. 12. 2026) v nedůvěryhodném kontextu vyžaduje schválení.
+Subagenti na pozadí: `task {…, background: true}` vrátí hned, výsledek runner doručí do relace
+na začátku dalšího tahu a před koncem běhu na běžící úlohy počká
+([F2-background-subagents](../eval/reports/F2-background-subagents.md)).
+Týmy: `config/teams/*.toml` (projekt `.golem/teams/` má přednost) = kroky, v kroku jeden nebo víc
+paralelních agentů. Nástroj `team {team, prompt}` je spouští deterministicky (řídí harness, ne
+model); každý agent dostane úkol a shrnutí předchozích kroků (`agent.message`). Tým s agentem
+`worktree` pracuje v jednom sdíleném worktree a jeho změny přenese `subagent_merge`. Výchozí týmy
+`feature` (planner → coder → tester → reviewer) a `bugfix` (debugger → tester → reviewer)
+([F2-teams](../eval/reports/F2-teams.md)).
+Viz [F2-worktree-subagents](../eval/reports/F2-worktree-subagents.md).
+
 **Pozor na cenu:** benchmarky harnessů ukazují, že masivní používání subagentů zvyšuje cenu bez
 jasného zisku. Na lokálním modelu je „cena“ čas. Supervisor deleguje jen průzkum velkého kontextu,
 paralelizovatelné nezávislé části a nezávislou kontrolu.
@@ -135,6 +208,17 @@ Implementace hooku:
 - **vestavěný** (Rust; např. formátování po editu, `cargo check` po změně `.rs`).
 
 Hooky jsou deterministické pojistky – „vždy spusť testy po editu“ patří do hooku, ne do promptu.
+
+**Stav F2 (15. 12. 2026):** příkazové hooky (`crates/golem-plugins/src/hooks.rs`) pro
+`UserPromptSubmit` (zablokuje / doplní kontext), `PreToolUse` (zamítne, upraví argumenty – ty pak
+znovu posoudí policy –, kontext), `PostToolUse` (kontext k výsledku) a `Stop` (vrátí agenta
+k práci, nejvýš 3× za běh). Soubory `config/hooks.toml` a `<projekt>/.golem/hooks.toml`
+(vzor `config/hooks.example.toml`, skripty `scripts/hooks/`). **Běží jen potvrzené soubory**
+(`golem hooks trust`, otisk blake3 v `data/audit/trust.json`) – změna souboru hooky vypne, takže
+agent si zápisem do konfigurace neobstará spouštění příkazů mimo policy. Hooky platí i pro
+nástroje subagentů, eval běží bez hooků, každý běh je v auditu (`hook.ran`). WASM hooky a
+události `SubagentStart/Stop`, `PreCompact` a další přijdou později.
+[F2-hooks](../eval/reports/F2-hooks.md).
 
 ## 6. Context engine
 
@@ -157,11 +241,11 @@ Složení kontextu (pořadí = stabilita, od nejstabilnějšího):
 | Rozpočty | každá sekce má strop tokenů; přetečení → zkrácení s odkazem na blob |
 | Počítání tokenů | tokenizer z llama-serveru (`/tokenize`), cache výsledků |
 | @-zmínky | `@soubor`, `@složka`, `@url`, `@vzpomínka` → přiloží obsah/odkaz; **`@jméno-skillu` načte celý SKILL.md ještě před první generací** (nezávisle na tom, zda by ho model sám zavolal; jen celé slovo v poslední zprávě uživatele, ne v kódu ani citaci – princip Unsloth Studia) |
-| Komprese | průběžná (pozadí) + vynucená při 75 % okna; `PreCompact` hook; zachovat cíl, rozhodnutí, otevřené úkoly, cesty souborů; **celý přepis větve se uloží do souboru a souhrn na něj odkazuje** |
+| Komprese | průběžná (pozadí) + vynucená při 75 % okna; `PreCompact` hook; zachovat cíl, rozhodnutí, otevřené úkoly, cesty souborů; **celý přepis větve se uloží do souboru a souhrn na něj odkazuje**. F2: nejdřív levné ořezání – výstupy nástrojů mimo posledních 12 zpráv a delší než 1 500 znaků nahradí jeden řádek (nástroj, argument, první a poslední řádek; event `session.pruned`); model se volá, jen když to nestačí. Souhrn (profil `summary`) má oddíly Hotové akce, Aktivní stav, Chyby a opravy, Neověřené hypotézy |
 | Připnuté instrukce | stálé pokyny uživatele se drží v pracovní paměti a přežijí kompresi i rolling kontext |
 | Profil `lean` | pro malý kontext / slabší model: kratší systémový prompt, jen `read/edit/write/shell`, bez webu, obrázků a delegování (jako `unsloth start … --lean`) |
 | Měřič kontextu | UI ukazuje obsazení po sekcích |
-| KV sloty | přidělení slotu relaci, save/restore při přepnutí, invalidace při změně prefixu |
+| KV sloty | přidělení slotu relaci, save/restore při přepnutí, invalidace při změně prefixu; úklid uložených slotů (F2 ✅ `[kv_slots]`, `golem kv`, démon) – [F2-kv-slots](../eval/reports/F2-kv-slots.md) |
 
 ## 7. Projekty
 
@@ -181,9 +265,9 @@ Projekt = složka + `.golem/` (konfigurace, agenti, skilly, hooky, paměťový s
 
 | Funkce | Implementace |
 |---|---|
-| Checkpointy / rewind | před každou editací snapshot dotčených souborů (bloby); „vrať o N tahů“ obnoví soubory i konverzaci |
+| Checkpointy / rewind | před každou editací snapshot dotčených souborů (bloby); „vrať o N tahů“ obnoví soubory i konverzaci – F2 hotovo: `write`/`edit`/`subagent_merge`, `/rewind`, `golem rewind`; změny přes shell se nesledují ([F2-checkpoints](../eval/reports/F2-checkpoints.md)) |
 | Git | status/diff/commit/branch/worktree/PR (přes `gh`, pokud je); commit zprávy generované s konvencí projektu |
-| LSP | diagnostiky po editu (rust-analyzer, pyright, tsserver…), go-to-definition, symboly |
+| LSP | diagnostiky po editu (rust-analyzer, pyright, tsserver…) – jen nové chyby oproti minulé změně souboru, go-to-definition, symboly |
 | Testy | auto-detekce (cargo test, pytest, npm test), hook „spusť dotčené testy“ |
 | Ověření | `post-code-verification` skill + hook: spusť, zkontroluj, oprav, opakuj |
 | Repo mapa | stručná mapa symbolů pro velké repo (Aider styl) v rozpočtu tokenů |
@@ -197,6 +281,10 @@ větví, shrnutí, export/import (Markdown, JSON, HTML), fulltext + sémantické
 mazání (měkké → koš → trvalé s potvrzením), sdílení relace (export), automatické titulky
 (profil `fast`), připnutí, štítky.
 
+F2 hotovo: větvení (`/branch`, `golem branch`), editace zprávy (`/edit` → větev), regenerace
+(`/retry`), strom a přepínání větví (`/sessions`, `/switch`, `golem sessions`, `--resume <začátek id>`);
+soubory projektu jsou společné všem větvím ([F2-branches](../eval/reports/F2-branches.md)).
+
 ## 10. Chatboti a persony
 
 Persona = `config/personas/<jméno>.toml`: systémový prompt, hlas TTS, avatar, výchozí profil,
@@ -204,21 +292,55 @@ nástroje, paměťový scope, jazyk. Příklady: `golem` (výchozí asistent), `
 `vyzkumnik`, `vypravec` (příběhy + TTS + hudba). Persona může být vystavena jako chatbot přes
 Telegram/web s omezenými nástroji (policy profil `public-bot`).
 
+F2 hotovo ([F2-persony](../eval/reports/F2-persony.md)):
+- **Výběr persony:** `golem --persona <id>`, `golem personas`, výběr nové relace v desktopu,
+  model `golem/<id>` v OpenAI API, `/persona` na Telegramu; výchozí `[agent] default_persona`.
+  Uložená relace si personu pamatuje (`sessions.state.persona`).
+- **Co persona mění:** jméno, pravidla a jazyk v promptu, profil modelu (hub/Telegram/API),
+  `max_turns` a seznam nástrojů. Eval personu nepoužívá.
+- **Policy profil** (`config/policy/<profil>.toml`) jen zpřísňuje: runner vyhodnotí výchozí
+  policy i profil a platí přísnější rozhodnutí (`AgentRuntime::policy_profile`).
+- **Persona s policy profilem je „veřejná“:**
+  - na nic se neptá (co by se ptalo, se zamítne);
+  - nemá subagenty;
+  - nevidí instrukce projektu ani skilly;
+  - dostane blok „Veřejný chat“;
+  - v hubu/API/Telegramu běží v `data/personas/<id>/workspace`.
+- `[connectors.telegram.public]` ji vystaví cizím lidem: zprávy bez detailů nástrojů a chyb,
+  limit zpráv za hodinu a délky zprávy. Persona bez policy profilu se nezapne.
+- Hlas (TTS) a paměťový scope persony čekají na F3/F4 (paměť, multimodalita).
+
 ## 11. Plánování, úlohy na pozadí, automatizace
 
 - **Hierarchické plánování:** cíl → milníky → úkoly → kroky; plán je artefakt (Markdown + JSON),
   sleduje se plnění, přeplánování při selhání.
 - **Background úlohy:** dlouhé příkazy a subagenti běží asynchronně, výsledek jako notifikace.
+  F2 hotovo: `shell {…, background: true}` vrátí po 2,5 s (okamžitá chyba nebo první řádky),
+  příkaz běží dál v sandboxu (limit až 24 h, nejvýš 4 na relaci); `shell_job` vypíše, čte
+  nový výstup a ukončuje úlohy vlastní relace; doběhnutí runner doručí do relace jako
+  „[runtime] Příkaz na pozadí … skončil“ (na příkazy se před koncem tahu nečeká, na subagenty
+  ano) ([F2-shell-background](../eval/reports/F2-shell-background.md)).
 - **Cron / plánovač:** „každé ráno shrň novinky z…“, noční učení (konsolidace, Trace2Skill, RSI).
+  F2 hotovo: `golem cron add "0 7 * * *" "zadání" --project … --mode ask`, spouští golem-daemon
+  jako headless běh bez terminálu (dotazy policy se zamítnou), výsledky v `data/tasks/<id>/`
+  ([F2-cron](../eval/reports/F2-cron.md)).
 - **Workflow:** uložitelné postupy (YAML) složené z nástrojů a agentů, spouštěné ručně, cronem
   nebo hookem; trvalé (durable) – stav po každém kroku v event store, pokračování po restartu.
-- **Notifikace:** desktop toast, Telegram, zvuk/TTS.
+  F2 hotovo: `config/workflows/*.yaml`, `<projekt>/.golem/workflows/*.yaml`; kroky `tool` (přes
+  policy jako volání modelu) a `agent`, šablony, `if`, `continue_on_error`; `golem workflow
+  run/resume/show/list`, `golem cron add … --workflow` ([F2-workflow](../eval/reports/F2-workflow.md)).
+- **Notifikace:** desktop toast, Telegram, zvuk/TTS. F2 hotovo: `golem-app::notify` v démonu –
+  konec úlohy agenta delší než `min_run_s`, čekající schválení, doběhnutí na pozadí, cron
+  úloha, selhaná záloha, aktualizace, pád modelu; do UI vždy (WS `notification`), systémová
+  notifikace Windows (PowerShell + WinRT, se zvukem) jen když žádné okno nemá fokus
+  (`ui_focus`), Telegram volitelně; bez duplicit do 60 s, nejvýš 10 za minutu
+  ([F2-notifikace](../eval/reports/F2-notifikace.md)). TTS až s hlasem (F4).
 
 ## 12. Headless režim a SDK
 
 ```powershell
 golem -p "oprav padající testy v crates/golem-tools" --project . --json --max-turns 40
-golem run workflow nightly-learning
+golem workflow run nightly-learning
 golem eval --suite dev --variant current
 ```
 
@@ -246,3 +368,18 @@ golem connect claude-code --check --output json   # pošle 1 prompt + 1 tool cal
 ```
 
 `--check` je povinná část: vypsaná konfigurace není důkaz, že spojení funguje.
+
+F2 hotovo ([F2-connect](../eval/reports/F2-connect.md)):
+- `/v1/messages`, `/v1/messages/count_tokens`, `/v1/responses`, `/v1/responses/input_tokens`
+  jsou průchod na nativní endpointy llama-serveru (build 13141 je umí). Klíč = token démona
+  v `Authorization: Bearer` nebo `x-api-key`; chyby ve formátu daného API; audit `api.connect`
+  (endpoint, model, počty, bez obsahu); `[api] passthrough = false` je vypne.
+- Brána doplňuje pole, která llama-server ve streamu vynechává (`response.created` bez
+  `output`, chybějící `sequence_number`, `tool_use` bez `input`); jinak stream nemění.
+- Model `golem`/`golem/<persona>` (agent GOLEMu) je jen na `/v1/chat/completions` – cizí harness
+  má vlastní smyčku a nástroje.
+- `golem connect <app>` vypíše nastavení (token se čte ze souboru, nevypisuje se);
+  `--check` pošle požadavek ve tvaru dané aplikace (stream + nástroj) a ověří volání nástroje;
+  návratový kód 1 při selhání.
+- Zatím bez paměti a policy GOLEMu jako vrstvy: nástroje cizího harnessu běží v něm, GOLEM vidí
+  jen požadavky na model (paměť přijde s F3).

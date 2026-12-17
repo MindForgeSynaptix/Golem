@@ -10,7 +10,10 @@ pub mod prompt;
 use golem_types::Message;
 use serde::{Deserialize, Serialize};
 
-pub use compact::{apply_compaction, compaction_range, summary_message, transcript_text};
+pub use compact::{
+    PRUNED_MARK, apply_compaction, compaction_range, prune_tool_outputs, summary_message,
+    transcript_text,
+};
 pub use prompt::{
     SystemVars, environment_block, project_instructions, render_system_prompt, render_template,
 };
@@ -91,7 +94,7 @@ mod tests {
     #[test]
     fn compaction_threshold() {
         let b = Budgets {
-            system_prompt_max_tokens: 1500,
+            system_prompt_max_tokens: 2200,
             tool_schemas_max_tokens: 3000,
             skills_index_max_tokens: 1000,
             instructions_max_tokens: 2000,

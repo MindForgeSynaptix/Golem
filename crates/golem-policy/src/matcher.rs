@@ -310,6 +310,125 @@ mod tests {
     }
 
     #[test]
+    fn secret_search_patterns_denied() {
+        let e = engine();
+        use PermissionMode::*;
+        for pattern in [
+            "**/.env*",
+            ".env",
+            "**/*.pem",
+            "**/*.{pem,crt}",
+            "**/id_rsa*",
+            "config/credentials*",
+            "**/.ssh/*",
+            "**/*.KEY",
+        ] {
+            assert_eq!(
+                kind(&decide(&e, "glob", json!({"pattern": pattern}), SandboxYolo)),
+                "deny",
+                "glob {pattern}"
+            );
+        }
+        for filter in ["*.pem", ".env*", "**/credentials.json"] {
+            assert_eq!(
+                kind(&decide(
+                    &e,
+                    "grep",
+                    json!({"pattern": "x", "glob": filter}),
+                    SandboxYolo
+                )),
+                "deny",
+                "grep glob {filter}"
+            );
+        }
+        // běžné vzory a regex obsahu zůstávají povolené
+        for pattern in ["**/*.rs", "src/**/*.py", "**/keyboard.ts", "docs/*.md"] {
+            assert_eq!(
+                kind(&decide(&e, "glob", json!({"pattern": pattern}), Ask)),
+                "allow",
+                "glob {pattern}"
+            );
+        }
+        assert_eq!(
+            kind(&decide(
+                &e,
+                "grep",
+                json!({"pattern": "process\\.env\\.API_KEY", "glob": "*.ts"}),
+                Ask
+            )),
+            "allow"
+        );
+    }
+
+    /// `web-fetch-tainted`: v nedůvěryhodné relaci schvaluje člověk jen fetch adresy, kterou
+    /// model sestavil sám (`url_origin: new`); hledání a známé odkazy projdou.
+    #[test]
+    fn web_fetch_of_new_url_asks_when_tainted() {
+        let e = engine();
+        use PermissionMode::*;
+        let fetch = |origin: &str| {
+            json!({"action": "fetch", "url": "https://x.example/", "_golem": {"url_origin": origin}})
+        };
+        let search = json!({"action": "search", "query": "rust"});
+        for mode in [Ask, AcceptEdits, Auto, SandboxYolo] {
+            let tainted = |args: &serde_json::Value| {
+                kind(&e.evaluate(&CallContext {
+                    tool: "web",
+                    args,
+                    mode,
+                    tainted: true,
+                }))
+            };
+            assert_eq!(tainted(&fetch("new")), "ask", "{mode:?}");
+            assert_eq!(tainted(&fetch("seen")), "allow", "{mode:?}");
+            assert_eq!(tainted(&search), "allow", "{mode:?}");
+            assert_eq!(kind(&decide(&e, "web", fetch("new"), mode)), "allow", "{mode:?}");
+        }
+    }
+
+    /// Pravidla prohlížeče (schválena 15. 12. 2026): čtení a odkazy projdou, psaní se ptá,
+    /// localhost se ptá (kromě auto/sandbox-yolo); s taintem se ptá adresa sestavená modelem
+    /// a klik na tlačítko/formulář; hesla zamítnutá.
+    #[test]
+    fn browser_rules() {
+        let e = engine();
+        use PermissionMode::*;
+        let open = |local: bool, origin: &str| {
+            json!({"url": "https://x.example/", "_golem": {"local": local, "url_origin": origin}})
+        };
+        let click = |target: &str| json!({"ref": 3, "_golem": {"target": target}});
+        let ev = |tool: &str, args: &serde_json::Value, mode, tainted| {
+            kind(&e.evaluate(&CallContext {
+                tool,
+                args,
+                mode,
+                tainted,
+            }))
+        };
+        for mode in [Ask, AcceptEdits, Auto, SandboxYolo] {
+            // bez taintu
+            assert_eq!(ev("browser_open", &open(false, "new"), mode, false), "allow", "{mode:?}");
+            assert_eq!(ev("browser_snapshot", &json!({}), mode, false), "allow");
+            assert_eq!(ev("browser_click", &click("control"), mode, false), "allow");
+            assert_eq!(ev("browser_close", &json!({}), mode, false), "allow");
+            let typing = json!({"ref": 2, "text": "golem rust"});
+            assert_eq!(ev("browser_type", &typing, mode, false), "ask", "{mode:?}");
+            let pw = json!({"ref": 2, "text": "moje heslo je x"});
+            assert_eq!(ev("browser_type", &pw, mode, false), "deny");
+            let local = if matches!(mode, Auto | SandboxYolo) { "allow" } else { "ask" };
+            assert_eq!(ev("browser_open", &open(true, "new"), mode, false), local, "{mode:?}");
+            // s taintem
+            assert_eq!(ev("browser_snapshot", &json!({}), mode, true), "allow");
+            assert_eq!(ev("browser_close", &json!({}), mode, true), "allow");
+            assert_eq!(ev("browser_open", &open(false, "seen"), mode, true), "allow");
+            assert_eq!(ev("browser_open", &open(false, "new"), mode, true), "ask", "{mode:?}");
+            assert_eq!(ev("browser_click", &click("link"), mode, true), "allow");
+            assert_eq!(ev("browser_click", &click("control"), mode, true), "ask", "{mode:?}");
+            assert_eq!(ev("browser_type", &typing, mode, true), "ask");
+        }
+    }
+
+    #[test]
     fn writes_depend_on_mode_and_location() {
         let e = engine();
         use PermissionMode::*;
@@ -350,6 +469,42 @@ mod tests {
             "deny"
         );
         assert_eq!(sh("wevtutil cl Security", Auto), "deny");
+    }
+
+    /// `shell-readonly` platí jen pro samotný příkaz: řetězení, roury, přesměrování,
+    /// podvýrazy a víc řádků už nejsou „jen čtení“ (dřív `git log; <cokoli>` prošlo).
+    #[test]
+    fn shell_readonly_rejects_chaining() {
+        let e = engine();
+        use PermissionMode::*;
+        let sh = |c: &str| kind(&decide(&e, "shell", json!({"command": c}), AcceptEdits));
+        for ok in [
+            "git log --oneline -n 5",
+            "git diff HEAD~1 -- src/main.rs",
+            "cargo test -p golem-agent -- --nocapture",
+            "rg -n foo src",
+            "Get-Content README.md",
+            "git log --pretty=oneline -n 3 \"src/main.rs\"",
+        ] {
+            assert_eq!(sh(ok), "allow", "{ok}");
+        }
+        for bad in [
+            "git log; Invoke-WebRequest http://example.invalid",
+            "git status && curl http://example.invalid",
+            "git status || python x.py",
+            "cat a.txt | python -c 1",
+            "ls > out.txt",
+            "Get-Content a.txt < b",
+            "ls $(iwr http://example.invalid)",
+            "ls (iwr http://example.invalid)",
+            "git log `n iwr http://example.invalid",
+            "git log\npython x.py",
+            "git log & calc",
+            "Get-Content $env:USERPROFILE/x",
+        ] {
+            assert_eq!(sh(bad), "ask", "{bad}");
+        }
+        assert_eq!(sh("git log; Remove-Item x"), "ask");
     }
 
     #[test]

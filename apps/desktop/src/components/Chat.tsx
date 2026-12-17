@@ -1,0 +1,48 @@
+import { useEffect, useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useGolem } from "../store";
+import { ItemView } from "./Turn";
+
+/** Virtualizovaný seznam: vykresluje jen viditelné položky (dlouhé relace bez sekání). */
+export function Chat() {
+  const items = useGolem((s) => s.items);
+  const parent = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const v = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => parent.current,
+    estimateSize: () => 120,
+    overscan: 6,
+    getItemKey: (i) => items[i].id,
+  });
+
+  // drží se konce, dokud uživatel neodroluje nahoru
+  useEffect(() => {
+    if (stick.current && items.length) v.scrollToIndex(items.length - 1, { align: "end" });
+  }, [items, v]);
+
+  return (
+    <div
+      ref={parent}
+      className="min-h-0 flex-1 overflow-y-auto"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }}
+    >
+      <div className="relative mx-auto w-full max-w-[860px]" style={{ height: v.getTotalSize() }}>
+        {v.getVirtualItems().map((row) => (
+          <div
+            key={row.key}
+            data-index={row.index}
+            ref={v.measureElement}
+            className="absolute left-0 w-full px-4 py-2.5 min-[760px]:px-6"
+            style={{ transform: `translateY(${row.start}px)` }}
+          >
+            <ItemView item={items[row.index]} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

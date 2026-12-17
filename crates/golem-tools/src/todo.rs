@@ -17,6 +17,8 @@ pub enum TodoStatus {
     Pending,
     InProgress,
     Done,
+    /// Zrušeno (s důvodem v závěru) – při kontrole před koncem se nepočítá jako otevřené.
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +42,7 @@ pub fn render_todos(items: &[TodoItem]) -> String {
             TodoStatus::Done => "[x]",
             TodoStatus::InProgress => "[>]",
             TodoStatus::Pending => "[ ]",
+            TodoStatus::Cancelled => "[-]",
         };
         out.push_str(&format!("{mark} {}\n", i.text));
     }
@@ -55,7 +58,8 @@ impl TodoTool {
             description:
                 "Seznam úkolů této relace. U úloh s 3 a více kroky si na začátku napiš plán \
                           a průběžně ho aktualizuj: vždy pošli CELÝ seznam (nahradí předchozí), \
-                          právě jeden úkol `in_progress`, hotové označ `done` hned po dokončení. \
+                          právě jeden úkol `in_progress`, hotové označ `done` hned po dokončení, \
+                          zbytečné `cancelled`. \
                           U jednoduchých dotazů nepoužívej."
                     .into(),
             input_schema: json!({
@@ -68,7 +72,7 @@ impl TodoTool {
                             "type": "object",
                             "properties": {
                                 "text": {"type": "string", "description": "krátký popis kroku"},
-                                "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "cancelled"]}
                             },
                             "required": ["text", "status"]
                         }

@@ -87,7 +87,7 @@ mod imp {
     use windows_sys::Win32::System::JobObjects::*;
     use windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+        GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
         PROCESS_TERMINATE, TerminateProcess,
     };
 
@@ -100,6 +100,21 @@ mod imp {
             let mut f: FILETIME = zeroed();
             GetSystemTimeAsFileTime(&mut f);
             ft(f)
+        }
+    }
+
+    /// Běží proces s tímto PID?
+    pub fn pid_alive(pid: u32) -> bool {
+        const STILL_ACTIVE: u32 = 259;
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code);
+            CloseHandle(h);
+            ok != 0 && code == STILL_ACTIVE
         }
     }
 
@@ -342,6 +357,11 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    /// Běží proces s tímto PID?
+    pub fn pid_alive(pid: u32) -> bool {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+
     use super::{JobLimits, JobStats};
 
     /// Jinde než na Windows zatím bez sandboxu (Linux: Landlock + seccomp, macOS: sandbox-exec).
@@ -373,7 +393,7 @@ mod imp {
     }
 }
 
-pub use imp::{Job, TreeWatch};
+pub use imp::{Job, TreeWatch, pid_alive};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

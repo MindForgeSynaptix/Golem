@@ -32,6 +32,9 @@ pub struct SamplingProfile {
     pub presence_penalty: f32,
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Stop sekvence (např. `<tool_call>` u shrnutí – model nemá začít volat nástroj).
+    #[serde(default)]
+    pub stop: Vec<String>,
     /// Např. `{ enable_thinking = false, reasoning_effort = "off" }`.
     #[serde(default)]
     pub chat_template_kwargs: serde_json::Map<String, serde_json::Value>,
@@ -83,6 +86,38 @@ pub enum LlmError {
     Config(String),
     #[error("zrušeno")]
     Cancelled,
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::LlmError;
+
+    #[test]
+    fn transient_errors() {
+        let http = |status| LlmError::Http {
+            status,
+            body: String::new(),
+        };
+        assert!(LlmError::Connection("error decoding response body".into()).is_transient());
+        assert!(http(503).is_transient() && http(502).is_transient() && http(429).is_transient());
+        assert!(!http(400).is_transient() && !http(500).is_transient());
+        assert!(!LlmError::Cancelled.is_transient());
+        assert!(!LlmError::Protocol("x".into()).is_transient());
+    }
+}
+
+impl LlmError {
+    /// Přechodná chyba, po které má smysl stejný požadavek zopakovat: spadlé nebo přerušené
+    /// spojení (i stream useknutý uprostřed odpovědi) a stavy HTTP, kterými server hlásí
+    /// dočasnou nedostupnost (načítání modelu, přetížení, proxy). Chyby požadavku (400, 500 –
+    /// např. nepodporovaný obrázek, přetečení kontextu) se opakováním nezmění.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            LlmError::Connection(_) => true,
+            LlmError::Http { status, .. } => matches!(status, 408 | 429 | 502 | 503 | 504),
+            _ => false,
+        }
+    }
 }
 
 #[async_trait]

@@ -153,7 +153,7 @@ mod tests {
         );
         // zmínky o nástrojích, které agent nemá, se vynechají
         assert!(!out.contains("`todo`") && !out.contains("`task`") && !out.contains("`memory`"));
-        assert!(out.contains("jinak jednej.\n- Než něco změníš"), "{out}");
+        assert!(out.contains("mají přednost.\n- Než něco změníš"), "{out}");
         let with_todo = render_system_prompt(
             tpl,
             &SystemVars {
@@ -162,7 +162,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(with_todo.contains("(nástroj `todo`)") && !with_todo.contains("`task`"));
+        assert!(with_todo.contains("plán v `todo`") && !with_todo.contains("`task`"));
+        // pravidla úprav souborů jen pro agenta s nástrojem `edit` (výchozí šablona je má)
+        assert!(out.contains("# Úpravy souborů") && !with_todo.contains("# Úpravy souborů"));
+        assert!(out.contains("# Každá odpověď") && with_todo.contains("# Každá odpověď"));
     }
 
     #[test]

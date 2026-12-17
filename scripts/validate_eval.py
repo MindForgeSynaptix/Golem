@@ -44,7 +44,14 @@ def run_verifier(task: dict, workdir: Path) -> int:
     return proc.returncode
 
 
+def run_setup(task: dict, work: Path) -> None:
+    for cmd in task.get("setup") or []:
+        subprocess.run(cmd, shell=True, cwd=work, check=True, capture_output=True, timeout=60)
+
+
 def check_reference(task: dict, fixture: Path) -> list[str]:
+    """Úloha se `setup` (agentic, git): obě varianty začnou z workspace/ po setupu; reference/
+    se pak nakopíruje přes ni a commitne zprávou `reference_commit` (stav po práci agenta)."""
     errs = []
     hidden = fixture / "tests_hidden"
     for label, src, want_pass in (("reference", fixture / "reference", True), ("workspace", fixture / "workspace", False)):
@@ -52,7 +59,16 @@ def check_reference(task: dict, fixture: Path) -> list[str]:
             continue
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "w"
-            shutil.copytree(src, work)
+            if task.get("setup"):
+                shutil.copytree(fixture / "workspace", work)
+                run_setup(task, work)
+                if label == "reference":
+                    shutil.copytree(src, work, dirs_exist_ok=True)
+                    msg = task.get("reference_commit", "reference")
+                    subprocess.run(f'git add -A && git commit -qm "{msg}"', shell=True, cwd=work, check=True,
+                                   capture_output=True, timeout=60)
+            else:
+                shutil.copytree(src, work)
             if hidden.exists():
                 shutil.copytree(hidden, work / "tests_hidden")
             code = run_verifier(task, work)

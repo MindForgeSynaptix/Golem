@@ -1,0 +1,18 @@
+# Vzor hooků (docs/04 kap. 5). Zkopíruj do config/hooks.toml (platí pro všechny projekty) nebo
+# do <projekt>/.golem/hooks.toml, uprav a potvrď příkazem `golem hooks trust` – nepotvrzené nebo
+# změněné soubory s hooky neběží. `${golem}` = kořen GOLEMu. Hook běží v kořeni projektu,
+# dostane JSON události na stdin; výstup: nic = povolit, text = kontext pro model, exit 2 =
+# zamítnout (důvod na stderr), JSON {"outcome": "allow|deny|modify|context", …}.
+
+# Po zápisu/editaci .py zkontroluje syntaxi; chyba se připojí k výsledku nástroje.
+[[hook]]
+event = "PostToolUse"
+tools = "write|edit"
+command = 'python "${golem}/scripts/hooks/py_syntax.py"'
+timeout_s = 20
+
+# Agent nesmí skončit, dokud neprojdou testy (pytest); výstup testů dostane jako zadání.
+[[hook]]
+event = "Stop"
+command = 'python "${golem}/scripts/hooks/require_tests.py"'
+timeout_s = 180

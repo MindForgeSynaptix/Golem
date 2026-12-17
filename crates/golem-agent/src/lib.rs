@@ -2,18 +2,25 @@
 //! Smyčka (F1): ContextEngine → LlmBackend (stream) → oprava tool calls → hooky → Policy → Tool → event.
 //! - `runner`: `AgentRuntime::run` – smyčka v1, `Approver`, `Session`, `RunOutcome`.
 
+/// Úlohy na pozadí (subagenti, shell) – v `golem-tools`, aby je sdílel i nástroj shell.
+pub use golem_tools::background;
+pub mod guards;
+pub mod plan;
 pub mod runner;
 pub mod subagent;
+pub mod team;
+pub mod workflow;
 
 pub use golem_policy::{PolicyMatcher, load_policy};
 pub use runner::{
-    AgentRuntime, ApprovalRequest, Approver, DenyAll, RunOutcome, Session, text_message,
+    AgentRuntime, ApprovalRequest, Approver, DenyAll, MAX_CHECKPOINTS, RewindReport, RunOutcome,
+    Session, text_message, user_prompt_text,
 };
+pub use guards::Guards;
 pub use subagent::TaskTool;
 
-use golem_types::{PermissionMode, ToolCall};
+use golem_types::PermissionMode;
 use serde::Deserialize;
-use std::collections::HashMap;
 
 /// Frontmatter `config/agents/*.md` (kompatibilní s Claude Code, `schemas/agent.schema.json`).
 #[derive(Debug, Clone, Deserialize)]
@@ -71,58 +78,8 @@ pub enum StopReason {
     Budget,
     Stuck(String),
     Error(String),
-}
-
-/// Detektor zacyklení (lekce z profilu Astra): stejná chyba N×, stejné volání M× → stop + reflexe.
-#[derive(Debug)]
-pub struct StuckDetector {
-    same_error_limit: u32,
-    same_call_limit: u32,
-    errors: HashMap<String, u32>,
-    calls: HashMap<String, u32>,
-}
-
-impl StuckDetector {
-    pub fn new(same_error_limit: u32, same_call_limit: u32) -> Self {
-        Self {
-            same_error_limit,
-            same_call_limit,
-            errors: HashMap::new(),
-            calls: HashMap::new(),
-        }
-    }
-
-    /// Agent udělal pokrok (úspěšně změnil soubor): opakované spuštění téhož příkazu
-    /// (typicky testů) po opravě není zacyklení. Počítadlo stejných chyb zůstává.
-    pub fn progress(&mut self) {
-        self.calls.clear();
-    }
-
-    /// Zaznamená volání; vrací `Some(důvod)`, pokud je agent zaseknutý.
-    pub fn observe(&mut self, call: &ToolCall, error: Option<&str>) -> Option<String> {
-        let key = format!("{}:{}", call.name, call.arguments);
-        let n = self.calls.entry(key).or_insert(0);
-        *n += 1;
-        if *n >= self.same_call_limit {
-            return Some(format!(
-                "nástroj {} volán {}× se stejnými argumenty",
-                call.name, n
-            ));
-        }
-        if let Some(e) = error {
-            let short: String = e.chars().take(200).collect();
-            let m = self.errors.entry(short).or_insert(0);
-            *m += 1;
-            if *m >= self.same_error_limit {
-                return Some(format!(
-                    "stejná chyba {}×: {}",
-                    m,
-                    e.chars().take(120).collect::<String>()
-                ));
-            }
-        }
-        None
-    }
+    /// Zprávu uživatele zablokoval hook `UserPromptSubmit`.
+    Blocked(String),
 }
 
 /// Konfigurace běhu jednoho agenta.
@@ -149,6 +106,8 @@ pub struct ContextLimits {
     pub compact_profile: String,
     /// Slot pro shrnutí (pomocný slot 1, ať se nevytlačí KV hlavní relace).
     pub summary_slot: Option<u32>,
+    /// KV sloty pro souběžné subagenty (bez slotu 0 hlavní relace); prázdné = jeden naráz.
+    pub subagent_slots: Vec<u32>,
     /// Kam uložit celý přepis zkomprimované části.
     pub transcript_dir: Option<std::path::PathBuf>,
 }
@@ -159,8 +118,9 @@ impl Default for ContextLimits {
             ctx_size: None,
             compact_at_ratio: 0.75,
             compaction_prompt: None,
-            compact_profile: "fast".into(),
+            compact_profile: "summary".into(),
             summary_slot: None,
+            subagent_slots: Vec::new(),
             transcript_dir: None,
         }
     }
@@ -176,37 +136,5 @@ mod tests {
         let (yaml, body) = split_frontmatter(src).unwrap();
         assert!(yaml.starts_with("name: coder"));
         assert_eq!(body, "Jsi Coder.");
-    }
-
-    #[test]
-    fn stuck_on_repeated_call() {
-        let mut d = StuckDetector::new(3, 4);
-        let call = ToolCall {
-            id: "1".into(),
-            name: "read".into(),
-            arguments: serde_json::json!({"path": "a"}),
-        };
-        for _ in 0..3 {
-            assert!(d.observe(&call, None).is_none());
-        }
-        assert!(d.observe(&call, None).is_some());
-    }
-
-    #[test]
-    fn progress_resets_repeated_call_count() {
-        let mut d = StuckDetector::new(3, 4);
-        let tests = ToolCall {
-            id: "1".into(),
-            name: "shell".into(),
-            arguments: serde_json::json!({"command": "python -m pytest -q"}),
-        };
-        for _ in 0..6 {
-            assert!(d.observe(&tests, None).is_none());
-            d.progress(); // mezi běhy testů agent opravil kód
-        }
-        for _ in 0..3 {
-            assert!(d.observe(&tests, None).is_none());
-        }
-        assert!(d.observe(&tests, None).is_some()); // bez oprav 4× → zacyklení
     }
 }

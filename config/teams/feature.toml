@@ -1,0 +1,16 @@
+# Tým „feature“ (docs/04 kap. 4): nová funkce nebo větší změna kódu.
+# Kroky jdou za sebou; víc agentů v jednom kroku běží paralelně. Tým pracuje ve sdíleném
+# worktree (coder/tester upravují kód) – změny do projektu přenese subagent_merge.
+description = "nová funkce: plán → implementace → testy → review"
+
+[[stage]]
+agents = ["planner"]
+
+[[stage]]
+agents = ["coder"]
+
+[[stage]]
+agents = ["tester"]
+
+[[stage]]
+agents = ["reviewer"]

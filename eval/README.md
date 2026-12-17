@@ -6,6 +6,12 @@ Popis rodin, formátu a statistiky: [docs/16_EVAL_A_BENCHMARKY.md](../docs/16_EV
 | Úloha | Rodina | Verifikátor | Stav |
 |---|---|---|---|
 | `coding-fix/fifo-pnl` | coding-fix | skryté unit testy (9) | ověřeno: reference 9/9, původní kód selže |
+| `coding-new/slugify` | coding-new | skryté testy (7): diakritika, zkracování na celé slovo | ověřeno reference/workspace |
+| `coding-new/lru-cache` | coding-new | skryté testy (7): pořadí vyhazování, čítače, callback | ověřeno reference/workspace |
+| `coding-new/wordfreq-cli` | coding-new | skryté testy (6): funkce i CLI, české znaky, kód 2 | ověřeno reference/workspace |
+| `agentic/fix-failing-tests` | agentic | skryté testy + `check_git_commit.py` (`fix:`, testy beze změny, čistý strom) | ověřeno reference/workspace |
+| `agentic/todo-done-command` | agentic | skryté testy (příkaz, perzistence, test, README) + commit `feat:` | ověřeno reference/workspace |
+| `agentic/rename-config-key` | agentic | skryté testy (nový klíč, záloha s `DeprecationWarning`) + commit `refactor:` | ověřeno reference/workspace |
 | `reasoning/integer-system` | reasoning | regex (6, 8, 13) | připraveno |
 | `reasoning/conditional-probability` | reasoning | regex (1/3 ≈ 33,3 %) | připraveno |
 | `tool-use/read-edit` | tool-use | `verifiers/check_read_edit.py` | ověřeno reference/workspace |
@@ -33,6 +39,14 @@ Popis rodin, formátu a statistiky: [docs/16_EVAL_A_BENCHMARKY.md](../docs/16_EV
 | `memory/repeated-error` | memory | citace vzpomínky + judge | připraveno (potřebuje NCM F3) |
 
 Kalibrace judge: `golem eval --calibrate-judge` ([judge/calibration.toml](judge/calibration.toml)).
+
+Agentic úlohy mají `setup` (runner v pracovní složce založí git repozitář s počátečním commitem);
+`validate_eval.py --check-reference` u nich nakopíruje `reference/` přes workspace po setupu a
+commitne ji zprávou `reference_commit`.
+
+Srovnání s jiným harnessem: `golem eval … --auto-approve` (schválí, na co by se agent ptal, jen do
+středního rizika) a `python scripts/bench_hermes.py` (stejné úlohy pro Hermes Agent) – viz
+[docs/16](../docs/16_EVAL_A_BENCHMARKY.md) kap. 4.
 
 `python scripts/validate_eval.py` zkontroluje, že všechny úlohy mají povinná pole a existující soubory.
 Výsledky měření: `reports/` (např. [F0-baseline.md](reports/F0-baseline.md)).

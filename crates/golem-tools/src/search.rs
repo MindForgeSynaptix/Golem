@@ -1,5 +1,7 @@
 //! Vyhledávací nástroje `grep` a `glob` (docs/04 kap. 3). Procházení respektuje `.gitignore`
-//! a přeskakuje skryté soubory (crate `ignore` z ripgrepu).
+//! a přeskakuje skryté soubory (crate `ignore` z ripgrepu). Soubory, které podle jména vypadají
+//! jako tajné údaje (`.env`, klíče, certifikáty, `credentials*` …), se při procházení složky
+//! vždy přeskočí – policy u grep/glob vidí jen složku, ne jednotlivé soubory.
 
 use std::path::{Path, PathBuf};
 
@@ -38,23 +40,53 @@ fn glob_matcher(pattern: &str) -> Result<globset::GlobMatcher, ToolError> {
         .map_err(|e| ToolError::InvalidArgs(format!("neplatný glob {pattern:?}: {e}")))
 }
 
-/// Soubory pod `root` (respektuje .gitignore); `root` může být i jeden soubor.
-fn walk_files(root: &Path) -> Vec<PathBuf> {
+/// Jméno souboru vypadá jako soubor s tajnými údaji (zrcadlí `secrets-files` v policy).
+pub fn is_secret_file_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    let ext = n.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
+    n == ".env"
+        || n.starts_with(".env.")
+        || matches!(ext, "pem" | "key" | "pfx" | "p12")
+        || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"]
+            .iter()
+            .any(|p| n.starts_with(p))
+        || n.starts_with("credentials")
+        || n.starts_with("login data")
+}
+
+/// Soubory pod `root` (respektuje .gitignore) bez souborů s tajnými údaji; vrací i počet
+/// přeskočených. `root` může být i jeden soubor (o tom rozhodla policy podle `path`).
+fn walk_files(root: &Path) -> (Vec<PathBuf>, usize) {
     if root.is_file() {
-        return vec![root.to_path_buf()];
+        return (vec![root.to_path_buf()], 0);
     }
+    let mut skipped = 0;
     let mut files: Vec<PathBuf> = ignore::WalkBuilder::new(root)
         .hidden(true)
         .git_ignore(true)
         .git_exclude(true)
         .require_git(false)
+        .filter_entry(|e| e.file_name().to_str().is_none_or(|n| n != ".ssh"))
         .build()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .filter(|e| {
+            let secret = is_secret_file_name(&e.file_name().to_string_lossy());
+            skipped += usize::from(secret);
+            !secret
+        })
         .map(|e| e.into_path())
         .collect();
     files.sort();
-    files
+    (files, skipped)
+}
+
+fn skipped_note(skipped: usize) -> String {
+    if skipped == 0 {
+        String::new()
+    } else {
+        format!("\n(přeskočeno {skipped} souborů s tajnými údaji – policy je nedovoluje číst)")
+    }
 }
 
 fn rel(root: &Path, path: &Path) -> String {
@@ -155,7 +187,8 @@ impl Tool for GrepTool {
         let mut out = Vec::new();
         let mut matches = 0usize;
         let mut files_hit = 0usize;
-        'files: for file in walk_files(&root) {
+        let (files, skipped) = walk_files(&root);
+        'files: for file in files {
             let relative = rel(&base, &file);
             if let Some(f) = &filter
                 && !f.is_match(&relative)
@@ -214,14 +247,15 @@ impl Tool for GrepTool {
         if matches == 0 {
             return Ok(ToolOutput::text(
                 true,
-                format!("Žádná shoda pro {:?}.", a.pattern),
+                format!("Žádná shoda pro {:?}.{}", a.pattern, skipped_note(skipped)),
             ));
         }
         Ok(ToolOutput::text(
             true,
             format!(
-                "{matches} shod v {files_hit} souborech:\n{}",
-                out.join("\n")
+                "{matches} shod v {files_hit} souborech:\n{}{}",
+                out.join("\n"),
+                skipped_note(skipped)
             ),
         ))
     }
@@ -288,7 +322,8 @@ impl Tool for GlobTool {
         }
         let pattern = a.pattern.trim_start_matches("./");
         let m = glob_matcher(pattern)?;
-        let found: Vec<String> = walk_files(&root)
+        let (files, _) = walk_files(&root);
+        let found: Vec<String> = files
             .into_iter()
             .filter(|f| m.is_match(rel(&root, f)))
             .map(|f| ctx.display(&f))
@@ -375,6 +410,37 @@ mod tests {
             "{out}"
         );
         assert!(g.run(json!({"pattern": "("}), &mut ctx).await.is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn secret_files_are_skipped() {
+        let (mut ctx, dir) = fixture("secrets");
+        std::fs::create_dir_all(dir.join("conf")).unwrap();
+        std::fs::write(dir.join("conf/server.key"), "port TAJNE-1\n").unwrap();
+        std::fs::write(dir.join("conf/cert.PEM"), "port TAJNE-2\n").unwrap();
+        std::fs::write(dir.join("credentials.json"), "{\"port\": \"TAJNE-3\"}\n").unwrap();
+        std::fs::write(dir.join("id_ed25519"), "port TAJNE-4\n").unwrap();
+        std::fs::write(dir.join("conf/keyboard.rs"), "// port\n").unwrap();
+        let out = GrepTool::new()
+            .run(json!({"pattern": "port", "case_insensitive": true}), &mut ctx)
+            .await
+            .unwrap()
+            .as_text();
+        assert!(!out.contains("TAJNE"), "{out}");
+        assert!(out.contains("conf/keyboard.rs"), "{out}");
+        assert!(out.contains("přeskočeno 4 souborů"), "{out}");
+        let out = GlobTool::new()
+            .run(json!({"pattern": "**/*"}), &mut ctx)
+            .await
+            .unwrap()
+            .as_text();
+        for name in ["server.key", "cert.PEM", "credentials", "id_ed25519"] {
+            assert!(!out.contains(name), "{name}: {out}");
+        }
+        assert!(out.contains("keyboard.rs"), "{out}");
+        assert!(is_secret_file_name(".env.local") && is_secret_file_name("Login Data"));
+        assert!(!is_secret_file_name("environment.rs") && !is_secret_file_name("keys.md"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

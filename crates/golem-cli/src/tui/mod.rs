@@ -29,6 +29,7 @@ use app::{Action, App, ApprovalAnswer, Header, Level, PendingApproval, SlashComm
 pub struct TuiOptions {
     pub project: Option<PathBuf>,
     pub resume: Option<String>,
+    pub persona: Option<String>,
     pub mode: PermissionMode,
     pub profile: String,
     pub max_turns: u32,
@@ -81,7 +82,9 @@ impl Approver for TuiApprover {
 }
 
 const HELP: &str = "Příkazy: /mode <ask|accept-edits|plan|auto> · /profile <think|fast|…> · \
-/compact (zkomprimovat historii) · /clear (vyčistit obrazovku) · /quit\n\
+/plan (jen plánovat, plán ke schválení) · /compact (zkomprimovat historii) · /rewind [N] [soubory|konverzace] (vrátit o N tahů) · \
+/edit [N] (upravit zprávu → větev) · /retry (znovu poslední) · /branch [N] [soubory] · /sessions · /switch <id> · \
+/clear (vyčistit obrazovku) · /quit\n\
 Klávesy: Enter odeslat · Alt+Enter / Ctrl+J nový řádek · Esc přerušit agenta · \
 PgUp/PgDn posun · ↑/↓ historie · Ctrl+T přemýšlení · Ctrl+C konec";
 
@@ -101,10 +104,14 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
     let store = Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
     let resumed =
         session::find_resumed(&store, opts.resume.as_deref(), opts.project.as_deref()).await?;
+    let persona =
+        session::resolve_persona(&env, resumed.as_ref().map(|r| &r.0), opts.persona.as_deref())?;
+    let mut env = env.with_persona(persona);
     let project = match &resumed {
         Some((rec, _)) => PathBuf::from(&rec.project),
         None => session::project_dir(opts.project.as_deref())?,
     };
+    let mcp_warnings = env.connect_mcp(&project).await;
     let url = env.llm_url(opts.llm_url.as_deref());
     eprintln!("GOLEM · připojuji se k modelu {url}…");
     let profiles = [
@@ -170,6 +177,9 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
             }
         ),
     );
+    for w in runtime.hooks.warnings.iter().chain(&mcp_warnings) {
+        app.notice(Level::Warn, w.clone());
+    }
     if opened.resumed {
         let n = opened.session.messages.len();
         app.notice(Level::Info, format!("načteno {n} zpráv z uložené relace"));
@@ -234,12 +244,14 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                     // dávka: zbytek fronty bez překreslování po každém tokenu
                     while let Ok(ev) = bus_rx.try_recv() { app.on_event(&ev); }
                 },
-                Some((req, reply)) = appr_rx.recv() => {
+                // další žádost (paralelní subagenti) až po zodpovězení předchozí
+                Some((req, reply)) = appr_rx.recv(), if app.approval.is_none() => {
                     app.approval = Some(PendingApproval { req, reply: Some(reply) });
                 },
                 done = async { task.as_mut().expect("task").await }, if task.is_some() => {
                     task = None;
                     while let Ok(ev) = bus_rx.try_recv() { app.on_event(&ev); }
+                    let plan_ready = matches!(&done, Ok(o) if golem_agent::plan::plan_ready(cfg.mode, o));
                     let summary = match done {
                         Ok(o) => format!(
                             "{} · {} tahů · {} nástrojů · {:.0} s",
@@ -252,6 +264,7 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                         Err(e) => format!("✗ běh selhal: {e}"),
                     };
                     app.finish_run(summary);
+                    app.plan_review = plan_ready;
                     let s = session.lock().await;
                     if let Err(e) = session::persist(llm.as_ref(), &store, &s, &mut record, false).await {
                         app.notice(Level::Error, format!("relaci se nepodařilo uložit: {e}"));
@@ -260,7 +273,8 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                 _ = tick.tick() => { app.spinner = app.spinner.wrapping_add(1); },
             }
 
-            for action in actions {
+            let mut queue: std::collections::VecDeque<Action> = actions.into();
+            while let Some(action) = queue.pop_front() {
                 match action {
                     Action::Quit => return Ok(()),
                     Action::Cancel => {
@@ -285,6 +299,33 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                             );
                             let _ = session::persist(llm.as_ref(), &store, &s, &mut record, false).await;
                         }
+                    }
+                    Action::PlanDecision(None) => {
+                        app.plan_review = false;
+                        app.notice(
+                            Level::Info,
+                            "Napiš připomínky k plánu – agent ho upraví (stále režim plan).",
+                        );
+                    }
+                    Action::PlanDecision(Some(new)) => {
+                        app.plan_review = false;
+                        let name = golem_policy::mode_name(new).to_string();
+                        mode = new;
+                        cfg.mode = new;
+                        app.header.mode = name.clone();
+                        app.notice(Level::Info, format!("✓ plán schválen · režim → {name}"));
+                        let mut user = golem_agent::plan::approved_message(&name);
+                        if let Some(note) = pending_note.take() {
+                            user = format!("{note}\n\n{user}");
+                        }
+                        app.start_run("✓ Schvaluji plán – proveď ho.");
+                        let rt = runtime.clone();
+                        let sess = session.clone();
+                        let c = cfg.clone();
+                        task = Some(tokio::spawn(async move {
+                            let mut s = sess.lock_owned().await;
+                            rt.run(&mut s, &user, &c).await
+                        }));
                     }
                     Action::Answer(answer) => {
                         if let Some(mut p) = app.approval.take()
@@ -330,9 +371,14 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                                 mode = new;
                                 cfg.mode = new;
                                 app.header.mode = m.clone();
-                                pending_note = Some(format!(
-                                    "[runtime] Uživatel změnil režim oprávnění na {m}."
-                                ));
+                                pending_note = Some(if new == PermissionMode::Plan {
+                                    format!(
+                                        "[runtime] Uživatel změnil režim oprávnění na plan. {}",
+                                        golem_agent::plan::PLAN_GUIDE
+                                    )
+                                } else {
+                                    format!("[runtime] Uživatel změnil režim oprávnění na {m}.")
+                                });
                                 app.notice(Level::Info, format!("režim → {m}"));
                             }
                             None => app.notice(Level::Warn, format!("neznámý režim {m}")),
@@ -372,6 +418,190 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                                         elapsed_s: started.elapsed().as_secs_f32(),
                                     }
                                 }));
+                            }
+                        }
+                        SlashCommand::Rewind(_, _) if app.running() => {
+                            app.notice(Level::Warn, "rewind jde jen mezi běhy agenta")
+                        }
+                        SlashCommand::Rewind(None, _) => {
+                            let s = session.lock().await;
+                            app.notice(Level::Info, session::checkpoint_list(&s));
+                        }
+                        SlashCommand::Rewind(Some(n), what) => {
+                            let what = what.unwrap_or_default();
+                            let (files, chat) = match what.as_str() {
+                                "soubory" | "files" => (true, false),
+                                "konverzace" | "chat" => (false, true),
+                                _ => (true, true),
+                            };
+                            match n.parse::<usize>() {
+                                Ok(turns) => {
+                                    let mut s = session.lock().await;
+                                    match s.rewind(turns, files, chat) {
+                                        Ok(r) => {
+                                            session::audit_rewind(&store, &s, &r).await;
+                                            app.notice(Level::Info, session::rewind_summary(&r, &project));
+                                            if r.messages_removed.is_some() {
+                                                pending_note = Some(format!(
+                                                    "[runtime] Uživatel vrátil relaci o {turns} tah(ů) \
+                                                     (/rewind): soubory i konverzace jsou ve stavu \
+                                                     před nimi."
+                                                ));
+                                                if !s.messages.iter().any(|m| m.role == golem_types::Role::User) {
+                                                    first_message = true;
+                                                }
+                                            } else if files {
+                                                pending_note = Some(format!(
+                                                    "[runtime] Uživatel vrátil soubory o {turns} tah(ů) \
+                                                     zpět (/rewind); znovu je přečti, než je změníš."
+                                                ));
+                                            }
+                                            if let Err(e) = session::persist(llm.as_ref(), &store, &s, &mut record, false).await {
+                                                app.notice(Level::Error, format!("relaci se nepodařilo uložit: {e}"));
+                                            }
+                                        }
+                                        Err(e) => app.notice(Level::Warn, format!("rewind: {e}")),
+                                    }
+                                }
+                                Err(_) => app.notice(Level::Warn, "použití: /rewind [N] [soubory|konverzace]"),
+                            }
+                        }
+                        SlashCommand::Branch(..)
+                        | SlashCommand::Edit(_)
+                        | SlashCommand::Retry
+                        | SlashCommand::Switch(_)
+                            if app.running() =>
+                        {
+                            app.notice(Level::Warn, "větve jde měnit jen mezi běhy agenta")
+                        }
+                        SlashCommand::Sessions => {
+                            let id = session.lock().await.id.to_string();
+                            match session::sessions_tree(&store, &project, Some(&id)).await {
+                                Ok(t) => app.notice(Level::Info, t),
+                                Err(e) => app.notice(Level::Error, format!("relace: {e}")),
+                            }
+                        }
+                        cmd @ (SlashCommand::Branch(..) | SlashCommand::Edit(_) | SlashCommand::Retry) => {
+                            let (n, files) = match &cmd {
+                                SlashCommand::Branch(n, what) => (
+                                    n.clone(),
+                                    matches!(what.as_deref(), Some("soubory" | "files")),
+                                ),
+                                SlashCommand::Edit(n) => (n.clone(), false),
+                                _ => (None, false),
+                            };
+                            let Ok(turns) = n.as_deref().unwrap_or("1").parse::<usize>() else {
+                                app.notice(Level::Warn, "použití: /branch [N] [soubory] · /edit [N] · /retry");
+                                continue;
+                            };
+                            let mut s = session.lock().await;
+                            let prompt = s.turn_prompt(turns);
+                            if !matches!(cmd, SlashCommand::Branch(..)) && prompt.is_none() {
+                                app.notice(Level::Warn, format!("zadání tahu {turns} není k dispozici (komprese nebo starší relace)"));
+                                continue;
+                            }
+                            // rodič uložený v aktuálním stavu
+                            let _ = session::persist(llm.as_ref(), &store, &s, &mut record, false).await;
+                            match session::branch(&store, &mut s, &mut record, turns, files).await {
+                                Ok(r) => {
+                                    app.header.session = s.id.to_string();
+                                    let mut msg = format!(
+                                        "⑂ větev {} z {} – konverzace bez posledních {turns} tahů (původní relace zůstává: /sessions, /switch)",
+                                        s.id,
+                                        record.parent_id.as_deref().unwrap_or("?")
+                                    );
+                                    if files {
+                                        msg.push_str(&format!("\n{}", session::rewind_summary(&r, &project)));
+                                    } else {
+                                        msg.push_str("\nsoubory beze změny (i je vrátit: /branch N soubory)");
+                                    }
+                                    app.notice(Level::Info, msg);
+                                    pending_note = Some(format!(
+                                        "[runtime] Uživatel vytvořil větev relace: konverzace je ve stavu před \
+                                         posledními {turns} tahy. {}",
+                                        if files {
+                                            "Soubory jsou vrácené do stejného stavu."
+                                        } else {
+                                            "Soubory se nevracely – mohou obsahovat změny z vynechaných tahů; \
+                                             než je změníš, přečti je."
+                                        }
+                                    ));
+                                    if !s.messages.iter().any(|m| m.role == golem_types::Role::User) {
+                                        first_message = true;
+                                    }
+                                    match (cmd, prompt) {
+                                        (SlashCommand::Edit(_), Some(p)) => {
+                                            app.input.set(&p);
+                                            app.notice(Level::Info, "uprav zadání ve vstupu a odešli (Enter)");
+                                        }
+                                        (SlashCommand::Retry, Some(p)) => queue.push_back(Action::Submit(p)),
+                                        _ => {}
+                                    }
+                                }
+                                Err(e) => app.notice(Level::Warn, format!("větev: {e}")),
+                            }
+                        }
+                        SlashCommand::Switch(None) => {
+                            app.notice(Level::Info, "použití: /switch <id> (seznam: /sessions)")
+                        }
+                        SlashCommand::Switch(Some(id)) => {
+                            let found = match session::find_resumed(&store, Some(&id), Some(&project)).await {
+                                Ok(Some(f)) if f.0.project == project.to_string_lossy() => f,
+                                Ok(_) => {
+                                    app.notice(Level::Warn, "relace patří jinému projektu");
+                                    continue;
+                                }
+                                Err(e) => {
+                                    app.notice(Level::Warn, format!("přepnutí: {e}"));
+                                    continue;
+                                }
+                            };
+                            {
+                                let s = session.lock().await;
+                                if s.id.0 == found.0.id {
+                                    app.notice(Level::Info, "tahle relace už je otevřená");
+                                    continue;
+                                }
+                                let _ = session::persist(llm.as_ref(), &store, &s, &mut record, true).await;
+                            }
+                            match session::open(&env, llm.as_ref(), &project, Some(found), golem_policy::mode_name(mode), None).await {
+                                Ok(o) => {
+                                    let n = o.session.messages.len();
+                                    let last = o
+                                        .session
+                                        .messages
+                                        .iter()
+                                        .rev()
+                                        .find(|m| m.role == golem_types::Role::Assistant && m.tool_calls.is_empty())
+                                        .and_then(|m| m.content.iter().find_map(|p| match p {
+                                            golem_types::ContentPart::Text { text } => Some(text.clone()),
+                                            _ => None,
+                                        }));
+                                    app.header.session = o.session.id.to_string();
+                                    *session.lock().await = o.session;
+                                    record = o.record;
+                                    first_message = true;
+                                    pending_note = Some(
+                                        "[runtime] Uživatel přepnul na tuto relaci (větev). Soubory projektu \
+                                         se při přepnutí nemění – než je změníš, přečti je."
+                                            .into(),
+                                    );
+                                    app.notice(
+                                        Level::Info,
+                                        format!(
+                                            "⇄ relace {} ({n} zpráv{}) · soubory projektu zůstaly, jak jsou",
+                                            record.id,
+                                            match &o.kv_restore {
+                                                Some(Ok(t)) => format!(", KV obnovena za {t:.1} s"),
+                                                _ => String::new(),
+                                            }
+                                        ),
+                                    );
+                                    if let Some(t) = last {
+                                        app.entries.push(app::Entry::Assistant(format!("(poslední odpověď)\n{}", t.trim())));
+                                    }
+                                }
+                                Err(e) => app.notice(Level::Error, format!("přepnutí: {e}")),
                             }
                         }
                         SlashCommand::Unknown(name) => {

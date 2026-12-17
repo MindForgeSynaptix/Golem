@@ -61,6 +61,8 @@ pub enum Action {
     Command(SlashCommand),
     Cancel,
     Answer(ApprovalAnswer),
+    /// Rozhodnutí o plánu z režimu plan: `Some(režim)` = schválit a provést, `None` = upravit.
+    PlanDecision(Option<golem_types::PermissionMode>),
     Quit,
 }
 
@@ -71,6 +73,18 @@ pub enum SlashCommand {
     Profile(Option<String>),
     Compact,
     Clear,
+    /// `/rewind` = výpis, `/rewind N [soubory|konverzace]`.
+    Rewind(Option<String>, Option<String>),
+    /// `/branch N [soubory]` – větev bez posledních N tahů.
+    Branch(Option<String>, Option<String>),
+    /// `/edit [N]` – větev před N-tým tahem od konce, jeho zadání do vstupu k úpravě.
+    Edit(Option<String>),
+    /// `/retry` – větev bez posledního tahu a stejné zadání znovu.
+    Retry,
+    /// `/sessions` – strom relací projektu.
+    Sessions,
+    /// `/switch <id>` – přepnout na jinou relaci (větev) projektu.
+    Switch(Option<String>),
     Unknown(String),
 }
 
@@ -84,9 +98,22 @@ pub fn parse_slash(text: &str) -> Option<Action> {
         "quit" | "exit" | "konec" => Action::Quit,
         "help" | "pomoc" | "?" => Action::Command(SlashCommand::Help),
         "mode" | "rezim" | "režim" => Action::Command(SlashCommand::Mode(arg)),
+        "plan" | "plán" => Action::Command(SlashCommand::Mode(Some("plan".into()))),
         "profile" | "profil" => Action::Command(SlashCommand::Profile(arg)),
         "compact" | "komprese" => Action::Command(SlashCommand::Compact),
         "clear" => Action::Command(SlashCommand::Clear),
+        "rewind" | "zpet" | "zpět" => {
+            Action::Command(SlashCommand::Rewind(arg, parts.next().map(str::to_string)))
+        }
+        "branch" | "vetev" | "větev" => {
+            Action::Command(SlashCommand::Branch(arg, parts.next().map(str::to_string)))
+        }
+        "edit" | "uprav" => Action::Command(SlashCommand::Edit(arg)),
+        "retry" | "regenerate" | "znovu" => Action::Command(SlashCommand::Retry),
+        "sessions" | "relace" | "branches" | "vetve" | "větve" => {
+            Action::Command(SlashCommand::Sessions)
+        }
+        "switch" | "prepni" | "přepni" => Action::Command(SlashCommand::Switch(arg)),
         other => Action::Command(SlashCommand::Unknown(other.to_string())),
     })
 }
@@ -171,6 +198,8 @@ pub struct App {
     pub header: Header,
     pub running_since: Option<Instant>,
     pub approval: Option<PendingApproval>,
+    /// Běh v režimu plan skončil plánem – čeká na schválení.
+    pub plan_review: bool,
     /// Počet řádků posunu od konce (0 = sleduje konec).
     pub scroll_back: usize,
     pub show_thinking: bool,
@@ -191,6 +220,7 @@ impl App {
             header,
             running_since: None,
             approval: None,
+            plan_review: false,
             scroll_back: 0,
             show_thinking,
             context_tokens: 0,
@@ -225,6 +255,27 @@ impl App {
         self.approval = None;
         self.stream_open = false;
         self.last_run = Some(summary);
+    }
+
+    /// Zahodí konec textu a uvažování z přerušeného pokusu tahu (`model.retry`), ať se po
+    /// opakování text neukáže dvakrát. Sahá jen na poslední souvislé položky streamu.
+    fn discard_streamed(&mut self, mut text: usize, mut reasoning: usize) {
+        while let Some(last) = self.entries.last_mut() {
+            let (buf, budget) = match last {
+                Entry::Assistant(b) if text > 0 => (b, &mut text),
+                Entry::Thinking(b) if reasoning > 0 => (b, &mut reasoning),
+                _ => break,
+            };
+            let len = buf.chars().count();
+            if *budget >= len {
+                *budget -= len;
+                self.entries.pop();
+            } else {
+                let keep = len - *budget;
+                *buf = buf.chars().take(keep).collect();
+                break;
+            }
+        }
     }
 
     fn tool_mut(&mut self, id: &str) -> Option<&mut Entry> {
@@ -348,7 +399,56 @@ impl App {
                 }
             }
             "agent.stuck" => self.notice(Level::Warn, format!("zacyklení: {}", s("reason"))),
+            "agent.waiting" => {
+                let list: Vec<&str> = p["background"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                    .unwrap_or_default();
+                self.notice(
+                    Level::Info,
+                    format!("⏳ čekám na subagenty na pozadí: {}", list.join(", ")),
+                )
+            }
+            "team.started" => self.notice(Level::Info, format!("👥 tým {} začíná", s("team"))),
+            "agent.message" => self.notice(
+                Level::Info,
+                format!(
+                    "👥 {} dokončil krok {} týmu {}",
+                    s("from"),
+                    p["stage"],
+                    s("team")
+                ),
+            ),
+            "subagent.finished" => self.notice(
+                Level::Info,
+                format!(
+                    "{} subagent {} ({}) na pozadí doběhl",
+                    if p["ok"].as_bool().unwrap_or(false) {
+                        "✓"
+                    } else {
+                        "✗"
+                    },
+                    s("agent"),
+                    s("id")
+                ),
+            ),
             "model.error" => self.notice(Level::Error, format!("model: {}", s("error"))),
+            "model.retry" => {
+                if p["live"].as_bool().unwrap_or(true) && self.stream_open {
+                    let n = |k: &str| p["discard"][k].as_u64().unwrap_or(0) as usize;
+                    self.discard_streamed(n("text_chars"), n("reasoning_chars"));
+                }
+                self.notice(
+                    Level::Warn,
+                    format!(
+                        "⟳ spojení s modelem přerušeno ({}) – opakuji {}/{} za {} s",
+                        s("error"),
+                        p["attempt"],
+                        p["max"],
+                        p["delay_ms"].as_u64().unwrap_or(0).div_ceil(1000)
+                    ),
+                );
+            }
             "session.compaction.started" => self.notice(
                 Level::Info,
                 format!(
@@ -387,6 +487,18 @@ impl App {
                 KeyCode::Char('s') => Some(Action::Answer(ApprovalAnswer::Session)),
                 KeyCode::Char('n') | KeyCode::Esc => Some(Action::Answer(ApprovalAnswer::Deny)),
                 KeyCode::Char('c') if ctrl => Some(Action::Cancel),
+                _ => None,
+            };
+        }
+        if self.plan_review {
+            use golem_types::PermissionMode;
+            return match key.code {
+                KeyCode::Char('a') | KeyCode::Enter => {
+                    Some(Action::PlanDecision(Some(PermissionMode::AcceptEdits)))
+                }
+                KeyCode::Char('k') => Some(Action::PlanDecision(Some(PermissionMode::Ask))),
+                KeyCode::Char('n') | KeyCode::Esc => Some(Action::PlanDecision(None)),
+                KeyCode::Char('c') if ctrl => Some(Action::Quit),
                 _ => None,
             };
         }
@@ -565,6 +677,46 @@ mod tests {
         App::new(Header::default(), false)
     }
 
+    /// `model.retry` zahodí text přerušeného pokusu (i rozdělený do více delt) a přidá upozornění.
+    #[test]
+    fn model_retry_discards_partial_stream() {
+        let mut a = app();
+        a.start_run("úkol");
+        a.on_event(&ev(
+            "message.assistant.delta",
+            json!({"text": "Hotovo dřív."}),
+        ));
+        a.on_event(&ev("message.assistant.done", json!({})));
+        a.on_event(&ev("message.reasoning.delta", json!({"text": "úvaha"})));
+        a.on_event(&ev("message.assistant.delta", json!({"text": "Čtu"})));
+        a.on_event(&ev("message.assistant.delta", json!({"text": " sou"})));
+        a.on_event(&ev(
+            "model.retry",
+            json!({"attempt": 1, "max": 3, "delay_ms": 2000, "error": "spojení: x", "live": true,
+                   "discard": {"text_chars": 7, "reasoning_chars": 5}}),
+        ));
+        a.on_event(&ev(
+            "message.assistant.delta",
+            json!({"text": "Čtu soubor."}),
+        ));
+        let texts: Vec<String> = a
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Assistant(t) | Entry::Thinking(t) => Some(t.clone()),
+                Entry::Notice(_, t) => Some(format!("! {t}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert_eq!(texts[0], "Hotovo dřív.");
+        assert!(
+            texts[1].starts_with("! ⟳") && texts[1].contains("1/3 za 2 s"),
+            "{texts:?}"
+        );
+        assert_eq!(texts[2], "Čtu soubor.");
+    }
+
     #[test]
     fn events_build_transcript() {
         let mut a = app();
@@ -693,6 +845,50 @@ mod tests {
             Some(Action::Command(SlashCommand::Unknown("xyz".into())))
         );
         assert_eq!(parse_slash("ahoj /mode"), None);
+    }
+
+    #[test]
+    fn plan_review_keys() {
+        use golem_types::PermissionMode;
+        let mut a = app();
+        a.plan_review = true;
+        assert_eq!(a.on_key(key(KeyCode::Char('x'))), None);
+        assert!(a.input.text.is_empty());
+        assert_eq!(
+            a.on_key(key(KeyCode::Char('a'))),
+            Some(Action::PlanDecision(Some(PermissionMode::AcceptEdits)))
+        );
+        assert_eq!(
+            a.on_key(key(KeyCode::Char('k'))),
+            Some(Action::PlanDecision(Some(PermissionMode::Ask)))
+        );
+        assert_eq!(
+            a.on_key(key(KeyCode::Esc)),
+            Some(Action::PlanDecision(None))
+        );
+        assert_eq!(
+            parse_slash("/edit 2"),
+            Some(Action::Command(SlashCommand::Edit(Some("2".into()))))
+        );
+        assert_eq!(
+            parse_slash("/retry"),
+            Some(Action::Command(SlashCommand::Retry))
+        );
+        assert_eq!(
+            parse_slash("/switch 01M9"),
+            Some(Action::Command(SlashCommand::Switch(Some("01M9".into()))))
+        );
+        assert_eq!(
+            parse_slash("/plan"),
+            Some(Action::Command(SlashCommand::Mode(Some("plan".into()))))
+        );
+        assert_eq!(
+            parse_slash("/rewind 2 soubory"),
+            Some(Action::Command(SlashCommand::Rewind(
+                Some("2".into()),
+                Some("soubory".into())
+            )))
+        );
     }
 
     #[test]

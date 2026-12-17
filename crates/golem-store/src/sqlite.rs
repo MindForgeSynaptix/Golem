@@ -78,6 +78,59 @@ impl SqliteStore {
         })
     }
 
+    /// Zápis eventu uvnitř otevřené transakce: `seq` a `prev_hash` podle konce řetězu v DB.
+    async fn append_in_tx(
+        conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>,
+        event: &mut Event,
+    ) -> Result<(), StoreError> {
+        let last = sqlx::query("SELECT seq, hash FROM events ORDER BY seq DESC LIMIT 1")
+            .fetch_optional(&mut **conn)
+            .await
+            .map_err(backend)?
+            .map(|row| {
+                (
+                    row.get::<i64, _>("seq") as u64,
+                    row.get::<String, _>("hash"),
+                )
+            });
+        let (last_seq, last_hash) = match last {
+            Some((seq, hash)) => (seq, Some(hash)),
+            None => (0, None),
+        };
+        event.seq = last_seq + 1;
+
+        event.prev_hash = last_hash;
+        // Milisekundy: přesně to, co se uloží a znovu načte → hash jde kdykoli přepočítat.
+        event.ts = DateTime::from_timestamp_millis(event.ts.timestamp_millis())
+            .ok_or_else(|| backend("čas mimo rozsah"))?;
+        if !event.payload.is_object() {
+            return Err(backend(format!(
+                "payload eventu {} musí být objekt",
+                event.kind
+            )));
+        }
+        event.hash = event_hash(event);
+
+        sqlx::query(
+            "INSERT INTO events (seq, id, ts, session_id, agent_id, kind, payload, schema_version, prev_hash, hash)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(event.seq as i64)
+        .bind(&event.id.0)
+        .bind(event.ts.to_rfc3339_opts(SecondsFormat::Millis, true))
+        .bind(event.session_id.as_ref().map(|s| s.0.as_str()))
+        .bind(event.agent_id.as_ref().map(|a| a.0.as_str()))
+        .bind(&event.kind)
+        .bind(event.payload.to_string())
+        .bind(event.schema_version as i64)
+        .bind(event.prev_hash.as_deref())
+        .bind(&event.hash)
+        .execute(&mut **conn)
+        .await
+        .map_err(backend)?;
+        Ok(())
+    }
+
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
@@ -90,9 +143,106 @@ impl SqliteStore {
             .map_err(backend)?;
         Ok(n as u64)
     }
+
+    /// Konec řetězu eventů (seq, hash).
+    pub async fn tip(&self) -> Option<(u64, String)> {
+        self.tip.lock().await.clone()
+    }
+
+    /// Připojí hotové eventy z jiné kopie téhož logu (replay po obnově ze zálohy): každý musí
+    /// navazovat na konec řetězu (`seq`, `prev_hash`) a mít správný hash, jinak se nic dalšího
+    /// nepřidá. Vrací počet připojených.
+    pub async fn import_events(&self, events: &[Event]) -> Result<usize, StoreError> {
+        let mut tip = self.tip.lock().await;
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+        let mut cur = tip.clone();
+        let mut n = 0;
+        let mut res = Ok(());
+        for e in events {
+            let (seq, prev) = match &cur {
+                Some((s, h)) => (s + 1, Some(h.clone())),
+                None => (1, None),
+            };
+            if e.seq != seq || e.prev_hash != prev || event_hash(e) != e.hash {
+                res = Err(StoreError::BrokenChain(e.seq));
+                break;
+            }
+            let r = sqlx::query(
+                "INSERT INTO events (seq, id, ts, session_id, agent_id, kind, payload, schema_version, prev_hash, hash)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(e.seq as i64)
+            .bind(&e.id.0)
+            .bind(e.ts.to_rfc3339_opts(SecondsFormat::Millis, true))
+            .bind(e.session_id.as_ref().map(|s| s.0.as_str()))
+            .bind(e.agent_id.as_ref().map(|a| a.0.as_str()))
+            .bind(&e.kind)
+            .bind(e.payload.to_string())
+            .bind(e.schema_version as i64)
+            .bind(e.prev_hash.as_deref())
+            .bind(&e.hash)
+            .execute(&mut *conn)
+            .await;
+            if let Err(err) = r {
+                res = Err(backend(err));
+                break;
+            }
+            cur = Some((e.seq, e.hash.clone()));
+            n += 1;
+        }
+        // navazující část se uloží i při chybě dál v řadě (zbytek by stejně nešel připojit)
+        let fin = sqlx::query("COMMIT").execute(&mut *conn).await.map_err(backend);
+        fin?;
+        *tip = cur;
+        // částečný úspěch = Ok(n); volající porovná n s počtem eventů
+        match res {
+            Err(e) if n == 0 => Err(e),
+            _ => Ok(n),
+        }
+    }
+
+    /// Eventy daných druhů od času `since` (nejnovější první, nejvýš `limit`) jako
+    /// (druh, čas, payload) – statistiky pro monitoring bez načítání celých eventů.
+    pub async fn events_since(
+        &self,
+        kinds: &[&str],
+        since: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<(String, DateTime<Utc>, serde_json::Value)>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; kinds.len()].join(",");
+        let sql = format!(
+            "SELECT kind, ts, payload FROM events WHERE kind IN ({marks}) AND ts >= ? ORDER BY seq DESC LIMIT ?"
+        );
+        // jen zástupné `?` podle počtu druhů, hodnoty jdou přes bind
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
+        for k in kinds {
+            q = q.bind(*k);
+        }
+        let rows = q
+            .bind(since.to_rfc3339_opts(SecondsFormat::Millis, true))
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(backend)?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| {
+                let ts = DateTime::parse_from_rfc3339(&r.get::<String, _>("ts")).ok()?.with_timezone(&Utc);
+                let payload = serde_json::from_str(&r.get::<String, _>("payload")).ok()?;
+                Some((r.get::<String, _>("kind"), ts, payload))
+            })
+            .collect())
+    }
 }
 
-fn row_to_event(row: &SqliteRow) -> Result<Event, StoreError> {
+pub(crate) fn row_to_event(row: &SqliteRow) -> Result<Event, StoreError> {
     let ts: String = row.get("ts");
     let payload: String = row.get("payload");
     Ok(Event {
@@ -123,42 +273,20 @@ macro_rules! select_events {
 #[async_trait]
 impl EventStore for SqliteStore {
     async fn append(&self, mut event: Event) -> Result<Event, StoreError> {
+        // Zámek v procesu + `BEGIN IMMEDIATE` mezi procesy (TUI, headless, `golem mcp serve`
+        // nad stejnou `golem.db`): konec řetězu se čte až pod zápisovým zámkem databáze, takže
+        // dva procesy nedostanou stejné `seq` a řetěz hashů zůstane souvislý.
         let mut tip = self.tip.lock().await;
-        let (last_seq, last_hash) = match tip.as_ref() {
-            Some((seq, hash)) => (*seq, Some(hash.clone())),
-            None => (0, None),
-        };
-        event.seq = last_seq + 1;
-        event.prev_hash = last_hash;
-        // Milisekundy: přesně to, co se uloží a znovu načte → hash jde kdykoli přepočítat.
-        event.ts = DateTime::from_timestamp_millis(event.ts.timestamp_millis())
-            .ok_or_else(|| backend("čas mimo rozsah"))?;
-        if !event.payload.is_object() {
-            return Err(backend(format!(
-                "payload eventu {} musí být objekt",
-                event.kind
-            )));
-        }
-        event.hash = event_hash(&event);
-
-        sqlx::query(
-            "INSERT INTO events (seq, id, ts, session_id, agent_id, kind, payload, schema_version, prev_hash, hash)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(event.seq as i64)
-        .bind(&event.id.0)
-        .bind(event.ts.to_rfc3339_opts(SecondsFormat::Millis, true))
-        .bind(event.session_id.as_ref().map(|s| s.0.as_str()))
-        .bind(event.agent_id.as_ref().map(|a| a.0.as_str()))
-        .bind(&event.kind)
-        .bind(event.payload.to_string())
-        .bind(event.schema_version as i64)
-        .bind(event.prev_hash.as_deref())
-        .bind(&event.hash)
-        .execute(&self.pool)
-        .await
-        .map_err(backend)?;
-
+        let mut conn = self.pool.acquire().await.map_err(backend)?;
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *conn)
+            .await
+            .map_err(backend)?;
+        let res = Self::append_in_tx(&mut conn, &mut event).await;
+        let end = if res.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        let fin = sqlx::query(end).execute(&mut *conn).await.map_err(backend);
+        res?;
+        fin?;
         *tip = Some((event.seq, event.hash.clone()));
         Ok(event)
     }
@@ -313,5 +441,37 @@ mod tests {
         }
         assert_eq!(store.count().await.unwrap(), 20);
         store.verify_chain().await.unwrap();
+    }
+
+    /// Dva procesy (dvě instance store) nad jednou `golem.db`: střídavé zápisy dostanou
+    /// souvislá `seq` a řetěz hashů projde kontrolou.
+    #[tokio::test]
+    async fn two_stores_share_one_chain() {
+        let dir = std::env::temp_dir().join(format!("golem-store-2w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("golem.db");
+        let a = SqliteStore::open(&db).await.unwrap();
+        let b = SqliteStore::open(&db).await.unwrap();
+        for i in 0..5 {
+            let s = if i % 2 == 0 { &a } else { &b };
+            let e = s
+                .append(Event::draft("test", json!({"i": i})))
+                .await
+                .unwrap();
+            assert_eq!(e.seq, i + 1);
+        }
+        let jobs = (0..10).map(|i| {
+            let s = if i % 2 == 0 { &a } else { &b };
+            s.append(Event::draft("test", json!({"par": i})))
+        });
+        for r in futures::future::join_all(jobs).await {
+            r.unwrap();
+        }
+        assert_eq!(a.count().await.unwrap(), 15);
+        a.verify_chain().await.unwrap();
+        b.verify_chain().await.unwrap();
+        drop((a, b));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

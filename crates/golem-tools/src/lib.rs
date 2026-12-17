@@ -6,12 +6,21 @@
 
 #[cfg(windows)]
 pub mod appcontainer;
+pub mod background;
+pub mod browser;
+pub mod checkpoint;
 pub mod fs;
+pub mod fuzzy;
+pub mod git;
+pub mod lsp;
+pub mod repair;
 pub mod sandbox;
 pub mod search;
 pub mod shell;
 pub mod skill;
 pub mod todo;
+pub mod web;
+pub mod worktree;
 
 use async_trait::async_trait;
 use golem_types::{ContentPart, Risk};
@@ -62,6 +71,11 @@ pub struct ToolContext {
     pub mode: golem_types::PermissionMode,
     /// Relace, ve které nástroj běží (nastaví runner; subagent na ni odkáže svou relaci).
     pub session_id: Option<golem_types::SessionId>,
+    /// V kontextu relace je nedůvěryhodný obsah (nastaví runner před každým voláním; subagent
+    /// ho dědí, aby se přes něj nedalo obejít zpřísnění policy).
+    pub tainted: bool,
+    /// Snímky souborů před změnou (checkpointy pro rewind); `None` = nesledovat.
+    pub checkpoints: Option<Arc<checkpoint::FileCheckpoints>>,
 }
 
 impl ToolContext {
@@ -75,6 +89,21 @@ impl ToolContext {
             todos: Vec::new(),
             mode: golem_types::PermissionMode::Ask,
             session_id: None,
+            tainted: false,
+            checkpoints: None,
+        }
+    }
+
+    /// Před změnou souboru: uloží jeho stav pro rewind (když se checkpointy sledují).
+    pub fn before_modify(&self, path: &Path) -> Result<(), ToolError> {
+        match &self.checkpoints {
+            Some(c) => c.before_modify(path).map_err(|e| {
+                ToolError::Failed(format!(
+                    "checkpoint {} se nepodařilo uložit ({e}) – změnu by nešlo vrátit, neprovádím ji",
+                    path.display()
+                ))
+            }),
+            None => Ok(()),
         }
     }
 
@@ -166,6 +195,28 @@ pub trait Tool: Send + Sync {
         args: serde_json::Value,
         ctx: &mut ToolContext,
     ) -> Result<ToolOutput, ToolError>;
+
+    /// Fakta o volání, která zná jen nástroj a má je vidět policy (např. původ URL u `web`).
+    /// Runner je vloží do argumentů pod klíč [`POLICY_FACTS_KEY`] jen pro vyhodnocení policy.
+    fn policy_facts(&self, _args: &serde_json::Value) -> Option<serde_json::Value> {
+        None
+    }
+}
+
+/// Klíč, pod kterým policy vidí fakta nástroje (`arg_regex` na `"_golem"`).
+pub const POLICY_FACTS_KEY: &str = "_golem";
+
+/// Argumenty tak, jak je posuzuje policy: klíč [`POLICY_FACTS_KEY`] od modelu se vždy zahodí
+/// (nesmí fakta podvrhnout) a nahradí fakty nástroje.
+pub fn policy_view(tool: &dyn Tool, args: &serde_json::Value) -> serde_json::Value {
+    let mut view = args.clone();
+    if let Some(obj) = view.as_object_mut() {
+        obj.remove(POLICY_FACTS_KEY);
+        if let Some(facts) = tool.policy_facts(args) {
+            obj.insert(POLICY_FACTS_KEY.into(), facts);
+        }
+    }
+    view
 }
 
 /// Jádro nástrojů (vždy v kontextu, ≤ 3K tokenů schémat). Implementace ve F1.
@@ -220,6 +271,10 @@ impl ToolRegistry {
             Arc::new(search::GrepTool::new()),
             Arc::new(search::GlobTool::new()),
             Arc::new(shell::ShellTool::with_isolation(limits, isolation)),
+            Arc::new(shell::ShellJobTool::new(shell::ShellJobs::global())),
+            Arc::new(git::GitStatusTool::new()),
+            Arc::new(git::GitDiffTool::new()),
+            Arc::new(git::GitLogTool::new()),
         ];
         Self { tools }
     }
@@ -231,6 +286,15 @@ impl ToolRegistry {
     /// Přidá nástroj (např. `todo`, když ho policy povoluje).
     pub fn add(&mut self, tool: Arc<dyn Tool>) {
         self.tools.push(tool);
+    }
+
+    /// Nahradí nástroj obalem (např. `edit` s diagnostikou LSP po změně).
+    pub fn wrap(&mut self, name: &str, f: impl Fn(Arc<dyn Tool>) -> Arc<dyn Tool>) {
+        for t in self.tools.iter_mut() {
+            if t.spec().name == name {
+                *t = f(t.clone());
+            }
+        }
     }
 
     /// Podmnožina nástrojů podle jmen (pořadí registru; neznámá jména se ignorují).
@@ -310,7 +374,18 @@ mod tests {
         let reg = ToolRegistry::core();
         assert_eq!(
             reg.names(),
-            ["read", "write", "edit", "grep", "glob", "shell"]
+            [
+                "read",
+                "write",
+                "edit",
+                "grep",
+                "glob",
+                "shell",
+                "shell_job",
+                "git_status",
+                "git_diff",
+                "git_log"
+            ]
         );
         for s in reg.openai_schemas() {
             assert_eq!(s["function"]["parameters"]["type"], "object");

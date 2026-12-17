@@ -1,0 +1,30 @@
+# Ukázkové workflow (docs/04 kap. 11): report z posledních commitů projektu.
+# Spuštění:  golem workflow run prehled-zmen --project <repo> --mode accept-edits [--input pocet=20]
+# Cronem:    golem cron add "0 8 * * 1-5" --workflow prehled-zmen --project <repo> --mode accept-edits
+# V režimu ask se zápis reportu zamítne (bez terminálu) – kroky mají stejná práva jako agent.
+name: prehled-zmen
+description: Shrnutí posledních commitů do reports/zmeny-<datum>.md
+inputs:
+  pocet:
+    default: "10"
+    description: kolik posledních commitů (1–50)
+steps:
+  - id: log
+    tool: git_log
+    args:
+      n: "{{ inputs.pocet }}"
+  - id: shrnuti
+    agent: |
+      Výpis posledních commitů projektu:
+
+      {{ steps.log.output }}
+
+      Shrň ve 3–5 odrážkách česky, na čem se pracovalo. Nepoužívej nástroje, odpověz jen odrážkami.
+  - id: report
+    tool: write
+    args:
+      path: "reports/zmeny-{{ today }}.md"
+      content: |
+        # Změny k {{ today }}
+
+        {{ steps.shrnuti.output }}

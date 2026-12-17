@@ -96,7 +96,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Relace, zprávy, eventy, úlohy, audit, registry | SQLite (WAL, `sqlx`) | `data/golem.db` |
 | Vektory, hybridní hledání | LanceDB | `data/lance/` |
 | Velké artefakty (obrázky, audio, checkpointy, datasety) | blob store, BLAKE3 adresy | `data/blobs/ab/cd…` |
-| KV cache relací | llama-server `--slot-save-path` | `data/kv-slots/` |
+| KV cache relací | llama-server `--slot-save-path` | `data/kv-slots/` (úklid podle `[kv_slots]`) |
 | Skilly, prompty, konfigurace, varianty RSI | git | repozitář + `data/evolve/` worktrees |
 
 ## 7. Vývoj a kvalita

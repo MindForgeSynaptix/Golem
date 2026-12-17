@@ -124,6 +124,10 @@ pub struct TaskDef {
     pub mode: Option<String>,
     #[serde(default)]
     pub sessions: Vec<toml::Value>,
+    /// Příkazy po zkopírování fixture (pracovní složka, cmd/sh), např. `git init` u agentic
+    /// úloh. Selhání = pokus skončí chybou.
+    #[serde(default)]
+    pub setup: Vec<String>,
     pub verifier: Verifier,
     /// Složka souboru úlohy (pro `prompt_file`).
     #[serde(skip)]
@@ -138,6 +142,22 @@ pub struct EvalOptions {
     pub mode: Option<String>,
     pub variant: Option<String>,
     pub llm_url: Option<String>,
+    /// Srovnávací běh (např. s Hermesem): co by se agent ptal, schválí runner – jen do středního
+    /// rizika; vysoké riziko (destruktivní příkazy, zápis mimo projekt) a `deny` zůstávají.
+    pub auto_approve: bool,
+}
+
+/// Schvalování srovnávacího běhu (`--auto-approve`): jako uživatel, který povolí běžné příkazy.
+struct BenchApprover;
+
+#[async_trait::async_trait]
+impl golem_agent::Approver for BenchApprover {
+    async fn approve(&self, req: &golem_agent::ApprovalRequest) -> bool {
+        req.risk <= golem_types::Risk::Medium
+    }
+    fn interactive(&self) -> bool {
+        false
+    }
 }
 
 /// Části složeného verifikátoru:
@@ -620,6 +640,7 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
         "llm_url": url,
         "repeat": opts.repeat,
         "mode": opts.mode,
+        "auto_approve": opts.auto_approve,
         "family": opts.family,
         "task": opts.task,
         "tasks": tasks.iter().map(|t| &t.id).collect::<Vec<_>>(),
@@ -696,8 +717,42 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
         }
     }
     store.finish_eval_run(&run_id).await?;
-    let all_ok = write_report(&run_dir, &run_id, &url, &rows, started_all.elapsed())?;
+    let label = if opts.auto_approve {
+        format!("{url} · --auto-approve (schválení do středního rizika)")
+    } else {
+        url.clone()
+    };
+    let all_ok = write_report(&run_dir, &run_id, &label, &rows, started_all.elapsed())?;
     Ok(all_ok)
+}
+
+/// Statistiky pokusu z událostí relace (pro běh přerušený časovým limitem): tahy = dokončené
+/// odpovědi modelu, nástroje = požadovaná volání, chyby = `tool.call.failed` nebo `ok: false`.
+fn stats_from_events(events: &[golem_types::Event], row: &mut EvalResultRow) {
+    let count = |kind: &str| events.iter().filter(|e| e.kind == kind).count() as u32;
+    row.turns = count("message.assistant.done");
+    row.tool_calls = count("tool.call.requested");
+    row.tool_errors = events
+        .iter()
+        .filter(|e| {
+            e.kind == "tool.call.failed"
+                || (e.kind == "tool.call.finished" && e.payload["ok"] == json!(false))
+        })
+        .count() as u32;
+    let (mut gen_tokens, mut gen_ms) = (0f64, 0f64);
+    for u in events.iter().filter(|e| e.kind == "model.usage") {
+        let n = |k: &str| u.payload[k].as_u64().unwrap_or(0) as u32;
+        row.tokens_in += n("prompt_tokens");
+        row.tokens_cached += n("cached_tokens");
+        row.tokens_out += n("completion_tokens");
+        if let Some(s) = u.payload["gen_tok_s"].as_f64().filter(|s| *s > 0.0) {
+            gen_tokens += n("completion_tokens") as f64;
+            gen_ms += n("completion_tokens") as f64 / s * 1000.0;
+        }
+    }
+    if gen_ms > 0.0 {
+        row.gen_tok_s = gen_tokens / gen_ms * 1000.0;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -729,6 +784,14 @@ async fn run_attempt(
         copy_dir(&src, &workdir).with_context(|| format!("fixture {}", src.display()))?;
     }
     let workdir = crate::setup::clean_abs(&workdir)?;
+    for cmd in &task.setup {
+        let (code, out) = run_command(cmd, &workdir, &[]).await?;
+        if code != 0 {
+            row.status = "error".into();
+            row.detail = json!({"setup": cmd, "exit_code": code, "output": out});
+            return Ok(());
+        }
+    }
 
     let mut prompt = std::fs::read_to_string(task.dir.join(&task.prompt_file))
         .with_context(|| format!("prompt {}", task.prompt_file))?;
@@ -747,10 +810,14 @@ async fn run_attempt(
     let profile = task.profile.clone().unwrap_or_else(|| "think".into());
 
     let event_store: Arc<dyn EventStore> = store.clone();
-    let runtime = env.runtime(
+    let runtime = env.without_hooks().runtime(
         &workdir,
         llm,
-        Arc::new(DenyAll),
+        if opts.auto_approve {
+            Arc::new(BenchApprover) as Arc<dyn golem_agent::Approver>
+        } else {
+            Arc::new(DenyAll)
+        },
         Some(event_store),
         EventBus::new(1024),
         limits,
@@ -785,6 +852,10 @@ async fn run_attempt(
     let Ok(outcome) = outcome else {
         row.status = "fail".into();
         row.detail = json!({"stop": "Timeout", "timeout_s": timeout.as_secs()});
+        // Zrušený běh nevrátí RunOutcome – statistiky se dopočítají z uložených událostí relace.
+        if let Ok(events) = store.read_after(&session.id, 0, 100_000).await {
+            stats_from_events(&events, row);
+        }
         return Ok(());
     };
     row.turns = outcome.turns;
@@ -948,6 +1019,32 @@ fn write_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_stats_come_from_events() {
+        use golem_types::Event;
+        let ev = |k: &str, p: serde_json::Value| Event::draft(k, p);
+        let usage = json!({"prompt_tokens": 1000, "cached_tokens": 400, "completion_tokens": 200, "gen_tok_s": 10.0});
+        let events = vec![
+            ev("message.user", json!({})),
+            ev("model.usage", usage.clone()),
+            ev("message.assistant.done", json!({})),
+            ev("tool.call.requested", json!({})),
+            ev("tool.call.finished", json!({"ok": true})),
+            ev("tool.call.requested", json!({})),
+            ev("tool.call.finished", json!({"ok": false})),
+            ev("tool.call.requested", json!({})),
+            ev("tool.call.failed", json!({})),
+            ev("model.usage", json!({"prompt_tokens": 1500, "cached_tokens": 1000, "completion_tokens": 100, "gen_tok_s": 20.0})),
+            ev("message.assistant.done", json!({})),
+        ];
+        let mut row = EvalResultRow::default();
+        stats_from_events(&events, &mut row);
+        assert_eq!((row.turns, row.tool_calls, row.tool_errors), (2, 3, 2));
+        assert_eq!((row.tokens_in, row.tokens_cached, row.tokens_out), (2500, 1400, 300));
+        // 300 tokenů za 20 s + 5 s
+        assert!((row.gen_tok_s - 12.0).abs() < 1e-9, "{}", row.gen_tok_s);
+    }
 
     fn repo_eval() -> PathBuf {
         PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval"))

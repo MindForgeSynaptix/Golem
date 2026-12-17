@@ -6,9 +6,15 @@
 
 mod eval;
 mod judge;
-mod session;
-mod setup;
+use golem_app::{session, setup};
+mod telegram;
+mod connect;
+mod monitor;
+mod backup;
+mod kv;
+mod update;
 mod tui;
+mod workflow;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -35,22 +41,22 @@ struct Cli {
     #[arg(short = 'p', long = "prompt")]
     prompt: Option<String>,
     /// Složka projektu, ve které agent pracuje (výchozí: aktuální složka)
-    #[arg(long)]
+    #[arg(long, global = true)]
     project: Option<PathBuf>,
     /// Režim oprávnění (docs/04 kap. 2)
-    #[arg(long, value_enum, default_value_t = Mode::Ask)]
+    #[arg(long, global = true, value_enum, default_value_t = Mode::Ask)]
     mode: Mode,
     /// Profil vzorkování z [llm.profiles.*] (think, think-deep, fast, precise, voice)
-    #[arg(long, default_value = "think")]
+    #[arg(long, global = true, default_value = "think")]
     profile: String,
     /// Maximální počet tahů modelu
-    #[arg(long, default_value_t = 40)]
+    #[arg(long, global = true, default_value_t = 40)]
     max_turns: u32,
     /// Ukazovat průběžné uvažování modelu (stderr)
     #[arg(long)]
     thinking: bool,
     /// Výstup jako JSON (pro skripty, eval, RSI)
-    #[arg(long)]
+    #[arg(long, global = true)]
     json: bool,
     /// Adresa OpenAI-kompatibilního serveru (výchozí z [llm.main] v config/golem.toml)
     #[arg(long)]
@@ -58,6 +64,9 @@ struct Cli {
     /// Pokračovat v uložené relaci: její id, nebo `last` = poslední relace projektu
     #[arg(long)]
     resume: Option<String>,
+    /// Persona nové relace (config/personas/<id>.toml; výchozí [agent] default_persona)
+    #[arg(long)]
+    persona: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -115,6 +124,9 @@ enum Command {
         /// Označení varianty (RSI, F3)
         #[arg(long)]
         variant: Option<String>,
+        /// Srovnávací běh: na co by se agent ptal, se schválí (jen do středního rizika)
+        #[arg(long)]
+        auto_approve: bool,
         /// Místo úloh změří shodu judge se štítky v eval/judge/calibration.toml (cíl ≥ 80 %)
         #[arg(long)]
         calibrate_judge: bool,
@@ -123,11 +135,137 @@ enum Command {
     Run { workflow: String },
     /// Stav démona, modelů a GPU
     Status,
+    /// Hooky (docs/04 kap. 5): přehled a potvrzení důvěry
+    Hooks {
+        #[command(subcommand)]
+        action: Option<HooksAction>,
+    },
+    /// MCP (docs/13): připojené servery, potvrzení důvěry, GOLEM jako MCP server
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpAction>,
+    },
+    /// Vrátí uloženou relaci o N tahů: soubory změněné nástroji GOLEMu i konverzaci (docs/04 kap. 8)
+    Rewind {
+        /// O kolik tahů vrátit (bez čísla jen výpis tahů)
+        turns: Option<usize>,
+        /// Relace: id, nebo `last` = poslední relace projektu
+        #[arg(long, default_value = "last")]
+        session: String,
+        /// Vrátit jen soubory (konverzace zůstane)
+        #[arg(long, conflicts_with = "chat_only")]
+        files_only: bool,
+        /// Vrátit jen konverzaci (soubory zůstanou)
+        #[arg(long)]
+        chat_only: bool,
+    },
+    /// Relace projektu jako strom (větve pod rodičem)
+    Sessions,
+    /// Persony (config/personas): jméno, nástroje, profil, veřejná/soukromá
+    Personas,
+    /// Workflow: uložené postupy v YAML (config/workflows, <projekt>/.golem/workflows) – docs/04 kap. 11
+    Workflow {
+        #[command(subcommand)]
+        action: Option<workflow::WorkflowAction>,
+    },
+    /// Plánované úlohy agenta (cron; spouští je golem-daemon) – docs/04 kap. 11
+    Cron {
+        #[command(subcommand)]
+        action: Option<CronAction>,
+    },
+    /// Větev relace: nová relace s konverzací bez posledních N tahů; původní zůstane (docs/04 kap. 9)
+    Branch {
+        /// Kolik posledních tahů větev nepřevezme (výchozí 1 = úprava/regenerace poslední zprávy)
+        #[arg(default_value_t = 1)]
+        turns: usize,
+        /// Relace: id, nebo `last` = poslední relace projektu
+        #[arg(long, default_value = "last")]
+        session: String,
+        /// Vrátit i soubory změněné v těch tazích (jinak zůstanou, jak jsou)
+        #[arg(long)]
+        files: bool,
+    },
+    /// Jiné harnessy (Claude Code, Codex, OpenCode, Hermes) na lokálním modelu přes bránu démona
+    Connect(connect::ConnectArgs),
+    /// Monitoring: GPU/VRAM/teplota, RAM/CPU, model (tok/s, KV), agent (tokeny, latence, chyby nástrojů)
+    Monitor(monitor::MonitorArgs),
+    /// Zálohy data/: přehled, záloha teď, ověření, obnova (plánované zálohy dělá démon)
+    Backup {
+        #[command(subcommand)]
+        action: Option<backup::BackupAction>,
+    },
+    /// Uložené KV sloty relací (data/kv-slots): přehled a úklid
+    Kv {
+        #[command(subcommand)]
+        action: Option<kv::KvAction>,
+    },
+    /// Notifikace: `golem notify test` ukáže zkušební systémovou notifikaci
+    Notify {
+        /// test
+        what: String,
+    },
+    /// Aktualizace: kontrola GOLEMu a llama.cpp, instalace nového buildu llama.cpp
+    Update {
+        #[command(subcommand)]
+        action: Option<update::UpdateAction>,
+    },
+    /// Konektor Telegram (běží v golem-daemonu): token bota, ID uživatelů, stav
+    Telegram {
+        #[command(subcommand)]
+        action: Option<telegram::TelegramAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum CronAction {
+    /// Úlohy, jejich termíny a poslední běh (výchozí)
+    List,
+    /// Nová úloha nad projektem (`--project`) v režimu `--mode` (výchozí ask = jen čtení)
+    Add {
+        /// Kdy: cron výraz v místním čase („0 7 * * *“ = denně v 7:00, „30 8 * * 1-5“, „@hourly“)
+        schedule: String,
+        /// Zadání pro agenta (nebo `--workflow`)
+        prompt: Option<String>,
+        /// Místo zadání spustit workflow (golem workflow list)
+        #[arg(long, conflicts_with = "prompt")]
+        workflow: Option<String>,
+        /// Název úlohy (výpis, soubor s výsledkem); profil a tahy z `--profile`, `--max-turns`
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Spustí úlohu hned (v popředí; termín se posune)
+    Run { id: String },
+    /// Pozastaví úlohu
+    Pause { id: String },
+    /// Obnoví pozastavenou úlohu (od dalšího termínu)
+    Resume { id: String },
+    /// Smaže úlohu (výsledky v data/tasks zůstanou)
+    Rm { id: String },
+}
+
+#[derive(Subcommand)]
+enum McpAction {
+    /// Soubory se servery, jejich stav a nástroje (servery se připojí; výchozí)
+    List,
+    /// Potvrdí aktuální obsah souborů se servery (po kontrole!) – jen potvrzené se spouští
+    Trust,
+    /// GOLEM jako MCP server na stdio: nástroje projektu pod policy (režim `--mode`)
+    Serve,
+}
+
+#[derive(Subcommand)]
+enum HooksAction {
+    /// Soubory s hooky, jejich stav a hooky (výchozí)
+    List,
+    /// Potvrdí aktuální obsah souborů s hooky (po kontrole!) – jen potvrzené hooky běží
+    Trust,
 }
 
 /// Ptá se v terminálu; bez terminálu (skript, eval) zamítá.
 struct TerminalApprover {
     interactive: bool,
+    /// Paralelní subagenti: dotazy v terminálu jeden po druhém.
+    prompt_lock: tokio::sync::Mutex<()>,
 }
 
 #[async_trait]
@@ -140,6 +278,7 @@ impl Approver for TerminalApprover {
             );
             return false;
         }
+        let _turn = self.prompt_lock.lock().await;
         let args = golem_tools::truncate_middle(&req.args.to_string(), 600);
         eprint!(
             "\n  ❓ Povolit {} {args}\n     důvod: {}, riziko: {:?} – [a]no / [n]e: ",
@@ -177,6 +316,16 @@ fn first_line(s: &str, max: usize) -> String {
 
 /// Vypisuje eventy z busu: text na stdout, nástroje a stav na stderr.
 fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::task::JoinHandle<()> {
+    spawn_printer_opts(bus, show_thinking, quiet, true)
+}
+
+/// Výpis průběhu; `stop_on_finish` = skončit s koncem běhu hlavního agenta (jinak ho ukončí volající).
+fn spawn_printer_opts(
+    bus: &EventBus,
+    show_thinking: bool,
+    quiet: bool,
+    stop_on_finish: bool,
+) -> tokio::task::JoinHandle<()> {
     let mut rx = bus.subscribe();
     let color = std::io::stderr().is_terminal();
     let dim = move |s: &str| {
@@ -196,7 +345,7 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
                 Err(_) => break,
             };
             let sub = golem_agent::subagent::subagent_of(&ev).map(String::from);
-            if ev.kind == "agent.finished" && sub.is_none() {
+            if ev.kind == "agent.finished" && sub.is_none() && stop_on_finish {
                 break;
             }
             if quiet {
@@ -270,6 +419,70 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
                     eprintln!("  ⛔ zamítnuto: {}", first_line(&text("reason"), 160))
                 }
                 "agent.stuck" => eprintln!("  ⚠ zacyklení: {}", text("reason")),
+                "hook.ran" => {
+                    let outcome = p["result"]["outcome"].as_str().unwrap_or("");
+                    if let Some(err) = p["error"].as_str() {
+                        eprintln!(
+                            "  ⚓ hook {} selhal: {}",
+                            text("event"),
+                            first_line(err, 140)
+                        );
+                    } else if outcome != "allow" {
+                        eprintln!(
+                            "  ⚓ hook {} → {outcome} {}",
+                            text("event"),
+                            dim(&first_line(
+                                p["result"]["reason"].as_str().unwrap_or(""),
+                                120
+                            ))
+                        );
+                    }
+                }
+                "tool.call.modified" => eprintln!("  ⚓ argumenty upravil hook"),
+                "team.started" => eprintln!(
+                    "👥 tým {} – {} kroků",
+                    text("team"),
+                    p["stages"].as_array().map(|a| a.len()).unwrap_or(0)
+                ),
+                "agent.message" => eprintln!(
+                    "  👥 [{}] krok {} hotov{} → {}",
+                    text("from"),
+                    p["stage"],
+                    if p["ok"].as_bool().unwrap_or(false) {
+                        ""
+                    } else {
+                        " (s problémy)"
+                    },
+                    p["to"]
+                        .as_array()
+                        .map(|a| a
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "))
+                        .unwrap_or_default()
+                ),
+                "agent.waiting" => eprintln!(
+                    "⏳ čekám na subagenty na pozadí: {}",
+                    p["background"]
+                        .as_array()
+                        .map(|a| a
+                            .iter()
+                            .filter_map(|v| v.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "))
+                        .unwrap_or_default()
+                ),
+                "subagent.finished" => eprintln!(
+                    "  {} subagent {} ({}) na pozadí doběhl",
+                    if p["ok"].as_bool().unwrap_or(false) {
+                        "✓"
+                    } else {
+                        "✗"
+                    },
+                    text("agent"),
+                    text("id")
+                ),
                 "session.compaction.started" => eprintln!(
                     "⟳ komprimuji historii ({} tokenů, {} zpráv)…",
                     p["tokens"], p["messages"]
@@ -282,10 +495,463 @@ fn spawn_printer(bus: &EventBus, show_thinking: bool, quiet: bool) -> tokio::tas
                 ),
                 "session.compaction.failed" => eprintln!("  ⚠ komprese selhala: {}", text("error")),
                 "model.error" => eprintln!("  ✗ model: {}", first_line(&text("error"), 200)),
+                "model.retry" => eprintln!(
+                    "\n  ⟳ spojení s modelem přerušeno ({}) – opakuji {}/{} za {} s",
+                    first_line(&text("error"), 120),
+                    p["attempt"],
+                    p["max"],
+                    p["delay_ms"].as_u64().unwrap_or(0).div_ceil(1000)
+                ),
                 _ => {}
             }
         }
     })
+}
+
+/// `golem hooks [list|trust]`.
+fn hooks_cmd(cli: &Cli, action: Option<&HooksAction>) -> anyhow::Result<()> {
+    let env = GolemEnv::load()?;
+    let project = match &cli.project {
+        Some(p) => p.clone(),
+        None => std::env::current_dir()?,
+    };
+    let project = golem_tools::normalize_path(&std::path::absolute(&project)?);
+    let trust = env.hook_trust();
+    let all = golem_plugins::hooks::HookSet::load(&env.hook_files(&project), &trust);
+    if matches!(action, Some(HooksAction::Trust)) {
+        let mut n = 0;
+        for f in all.files.iter().filter(|f| f.exists) {
+            if let Some(e) = &f.error {
+                println!("✗ {} – chyba, nepotvrzeno: {e}", f.file.display());
+                continue;
+            }
+            trust.trust(&f.file)?;
+            n += 1;
+            println!("✓ potvrzeno: {} ({} hooků)", f.file.display(), f.hooks);
+        }
+        if n == 0 {
+            println!("žádný soubor s hooky (config/hooks.toml, <projekt>/.golem/hooks.toml)");
+        }
+        return Ok(());
+    }
+    for f in &all.files {
+        let state = match (f.exists, f.trusted, &f.error) {
+            (false, ..) => "neexistuje".to_string(),
+            (true, _, Some(e)) => format!("chyba: {e}"),
+            (true, true, None) => format!("potvrzeno · {} hooků", f.hooks),
+            (true, false, None) => format!(
+                "NEPOTVRZENO (nové nebo změněné) · {} hooků neběží – po kontrole `golem hooks trust`",
+                f.hooks
+            ),
+        };
+        println!("{} – {state}", f.file.display());
+    }
+    let set = env.hooks(&project);
+    if set.is_empty() {
+        println!("\naktivní hooky: žádné");
+    } else {
+        println!("\naktivní hooky:");
+        for h in set.list() {
+            println!(
+                "  {:?} · {} · timeout {} s",
+                h.event, h.command, h.timeout_s
+            );
+        }
+    }
+    Ok(())
+}
+
+/// `golem mcp list|trust|serve`.
+/// Uložená relace jako `Session` (bez modelu – pro rewind a větvení).
+async fn load_saved(
+    env: &GolemEnv,
+    store: &SqliteStore,
+    cli: &Cli,
+    which: &str,
+) -> anyhow::Result<(golem_agent::Session, golem_store::SessionRecord, PathBuf)> {
+    let (record, messages) = session::find_resumed(store, Some(which), cli.project.as_deref())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("relace nenalezena"))?;
+    let project = PathBuf::from(&record.project);
+    let mut s = golem_agent::Session::new(String::new(), session::tool_ctx(env, &project));
+    s.id = golem_types::SessionId(record.id.clone());
+    s.messages = messages;
+    s.compactions = record.compactions;
+    session::restore_state(&mut s, &record.state);
+    Ok((s, record, project))
+}
+
+/// `golem cron`: správa plánovaných úloh.
+async fn cron_cmd(cli: &Cli, action: Option<&CronAction>) -> anyhow::Result<()> {
+    use golem_store::tasks;
+    let env = GolemEnv::load()?;
+    let store = SqliteStore::open(env.data_dir().join("golem.db")).await?;
+    let find = |id: &str| {
+        let store = &store;
+        let id = id.to_string();
+        async move {
+            store
+                .get_task(&id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("úloha {id} neexistuje (nebo id není jednoznačné)"))
+        }
+    };
+    let local = |t: Option<chrono::DateTime<chrono::Utc>>| {
+        t.map(|t| t.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string())
+            .unwrap_or_else(|| "–".into())
+    };
+    match action {
+        None | Some(CronAction::List) => {
+            let list = store.list_tasks().await?;
+            if list.is_empty() {
+                println!("Žádné plánované úlohy. Nová: golem cron add \"0 7 * * *\" \"zadání\" --project <složka>");
+            }
+            for t in &list {
+                let Some(spec) = &t.spec else { continue };
+                println!(
+                    "{} {} · {} ({}) · další {} · {} · {}",
+                    if t.state == "active" { "●" } else { "⏸" },
+                    t.id,
+                    spec.schedule,
+                    tasks::describe(&spec.schedule),
+                    if t.state == "active" { local(t.next_run) } else { "pozastavena".into() },
+                    spec.mode,
+                    t.name.as_deref().unwrap_or("")
+                );
+                println!("    projekt {} · „{}“", spec.project, spec.prompt.chars().take(90).collect::<String>());
+                if let Some(st) = &t.last_status {
+                    let dir = env.data_dir().join("tasks").join(&t.id);
+                    println!("    poslední běh {} · {st} · výsledky {}", local(t.last_run), dir.display());
+                }
+            }
+            let daemon = env
+                .get(&["scheduler", "enabled"])
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            if !list.is_empty() {
+                println!(
+                    "{}",
+                    if daemon {
+                        "(úlohy spouští golem-daemon – musí běžet; ručně: golem cron run <id>)"
+                    } else {
+                        "([scheduler] enabled = false – úlohy se spouštějí jen ručně: golem cron run <id>)"
+                    }
+                );
+            }
+        }
+        Some(CronAction::Add {
+            schedule,
+            prompt,
+            workflow,
+            name,
+        }) => {
+            let project = session::project_dir(cli.project.as_deref())?;
+            if !project.is_dir() {
+                anyhow::bail!("projekt {} neexistuje", project.display());
+            }
+            if let Some(w) = workflow {
+                workflow::find(&env, &project, w)?;
+            } else if prompt.is_none() {
+                anyhow::bail!("chybí zadání (nebo --workflow <jméno>)");
+            }
+            let prompt = match (prompt, workflow) {
+                (Some(p), _) => p.clone(),
+                (None, Some(w)) => format!("workflow {w}"),
+                _ => String::new(),
+            };
+            let t = store
+                .create_task(
+                    name.clone(),
+                    tasks::TaskSpec {
+                        schedule: schedule.clone(),
+                        prompt: prompt.clone(),
+                        project: project.to_string_lossy().to_string(),
+                        mode: cli.mode.name().to_string(),
+                        profile: cli.profile.clone(),
+                        max_turns: cli.max_turns,
+                        workflow: workflow.clone(),
+                    },
+                )
+                .await?;
+            store
+                .append(golem_types::Event::draft(
+                    "task.created",
+                    serde_json::json!({"task_id": t.id, "schedule": schedule, "prompt": prompt,
+                                       "project": project.to_string_lossy(), "mode": cli.mode.name()}),
+                ))
+                .await?;
+            println!(
+                "✓ úloha {} · {schedule} ({}) · první běh {} · režim {}",
+                t.id,
+                tasks::describe(schedule),
+                local(t.next_run),
+                cli.mode.name()
+            );
+            if cli.mode.name() != "ask" && cli.mode.name() != "plan" {
+                println!("  ⚠ režim {} – úloha bez dozoru smí měnit soubory podle policy", cli.mode.name());
+            }
+            println!("  běh bez terminálu: akce, na které se policy ptá, se zamítnou");
+        }
+        Some(CronAction::Run { id }) => {
+            let t = find(id).await?;
+            let ex = executor(&env)?;
+            println!("▶ spouštím {} …", t.id);
+            let run = ex.run(&store, &t).await;
+            println!(
+                "{} · {:.0} s{}",
+                run.status,
+                run.elapsed_s,
+                run.error.map(|e| format!(" · {e}")).unwrap_or_default()
+            );
+            if !run.final_text.trim().is_empty() {
+                println!("\n{}\n", run.final_text.trim());
+            }
+            if let Some(f) = run.result_file {
+                println!("výsledek: {}", f.display());
+            }
+        }
+        Some(CronAction::Pause { id }) | Some(CronAction::Resume { id }) => {
+            let t = find(id).await?;
+            let state = if matches!(action, Some(CronAction::Pause { .. })) { "paused" } else { "active" };
+            store.set_task_state(&t.id, state).await?;
+            println!("{} {}", if state == "paused" { "⏸ pozastavena" } else { "● obnovena" }, t.id);
+        }
+        Some(CronAction::Rm { id }) => {
+            let t = find(id).await?;
+            store.delete_task(&t.id).await?;
+            store
+                .append(golem_types::Event::draft("task.deleted", serde_json::json!({"task_id": t.id})))
+                .await?;
+            println!("✗ smazána {}", t.id);
+        }
+    }
+    Ok(())
+}
+
+/// Spouštění plánovaných úloh tímhle programem (headless, `GOLEM_HOME` = kořen).
+fn executor(env: &GolemEnv) -> anyhow::Result<golem_store::Executor> {
+    Ok(golem_store::Executor {
+        golem_exe: std::env::current_exe()?,
+        golem_home: env.root.clone(),
+        data_dir: env.data_dir(),
+        timeout: std::time::Duration::from_secs(
+            env.get(&["scheduler", "run_timeout_min"])
+                .and_then(|v| v.as_integer())
+                .unwrap_or(60)
+                .max(1) as u64
+                * 60,
+        ),
+    })
+}
+
+/// `golem branch`: větev uložené relace bez posledních N tahů.
+async fn branch_cmd(cli: &Cli, turns: usize, which: &str, files: bool) -> anyhow::Result<()> {
+    let env = GolemEnv::load()?;
+    let store = SqliteStore::open(env.data_dir().join("golem.db")).await?;
+    let (mut s, mut record, project) = load_saved(&env, &store, cli, which).await?;
+    let prompt = s.turn_prompt(turns);
+    let report = session::branch(&store, &mut s, &mut record, turns, files).await?;
+    println!(
+        "⑂ větev {} z relace {} (bez posledních {turns} tahů)",
+        s.id,
+        record.parent_id.as_deref().unwrap_or("?")
+    );
+    if files {
+        println!("{}", session::rewind_summary(&report, &project));
+    } else {
+        println!("  soubory beze změny (vrátit i je: --files)");
+    }
+    if let Some(p) = prompt {
+        println!("  vynechané zadání: „{}“", p.lines().next().unwrap_or(""));
+    }
+    println!("↪ pokračování větve: golem -p \"…\" --resume {}", s.id);
+    Ok(())
+}
+
+/// `golem rewind`: výpis tahů s checkpointem, nebo vrácení relace o N tahů.
+async fn rewind_cmd(
+    cli: &Cli,
+    turns: Option<usize>,
+    which: &str,
+    files_only: bool,
+    chat_only: bool,
+) -> anyhow::Result<()> {
+    let env = GolemEnv::load()?;
+    let store = SqliteStore::open(env.data_dir().join("golem.db")).await?;
+    let (mut s, mut record, project) = load_saved(&env, &store, cli, which).await?;
+    println!("relace {} · projekt {}", s.id, project.display());
+    let Some(turns) = turns else {
+        println!("{}", session::checkpoint_list(&s));
+        return Ok(());
+    };
+    let report = s.rewind(turns, !chat_only, !files_only).map_err(anyhow::Error::msg)?;
+    session::audit_rewind(&store, &s, &report).await;
+    record.state = session::session_state(&s);
+    store.save_session(&record, &s.messages).await?;
+    println!("{}", session::rewind_summary(&report, &project));
+    println!("↪ pokračování: golem -p \"…\" --resume {}", s.id);
+    Ok(())
+}
+
+async fn mcp_cmd(cli: &Cli, action: Option<&McpAction>) -> anyhow::Result<()> {
+    let mut env = GolemEnv::load()?;
+    let project = match &cli.project {
+        Some(p) => p.clone(),
+        None => std::env::current_dir()?,
+    };
+    let project = golem_tools::normalize_path(&std::path::absolute(&project)?);
+    match action {
+        Some(McpAction::Trust) => {
+            let trust = env.hook_trust();
+            let mut n = 0;
+            for st in env.mcp_status(&project).into_iter().filter(|s| s.exists) {
+                if let Some(e) = &st.error {
+                    println!("✗ {} – chyba, nepotvrzeno: {e}", st.file.display());
+                    continue;
+                }
+                trust.trust(&st.file)?;
+                n += 1;
+                println!(
+                    "✓ potvrzeno: {} ({} serverů)",
+                    st.file.display(),
+                    st.servers.len()
+                );
+                for (name, c) in &st.servers {
+                    println!(
+                        "    {name}{}: {} {}",
+                        if c.enabled { "" } else { " (vypnutý)" },
+                        c.command.as_deref().or(c.url.as_deref()).unwrap_or("?"),
+                        c.args.join(" ")
+                    );
+                }
+            }
+            if n == 0 {
+                println!("žádný soubor se servery (config/mcp.json, <projekt>/.golem/mcp.json)");
+            }
+        }
+        Some(McpAction::Serve) => {
+            mcp_serve(&env, &project, cli.mode.permission()).await?;
+        }
+        Some(McpAction::List) | None => {
+            for st in env.mcp_status(&project) {
+                let state = match (st.exists, st.trusted, &st.error) {
+                    (false, ..) => "neexistuje".to_string(),
+                    (true, _, Some(e)) => format!("chyba: {e}"),
+                    (true, true, None) => "potvrzeno".to_string(),
+                    (true, false, None) => {
+                        "NEPOTVRZENO – zkontroluj a spusť `golem mcp trust`".to_string()
+                    }
+                };
+                println!("{} – {state}", st.file.display());
+                for (name, c) in &st.servers {
+                    println!(
+                        "  {name}{}: {} {}",
+                        if c.enabled { "" } else { " (vypnutý)" },
+                        c.command.as_deref().or(c.url.as_deref()).unwrap_or("?"),
+                        c.args.join(" ")
+                    );
+                }
+            }
+            for w in env.connect_mcp(&project).await {
+                println!("⚠ {w}");
+            }
+            match &env.mcp {
+                None => println!("\npřipojené servery: žádné"),
+                Some(hub) => {
+                    println!("\npřipojené servery:");
+                    for c in &hub.connections {
+                        println!("  {} · {} nástrojů", c.name, c.tools.len());
+                        for t in &c.tools {
+                            println!("    {}", golem_mcp::client::tool_name(&c.name, &t.name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// GOLEM jako MCP server (stdio): nástroje projektu, každé volání přes policy, audit do store.
+async fn mcp_serve(
+    env: &GolemEnv,
+    project: &std::path::Path,
+    mode: golem_types::PermissionMode,
+) -> anyhow::Result<()> {
+    let policy =
+        Arc::new(golem_policy::load_policy(&env.root, project).map_err(anyhow::Error::msg)?);
+    let tools = env.tool_registry(project)?;
+    let store = Arc::new(SqliteStore::open(env.data_dir().join("golem.db")).await?);
+    let session = golem_types::SessionId::new();
+    let gate: golem_mcp::server::Gate = {
+        let policy = policy.clone();
+        Arc::new(move |tool, args| {
+            policy.evaluate(&golem_policy::CallContext {
+                tool,
+                args,
+                mode,
+                tainted: false,
+            })
+        })
+    };
+    let on_call: golem_mcp::server::OnCall = {
+        let store = store.clone();
+        let session = session.clone();
+        Arc::new(move |tool, args, decision, ok| {
+            let ev = golem_types::Event::draft(
+                "mcp.server.call",
+                serde_json::json!({
+                    "tool": tool, "args": args, "decision": decision, "ok": ok,
+                }),
+            )
+            .in_session(session.clone());
+            let store = store.clone();
+            tokio::spawn(async move {
+                let _ = store.append(ev).await;
+            });
+        })
+    };
+    let mut ctx = golem_tools::ToolContext::new(project);
+    ctx.mode = mode;
+    ctx.session_id = Some(session);
+    eprintln!(
+        "GOLEM MCP server (stdio) · projekt {} · režim {} · {} nástrojů",
+        project.display(),
+        golem_policy::mode_name(mode),
+        tools.names().len()
+    );
+    let server = golem_mcp::server::GolemMcpServer::new(tools, ctx, gate, Some(on_call));
+    golem_mcp::server::serve_stdio(server)
+        .await
+        .map_err(anyhow::Error::msg)
+}
+
+fn personas_cmd() -> anyhow::Result<()> {
+    let env = GolemEnv::load()?;
+    let (all, warnings) = env.personas();
+    let default = env.find_persona(None).map(|p| p.id).unwrap_or_default();
+    for p in &all {
+        let tools = match &p.tools {
+            golem_app::persona::ToolSet::All(_) => "všechny nástroje".to_string(),
+            golem_app::persona::ToolSet::List(l) => l.join(", "),
+        };
+        println!(
+            "{}{} – {}{}\n    {}\n    profil {}, nástroje: {tools}",
+            p.id,
+            if p.id == default { " (výchozí)" } else { "" },
+            p.name,
+            p.policy_profile
+                .as_ref()
+                .map(|pp| format!(" · veřejná (policy {pp})"))
+                .unwrap_or_default(),
+            p.description,
+            p.profile(),
+        );
+    }
+    for w in warnings {
+        eprintln!("⚠ {w}");
+    }
+    Ok(())
 }
 
 async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
@@ -295,11 +961,17 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
     // Pokračování: relace určuje projekt i stabilní prefix (systémový prompt se nemění).
     let resumed =
         session::find_resumed(&store, cli.resume.as_deref(), cli.project.as_deref()).await?;
+    let persona = session::resolve_persona(&env, resumed.as_ref().map(|r| &r.0), cli.persona.as_deref())?;
+    let mut env = env.with_persona(persona);
     let project = match &resumed {
         Some((rec, _)) => PathBuf::from(&rec.project),
         None => session::project_dir(cli.project.as_deref())?,
     };
 
+    let mcp_warnings = env.connect_mcp(&project).await;
+    for w in &mcp_warnings {
+        eprintln!("⚠ {w}");
+    }
     let url = env.llm_url(cli.llm_url.as_deref());
     let llm = env.llm(&url, &[cli.profile.as_str()]).await?;
     let limits = env.context_limits(&llm).await;
@@ -311,11 +983,15 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         llm.clone(),
         Arc::new(TerminalApprover {
             interactive: std::io::stdin().is_terminal(),
+            prompt_lock: tokio::sync::Mutex::new(()),
         }),
         Some(event_store),
         bus.clone(),
         &limits,
     )?;
+    for w in &runtime.hooks.warnings {
+        eprintln!("⚠ {w}");
+    }
 
     let opened = session::open(
         &env,
@@ -370,7 +1046,7 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         parallel_readonly_tools: false,
         context: limits,
     };
-    let outcome = tokio::select! {
+    let mut outcome = tokio::select! {
         out = runtime.run(&mut session, &user, &cfg) => out,
         _ = tokio::signal::ctrl_c() => {
             // Zahození běhu zruší HTTP stream → llama-server přestane generovat.
@@ -379,6 +1055,47 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         }
     };
     let _ = printer.await;
+
+    // Režim plan: plán schválí uživatel v terminálu a provede se s novým režimem.
+    if golem_agent::plan::plan_ready(cfg.mode, &outcome) && !cli.json {
+        let choice = if std::io::stdin().is_terminal() {
+            eprint!(
+                "\nSchválit plán? [a] provést – úpravy bez ptaní (accept-edits) · [k] provést – \
+                 každou změnu potvrdím (ask) · [n] ne: "
+            );
+            let answer = tokio::task::spawn_blocking(|| {
+                let mut s = String::new();
+                std::io::stdin().read_line(&mut s).map(|_| s).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default();
+            golem_agent::plan::parse_choice(&answer)
+        } else {
+            None
+        };
+        match choice {
+            Some(new) => {
+                let name = golem_policy::mode_name(new);
+                eprintln!("✓ plán schválen · režim → {name}");
+                let cfg2 = golem_agent::RunConfig { mode: new, ..cfg.clone() };
+                let printer = spawn_printer(&bus, cli.thinking, cli.json);
+                let approved = golem_agent::plan::approved_message(name);
+                outcome = tokio::select! {
+                    out = runtime.run(&mut session, &approved, &cfg2) => out,
+                    _ = tokio::signal::ctrl_c() => {
+                        eprintln!("\n⏹ přerušeno uživatelem");
+                        std::process::exit(130);
+                    }
+                };
+                let _ = printer.await;
+            }
+            None => eprintln!(
+                "↪ plán neschválen; připomínky: golem -p \"…\" --resume {id} --mode plan · \
+                 provedení: golem -p \"Schvaluji plán, proveď ho.\" --resume {id} --mode accept-edits",
+                id = session.id
+            ),
+        }
+    }
 
     // Uložit relaci a její KV slot (pokračování přes --resume).
     match session::persist(llm.as_ref(), &store, &session, &mut record, true).await? {
@@ -502,6 +1219,7 @@ async fn main() -> anyhow::Result<()> {
                 repeat,
                 eval_mode,
                 variant,
+                auto_approve,
                 calibrate_judge,
             }),
         ) => {
@@ -522,6 +1240,7 @@ async fn main() -> anyhow::Result<()> {
                 mode: eval_mode.clone(),
                 variant: variant.clone(),
                 llm_url: cli.llm_url.clone(),
+                auto_approve: *auto_approve,
             };
             if !eval::run_eval(&env, &opts).await? {
                 std::process::exit(1);
@@ -531,6 +1250,68 @@ async fn main() -> anyhow::Result<()> {
             println!("[F2] workflow {workflow} zatím není implementován")
         }
         (None, Some(Command::Status)) => status(&cli).await?,
+        (None, Some(Command::Hooks { action })) => hooks_cmd(&cli, action.as_ref())?,
+        (None, Some(Command::Mcp { action })) => mcp_cmd(&cli, action.as_ref()).await?,
+        (
+            None,
+            Some(Command::Rewind {
+                turns,
+                session,
+                files_only,
+                chat_only,
+            }),
+        ) => rewind_cmd(&cli, *turns, session, *files_only, *chat_only).await?,
+        (None, Some(Command::Cron { action })) => cron_cmd(&cli, action.as_ref()).await?,
+        (None, Some(Command::Workflow { action })) => workflow::cmd(&cli, action.as_ref()).await?,
+        (None, Some(Command::Telegram { action })) => telegram::cmd(action.as_ref()).await?,
+        (None, Some(Command::Personas)) => personas_cmd()?,
+        (None, Some(Command::Monitor(args))) => monitor::cmd(args).await?,
+        (None, Some(Command::Backup { action })) => {
+            if !backup::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Kv { action })) => {
+            if !kv::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Notify { what })) => {
+            if what != "test" {
+                anyhow::bail!("neznámý příkaz „{what}“ – zkus: golem notify test");
+            }
+            match golem_app::notify::toast_now("Zkušební notifikace", "Takhle GOLEM dá vědět, že je něco hotové.", true).await {
+                Ok(()) => println!("✓ Notifikace odeslána – měla by se ukázat vpravo dole (Windows ji může skrýt v režimu Nerušit)."),
+                Err(e) => {
+                    eprintln!("✗ Notifikace selhala: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        (None, Some(Command::Update { action })) => {
+            if !update::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Connect(args))) => {
+            if !connect::cmd(args).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Sessions)) => {
+            let env = GolemEnv::load()?;
+            let store = SqliteStore::open(env.data_dir().join("golem.db")).await?;
+            let project = session::project_dir(cli.project.as_deref())?;
+            println!("{}", session::sessions_tree(&store, &project, None).await?);
+        }
+        (
+            None,
+            Some(Command::Branch {
+                turns,
+                session,
+                files,
+            }),
+        ) => branch_cmd(&cli, *turns, session, *files).await?,
         (None, None) => {
             if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
                 anyhow::bail!(
@@ -540,6 +1321,7 @@ async fn main() -> anyhow::Result<()> {
             tui::run(tui::TuiOptions {
                 project: cli.project.clone(),
                 resume: cli.resume.clone(),
+                persona: cli.persona.clone(),
                 mode: cli.mode.permission(),
                 profile: cli.profile.clone(),
                 max_turns: cli.max_turns,

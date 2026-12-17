@@ -141,6 +141,9 @@ pub fn build_body(
     if let Some(max) = profile.max_tokens {
         body["max_tokens"] = json!(max);
     }
+    if !profile.stop.is_empty() {
+        body["stop"] = json!(profile.stop);
+    }
     if !profile.chat_template_kwargs.is_empty() {
         body["chat_template_kwargs"] = Value::Object(profile.chat_template_kwargs.clone());
     }
@@ -749,8 +752,18 @@ mod tests {
             build_body(&req, &profiles["voice"], None).unwrap()["max_tokens"],
             json!(300)
         );
-        for name in ["think", "think-deep", "fast", "precise", "voice"] {
+        for name in ["think", "think-deep", "fast", "precise", "summary", "voice"] {
             assert!(profiles.contains_key(name), "chybí profil {name}");
         }
+        // shrnutí: stop na začátku volání nástroje; běžný profil stop neposílá
+        let summary = build_body(&req, &profiles["summary"], None).unwrap();
+        assert_eq!(summary["stop"], json!(["<tool_call>", "<function="]));
+        assert_eq!(
+            summary["chat_template_kwargs"]["enable_thinking"],
+            json!(false)
+        );
+        let think = build_body(&req, &profiles["think"], None).unwrap();
+        assert!(think.get("stop").is_none());
+        assert!((think["min_p"].as_f64().unwrap() - 0.05).abs() < 1e-6);
     }
 }

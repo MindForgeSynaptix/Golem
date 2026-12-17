@@ -2,6 +2,8 @@
 //! velké úlohy dostávají exkluzivní lease, interaktivní mají přednost, lease má timeout.
 //! F4: uspání/obnova hlavního LLM (KV sloty), NVML telemetrie, priority ve frontě.
 
+pub mod telemetry;
+
 use std::sync::Arc;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 

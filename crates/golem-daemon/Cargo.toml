@@ -24,6 +24,7 @@ clap.workspace = true
 chrono.workspace = true
 reqwest.workspace = true
 golem-tools.workspace = true
+golem-app.workspace = true
 
 [dev-dependencies]
 golem-store.workspace = true

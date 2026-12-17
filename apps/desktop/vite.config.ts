@@ -1,0 +1,36 @@
+import { defineConfig, type Plugin } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Jen vývoj v prohlížeči: spojení s démonem stejně jako v Tauri (token ze souboru GOLEMu),
+// aby se token nemusel kopírovat do adresy. Server poslouchá jen na 127.0.0.1.
+function golemConnection(): Plugin {
+  return {
+    name: "golem-connection",
+    configureServer(server) {
+      server.middlewares.use("/__golem/connection", (_req, res) => {
+        const home = process.env.GOLEM_HOME ?? resolve(__dirname, "../..");
+        let token = "";
+        try {
+          token = readFileSync(resolve(home, "data/auth.token"), "utf8").trim();
+        } catch {
+          /* démon ještě token nevytvořil */
+        }
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        res.end(JSON.stringify({ url: "ws://127.0.0.1:7700/ws", token }));
+      });
+    },
+  };
+}
+
+// Tauri očekává pevný port a nesmí se přepnout na jiný.
+export default defineConfig({
+  plugins: [react(), tailwindcss(), golemConnection()],
+  clearScreen: false,
+  // src-tauri (hlavně target/) nehlídat – build Rustu by vývojový server shodil
+  server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**"] } },
+  build: { target: "es2022", outDir: "dist" },
+});

@@ -12,3 +12,13 @@ repository.workspace = true
 golem-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+golem-tools.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+rmcp = { version = "3.14", default-features = false, features = ["client", "server", "transport-child-process", "transport-io"] }
+process-wrap = { version = "11", features = ["tokio1"] }
+futures.workspace = true
+
+[dev-dependencies]
+rmcp = { version = "3.14", default-features = false, features = ["client", "server", "transport-async-rw"] }

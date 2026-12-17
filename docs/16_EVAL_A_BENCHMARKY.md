@@ -91,6 +91,25 @@ prohlížečem, `memory_cited` nebo `sessions` runner **přeskočí s důvodem**
 Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
 coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).
 
+**Srovnání s Hermesem (F2, 16. 12. 2026):** akceptace F2 chce coding/agentic ≥ baseline Hermesu
+se stejným modelem. Rodiny `coding-new` (3 úlohy) a `agentic` (3 úlohy v git repozitáři: najdi,
+oprav, otestuj, commitni) přibyly; úloha může mít `setup` – příkazy v pracovní složce po zkopírování
+fixture (git init + počáteční commit), verifikátor `verifiers/check_git_commit.py` kontroluje
+commit s předponou, nezměněné chráněné soubory a čistý strom.
+- `golem eval --family X --auto-approve`: neinteraktivní běh jinak zamítá vše, na co se policy
+  ptá (např. `git commit`, `python skript.py`); pro srovnání s harnessem, který běžné příkazy
+  spouští sám, runner schválí dotazy do středního rizika. Vysoké riziko (destruktivní příkazy,
+  zápis mimo projekt) a `deny` pravidla platí dál. Report to uvádí v hlavičce.
+- `python scripts/bench_hermes.py [--family …] [--repeat N]`: stejné úlohy, fixtures, setup,
+  prompt i verifikátor pro Hermes Agent (`hermes chat --oneshot`, stream-json) proti stejnému
+  llama-serveru; izolovaně od uživatelova nastavení (`--safe-mode`,
+  `--source tool`, nástroje `terminal,file`, `--reasoning high` jako profil think). Před během
+  ověří přes `/props`, že server má načtený stejný model jako `golem eval` (`--expect-model`),
+  a odmítne běžet, když je v paměti druhý model (Local AI na :8080/:8081); po dobu běhu drží
+  :8081 zástupným socketem, protože autostart plugin v bráně Hermesu by Local AI jinak otevřel. Výsledky
+  v `data/eval/hermes/<čas>/`.
+- Výsledek akceptace: [F2-akceptace](../eval/reports/F2-akceptace.md).
+
 ## 5. Statistika
 
 - Každá úloha ≥ 3 opakování u stochastických profilů; skóre = průměr, rozptyl, CI (bootstrap).

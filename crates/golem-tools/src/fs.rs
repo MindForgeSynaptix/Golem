@@ -18,6 +18,9 @@ use crate::{
 
 const MAX_READ_LINES: usize = 2000;
 const MAX_LINE_CHARS: usize = 2000;
+/// `read` bez `limit` u velkého souboru ukáže jen začátek (malý model jinak zaplní kontext).
+const READ_CAP_LINES: usize = 300;
+const READ_CAP_BYTES: usize = 16 * 1024;
 /// Kolik znaků obsahu se vrátí při auto-obnově (soubor neviděný / změněný).
 const RECOVERY_CHARS: usize = 12_000;
 
@@ -115,7 +118,7 @@ impl ReadTool {
                 "properties": {
                     "path": {"type": "string", "description": "cesta k souboru nebo složce"},
                     "offset": {"type": "integer", "description": "první řádek (od 1)", "minimum": 1},
-                    "limit": {"type": "integer", "description": "max. počet řádků (výchozí 2000)", "minimum": 1}
+                    "limit": {"type": "integer", "description": "max. počet řádků (bez limitu u velkého souboru prvních 300)", "minimum": 1}
                 },
                 "required": ["path"]
             }),
@@ -196,15 +199,41 @@ impl Tool for ReadTool {
             ));
         }
         let offset = a.offset.unwrap_or(1);
-        let limit = a.limit.unwrap_or(MAX_READ_LINES).min(MAX_READ_LINES);
+        // velký soubor bez limitu: jen začátek + nápověda (grep, pak cílené čtení)
+        let capped = a.limit.is_none()
+            && (text.len() > READ_CAP_BYTES || text.lines().count() > READ_CAP_LINES);
+        let limit = match a.limit {
+            Some(l) => l.min(MAX_READ_LINES),
+            None if capped => {
+                let mut bytes = 0;
+                text.lines()
+                    .skip(offset.saturating_sub(1))
+                    .take(READ_CAP_LINES)
+                    .take_while(|l| {
+                        bytes += l.len() + 1;
+                        bytes <= READ_CAP_BYTES
+                    })
+                    .count()
+                    .max(1)
+            }
+            None => MAX_READ_LINES,
+        };
         let (listing, total) = numbered(&text, offset, limit);
         let shown_end = (offset.saturating_sub(1) + limit).min(total);
         let mut out = listing;
         if shown_end < total {
-            out.push_str(&format!(
-                "… soubor má {total} řádků; pokračuj read s offset={}\n",
-                shown_end + 1
-            ));
+            if capped {
+                out.push_str(&format!(
+                    "… soubor má {total} řádků, zobrazeny {offset}–{shown_end}. Najdi místo přes grep \
+                     a čti cíleně (offset, limit ≤ 300); další část: read s offset={}\n",
+                    shown_end + 1
+                ));
+            } else {
+                out.push_str(&format!(
+                    "… soubor má {total} řádků; pokračuj read s offset={}\n",
+                    shown_end + 1
+                ));
+            }
         }
         Ok(ToolOutput::text(true, out))
     }
@@ -263,11 +292,27 @@ impl Tool for WriteTool {
         args: serde_json::Value,
         ctx: &mut ToolContext,
     ) -> Result<ToolOutput, ToolError> {
-        let a: WriteArgs = parse_args(args)?;
+        let mut a: WriteArgs = parse_args(args)?;
         let path = ctx.resolve(&a.path);
         let shown = ctx.display(&path);
         if path.is_dir() {
             return Err(ToolError::Failed(format!("{shown} je složka")));
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_string();
+        let mut notes: Vec<&str> = Vec::new();
+        if let Some(u) = crate::fuzzy::unescape_flat(&a.content, &ext) {
+            a.content = u;
+            notes.push("obsah přišel jako jeden řádek s doslovnými \\n – převedl jsem je na skutečné řádky");
+        }
+        if crate::fuzzy::looks_numbered(&a.content)
+            && let Some(s) = crate::fuzzy::strip_gutter(&a.content)
+        {
+            a.content = s;
+            notes.push("obsah měl čísla řádků z výstupu read – odstranil jsem je");
         }
         let existing = std::fs::read(&path).ok();
         let mode = a.mode.unwrap_or(if existing.is_some() {
@@ -302,16 +347,36 @@ impl Tool for WriteTool {
                         ));
                     }
                 }
-                a.content.into_bytes()
+                if let Some(line) =
+                    crate::fuzzy::placeholder_line(&a.content, &String::from_utf8_lossy(old))
+                {
+                    return Err(ToolError::Failed(format!(
+                        "Nic jsem nezapsal: nový obsah {shown} obsahuje zkratku „{line}“ – přepis by \
+                         smazal zbytek souboru. Pošli celý obsah, nebo změň jen potřebnou část přes edit."
+                    )));
+                }
+                a.content.clone().into_bytes()
             }
             (WriteMode::Append, Some(old)) => {
                 let mut b = old.clone();
                 b.extend_from_slice(a.content.as_bytes());
                 b
             }
-            (_, None) => a.content.into_bytes(),
+            (_, None) => a.content.clone().into_bytes(),
         };
+        let was_valid = existing.as_ref().is_none_or(|old| {
+            crate::fuzzy::check_structured(&path, &String::from_utf8_lossy(old)).is_ok()
+        });
+        if was_valid
+            && let Err(e) =
+                crate::fuzzy::check_structured(&path, &String::from_utf8_lossy(&final_bytes))
+        {
+            return Err(ToolError::Failed(format!(
+                "Nic jsem nezapsal: {shown} by byl neplatný ({e}). Oprav obsah a zapiš znovu."
+            )));
+        }
 
+        ctx.before_modify(&path)?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| ToolError::Failed(format!("{shown}: {e}")))?;
@@ -320,19 +385,38 @@ impl Tool for WriteTool {
             .map_err(|e| ToolError::Failed(format!("{shown}: {e}")))?;
         ctx.seen_file_hashes
             .insert(path.clone(), content_hash(&final_bytes));
-        let lines = String::from_utf8_lossy(&final_bytes).lines().count();
+        let new_text = String::from_utf8_lossy(&final_bytes);
+        let lines = new_text.lines().count();
         let verb = match (mode, existing.is_some()) {
             (WriteMode::Append, _) => "Připojeno do",
             (_, true) => "Přepsán",
             (_, false) => "Vytvořen",
         };
-        Ok(ToolOutput::text(
-            true,
-            format!(
-                "{verb} {shown} ({lines} řádků, {} bajtů).",
-                final_bytes.len()
-            ),
-        ))
+        let mut change = String::new();
+        if let (WriteMode::Overwrite, Some(old)) = (mode, &existing) {
+            let old = String::from_utf8_lossy(old);
+            let diff = similar::TextDiff::from_lines(old.as_ref(), new_text.as_ref());
+            let (mut plus, mut minus) = (0, 0);
+            for c in diff.iter_all_changes() {
+                match c.tag() {
+                    similar::ChangeTag::Insert => plus += 1,
+                    similar::ChangeTag::Delete => minus += 1,
+                    similar::ChangeTag::Equal => {}
+                }
+            }
+            change = format!("; +{plus} −{minus} řádků oproti předchozí verzi");
+            if ctx.checkpoints.is_some() {
+                change.push_str(", ta je v checkpointu");
+            }
+        }
+        let mut text = format!(
+            "{verb} {shown} ({lines} řádků, {} bajtů{change}).",
+            final_bytes.len()
+        );
+        for n in notes {
+            text.push_str(&format!("\nPozn.: {n}."));
+        }
+        Ok(ToolOutput::text(true, text))
     }
 }
 
@@ -391,11 +475,17 @@ fn near_matches(content: &str, old: &str) -> String {
         .take(5)
         .map(|(i, l)| format!("{:>5}\t{l}", i + 1))
         .collect();
-    if hits.is_empty() {
-        String::new()
-    } else {
-        format!("\nPodobné řádky v souboru:\n{}", hits.join("\n"))
+    let mut out = String::new();
+    if let Some((from, to, ratio)) = crate::fuzzy::closest(content, old) {
+        let (listing, _) = numbered(content, from, (to + 1 - from).min(40));
+        out.push_str(&format!(
+            "\nNejpodobnější místo (řádky {from}–{to}, shoda {:.0} %):\n{listing}",
+            ratio * 100.0
+        ));
+    } else if !hits.is_empty() {
+        out.push_str(&format!("\nPodobné řádky v souboru:\n{}", hits.join("\n")));
     }
+    out
 }
 
 fn short_diff(old: &str, new: &str, name: &str) -> String {
@@ -458,21 +548,63 @@ impl Tool for EditTool {
 
         // Model píše \n; soubor z Windows může mít \r\n.
         let crlf = content.contains("\r\n");
-        let (old, new) = if crlf && !content.contains(&a.old_text) && !a.old_text.contains("\r\n") {
-            (
-                a.old_text.replace('\n', "\r\n"),
-                a.new_text.replace('\n', "\r\n"),
-            )
-        } else {
-            (a.old_text.clone(), a.new_text.clone())
+        let pair = |o: &str, n: &str| {
+            if crlf && !content.contains(o) && !o.contains("\r\n") {
+                (o.replace('\n', "\r\n"), n.replace('\n', "\r\n"))
+            } else {
+                (o.to_string(), n.to_string())
+            }
         };
-
-        let count = content.matches(&old).count();
-        if count == 0 {
+        let (mut src_old, mut src_new) = (a.old_text.clone(), a.new_text.clone());
+        let (mut old, mut new) = pair(&src_old, &src_new);
+        let mut count = content.matches(&old).count();
+        let mut notes: Vec<String> = Vec::new();
+        // čísla řádků zkopírovaná z výstupu read
+        if count == 0
+            && let Some(o) = crate::fuzzy::strip_gutter(&src_old)
+        {
+            src_new = crate::fuzzy::strip_gutter(&src_new).unwrap_or(src_new);
+            src_old = o;
+            (old, new) = pair(&src_old, &src_new);
+            count = content.matches(&old).count();
+            notes.push("z old_text/new_text jsem odstranil čísla řádků z read".into());
+        }
+        let mut fuzzy_match = None;
+        if count == 0 && !a.replace_all {
+            match crate::fuzzy::find(&content, &src_old) {
+                crate::fuzzy::Found::One(m) => {
+                    notes.push(format!(
+                        "old_text přesně nesouhlasil – použita tolerantní shoda ({}); zkontroluj diff",
+                        m.strategy
+                    ));
+                    fuzzy_match = Some(m);
+                }
+                crate::fuzzy::Found::Ambiguous { strategy, count } => {
+                    return Err(ToolError::Failed(format!(
+                        "old_text v {shown} přesně není a přibližně ({strategy}) sedí na {count} \
+                         místech – přidej okolní řádky, aby byl jednoznačný. Nic jsem nezměnil."
+                    )));
+                }
+                crate::fuzzy::Found::None => {}
+            }
+        }
+        if count == 0 && fuzzy_match.is_none() {
+            // úprava už byla provedena (model ji opakuje)
+            let new_lf = src_new.replace("\r\n", "\n");
+            let probe = new_lf.trim();
+            if probe.len() >= 3
+                && !src_old.contains(probe)
+                && content.replace("\r\n", "\n").contains(probe)
+            {
+                return Err(ToolError::Failed(format!(
+                    "Nic jsem neměnil: new_text už v {shown} je, úprava byla zřejmě provedena dřív. \
+                     Neopakuj ji a pokračuj dalším krokem."
+                )));
+            }
             return Err(ToolError::Failed(format!(
-                "old_text v {shown} nenalezen. Musí přesně odpovídat souboru včetně mezer a odsazení \
-                 (bez čísel řádků z read).{}",
-                near_matches(&content, &a.old_text)
+                "old_text v {shown} nenalezen ani přibližně. Musí odpovídat souboru (bez čísel řádků \
+                 z read); zkopíruj ho z aktuálního obsahu níže a pošli 1–5 řádků.{}",
+                near_matches(&content, &src_old)
             )));
         }
         if count > 1 && !a.replace_all {
@@ -480,24 +612,38 @@ impl Tool for EditTool {
                 "old_text je v {shown} {count}× – přidej okolní řádky, aby byl jednoznačný, nebo nastav replace_all=true"
             )));
         }
-        let updated = if a.replace_all {
+        let updated = if let Some(m) = &fuzzy_match {
+            let mut s = content.clone();
+            s.replace_range(m.start..m.end, &crate::fuzzy::adapt_new(&src_new, m, crlf));
+            s
+        } else if a.replace_all {
             content.replace(&old, &new)
         } else {
             content.replacen(&old, &new, 1)
         };
+        if crate::fuzzy::check_structured(&path, &content).is_ok()
+            && let Err(e) = crate::fuzzy::check_structured(&path, &updated)
+        {
+            return Err(ToolError::Failed(format!(
+                "Nic jsem nezměnil: po úpravě by {shown} byl neplatný ({e}). Oprav new_text."
+            )));
+        }
+        ctx.before_modify(&path)?;
         std::fs::write(&path, updated.as_bytes())
             .map_err(|e| ToolError::Failed(format!("{shown}: {e}")))?;
         ctx.seen_file_hashes
             .insert(path.clone(), content_hash(updated.as_bytes()));
-        Ok(ToolOutput::text(
-            true,
-            format!(
-                "Upraven {shown} ({} náhrad{}).\n{}",
-                if a.replace_all { count } else { 1 },
-                if a.replace_all && count > 1 { "y" } else { "a" },
-                short_diff(&content, &updated, &shown)
-            ),
-        ))
+        let mut text = format!(
+            "Upraven {shown} ({} náhrad{}).",
+            if a.replace_all { count } else { 1 },
+            if a.replace_all && count > 1 { "y" } else { "a" },
+        );
+        for n in notes {
+            text.push_str(&format!("\nPozn.: {n}."));
+        }
+        text.push('\n');
+        text.push_str(&short_diff(&content, &updated, &shown));
+        Ok(ToolOutput::text(true, text))
     }
 }
 
@@ -671,6 +817,177 @@ mod tests {
         assert!(out.contains("offset=7"), "{out}");
         let out = call(&r, &mut ctx, json!({"path": "."})).await.unwrap();
         assert!(out.contains("long.txt") && out.contains("sub/"), "{out}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Tolerantní edit (odsazení, čísla řádků), „už provedeno“, nápověda nejbližšího místa.
+    #[tokio::test]
+    async fn edit_tolerates_small_model_mistakes() {
+        let (mut ctx, dir) = temp_ctx("fuzzyedit");
+        let src = "class A:\n    def total(self, xs):\n        return sum(xs)\n";
+        std::fs::write(dir.join("a.py"), src).unwrap();
+        let (r, e) = (ReadTool::new(), EditTool::new());
+        call(&r, &mut ctx, json!({"path": "a.py"})).await.unwrap();
+        // bez odsazení → shoda „bez odsazení“, new_text přeodsazený
+        let out = call(
+            &e,
+            &mut ctx,
+            json!({"path": "a.py",
+            "old_text": "def total(self, xs):\n    return sum(xs)",
+            "new_text": "def total(self, xs):\n    return sum(xs) + 1"}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("tolerantní shoda (bez odsazení)"), "{out}");
+        let now = std::fs::read_to_string(dir.join("a.py")).unwrap();
+        assert_eq!(
+            now,
+            "class A:\n    def total(self, xs):\n        return sum(xs) + 1\n"
+        );
+        // stejná úprava znovu → „už provedeno“, soubor beze změny
+        let err = call(
+            &e,
+            &mut ctx,
+            json!({"path": "a.py",
+            "old_text": "return sum(xs)\n", "new_text": "return sum(xs) + 1\n"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("už v a.py je"), "{err}");
+        // čísla řádků z read
+        let out = call(&e, &mut ctx, json!({"path": "a.py",
+            "old_text": "3\t        return sum(xs) + 1", "new_text": "3\t        return sum(xs) + 2"}))
+        .await
+        .unwrap();
+        assert!(out.contains("čísla řádků"), "{out}");
+        assert!(
+            std::fs::read_to_string(dir.join("a.py"))
+                .unwrap()
+                .contains("sum(xs) + 2")
+        );
+        // nic podobného → nápověda s nejbližším místem
+        let err = call(
+            &e,
+            &mut ctx,
+            json!({"path": "a.py",
+            "old_text": "def total(self, items):\n    return sum(items) * 3", "new_text": "x"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("Nejpodobnější místo (řádky 2–3"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Zápis: neplatný JSON/TOML se odmítne, zkratka „… zbytek“ při přepisu taky, dvojí escapování
+    /// a čísla řádků se opraví.
+    #[tokio::test]
+    async fn write_guards_against_broken_content() {
+        let (mut ctx, dir) = temp_ctx("writeguard");
+        let (w, r) = (WriteTool::new(), ReadTool::new());
+        let err = call(
+            &w,
+            &mut ctx,
+            json!({"path": "c.json", "content": "{\"a\": 1,}"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("neplatný JSON") && !dir.join("c.json").exists(),
+            "{err}"
+        );
+        call(
+            &w,
+            &mut ctx,
+            json!({"path": "c.toml", "content": "a = 1\n"}),
+        )
+        .await
+        .unwrap();
+        let err = call(
+            &w,
+            &mut ctx,
+            json!({"path": "c.toml", "content": "a = [1\n"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("neplatný TOML"), "{err}");
+
+        let body: String = (0..20)
+            .map(|i| format!("def f{i}():\n    return {i}\n"))
+            .collect();
+        std::fs::write(dir.join("m.py"), &body).unwrap();
+        call(&r, &mut ctx, json!({"path": "m.py"})).await.unwrap();
+        let err = call(
+            &w,
+            &mut ctx,
+            json!({"path": "m.py",
+            "content": "def f0():\n    return 100\n# ... rest of the code unchanged\n"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.contains("zkratku") && std::fs::read_to_string(dir.join("m.py")).unwrap() == body,
+            "{err}"
+        );
+        let out = call(
+            &w,
+            &mut ctx,
+            json!({"path": "m.py", "content": "def f0():\n    return 0\n"}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("+0 −38 řádků"), "{out}");
+
+        let flat =
+            "import sys\\n\\ndef main():\\n    print(sys.argv)\\n    return 0\\n\\n".repeat(4);
+        let out = call(&w, &mut ctx, json!({"path": "flat.py", "content": flat}))
+            .await
+            .unwrap();
+        assert!(out.contains("doslovnými"), "{out}");
+        assert!(
+            std::fs::read_to_string(dir.join("flat.py"))
+                .unwrap()
+                .starts_with("import sys\n\ndef main():\n")
+        );
+        let out = call(
+            &w,
+            &mut ctx,
+            json!({"path": "n.py",
+            "content": "1\timport os\n2\t\n3\tprint(os.name)\n4\tprint(1)\n"}),
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("čísla řádků"), "{out}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("n.py")).unwrap(),
+            "import os\n\nprint(os.name)\nprint(1)\n"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Velký soubor bez limitu: jen začátek a nápověda; s limitem jako dřív.
+    #[tokio::test]
+    async fn read_caps_large_file_without_limit() {
+        let (mut ctx, dir) = temp_ctx("readcap");
+        let body: String = (1..=1000).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("big.txt"), body).unwrap();
+        let r = ReadTool::new();
+        let out = call(&r, &mut ctx, json!({"path": "big.txt"}))
+            .await
+            .unwrap();
+        assert!(
+            out.contains("line 300\n") && !out.contains("line 301\n"),
+            "{}",
+            &out[out.len() - 200..]
+        );
+        assert!(
+            out.contains("zobrazeny 1–300") && out.contains("offset=301"),
+            "{}",
+            &out[out.len() - 200..]
+        );
+        let out = call(&r, &mut ctx, json!({"path": "big.txt", "limit": 600}))
+            .await
+            .unwrap();
+        assert!(out.contains("line 600\n") && out.contains("offset=601"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

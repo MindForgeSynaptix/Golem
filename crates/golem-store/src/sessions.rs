@@ -20,6 +20,21 @@ pub struct SessionRecord {
     pub kv_slot_file: Option<String>,
     pub compactions: u32,
     pub state: serde_json::Value,
+    /// Větev: relace, ze které vznikla, a počet tahů rodiče, které převzala.
+    pub parent_id: Option<String>,
+    pub branch_turn: Option<u32>,
+}
+
+/// Řádek výpisu relací projektu.
+#[derive(Debug, Clone, Default)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: Option<String>,
+    pub updated_at: String,
+    pub parent_id: Option<String>,
+    pub branch_turn: Option<u32>,
+    /// Počet tahů (zpráv uživatele).
+    pub user_messages: u32,
 }
 
 fn backend(e: impl std::fmt::Display) -> StoreError {
@@ -49,8 +64,8 @@ impl SqliteStore {
         let mut tx = self.pool().begin().await.map_err(backend)?;
         let ts = now();
         sqlx::query(
-            "INSERT INTO sessions (id, project, title, created_at, updated_at, status, kv_slot_file, compactions, state)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO sessions (id, project, title, created_at, updated_at, status, kv_slot_file, compactions, state, parent_session_id, branch_turn)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at,
                status = excluded.status, kv_slot_file = excluded.kv_slot_file,
                compactions = excluded.compactions, state = excluded.state",
@@ -64,6 +79,8 @@ impl SqliteStore {
         .bind(rec.kv_slot_file.as_deref())
         .bind(rec.compactions as i64)
         .bind(rec.state.to_string())
+        .bind(rec.parent_id.as_deref())
+        .bind(rec.branch_turn.map(|t| t as i64))
         .execute(&mut *tx)
         .await
         .map_err(backend)?;
@@ -93,7 +110,8 @@ impl SqliteStore {
         id: &str,
     ) -> Result<Option<(SessionRecord, Vec<Message>)>, StoreError> {
         let Some(row) = sqlx::query(
-            "SELECT id, project, title, created_at, updated_at, status, kv_slot_file, compactions, state
+            "SELECT id, project, title, created_at, updated_at, status, kv_slot_file, compactions, state,
+                    parent_session_id, branch_turn
              FROM sessions WHERE id = ?",
         )
         .bind(id)
@@ -114,6 +132,8 @@ impl SqliteStore {
             kv_slot_file: row.get("kv_slot_file"),
             compactions: row.get::<i64, _>("compactions") as u32,
             state: serde_json::from_str(&state).unwrap_or_default(),
+            parent_id: row.get("parent_session_id"),
+            branch_turn: row.get::<Option<i64>, _>("branch_turn").map(|t| t as u32),
         };
         let rows = sqlx::query("SELECT message FROM messages WHERE session_id = ? ORDER BY idx")
             .bind(id)
@@ -127,6 +147,96 @@ impl SqliteStore {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Some((rec, messages)))
+    }
+
+    /// Relace projektu od nejnovější (nejvýš `limit`).
+    pub async fn list_sessions(
+        &self,
+        project: &str,
+        limit: u32,
+    ) -> Result<Vec<SessionSummary>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT s.id, s.title, s.updated_at, s.parent_session_id, s.branch_turn,
+                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'user') AS users
+             FROM sessions s WHERE s.project = ? ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+        )
+        .bind(project)
+        .bind(limit as i64)
+        .fetch_all(self.pool())
+        .await
+        .map_err(backend)?;
+        Ok(rows
+            .iter()
+            .map(|r| SessionSummary {
+                id: r.get("id"),
+                title: r.get("title"),
+                updated_at: r.get("updated_at"),
+                parent_id: r.get("parent_session_id"),
+                branch_turn: r.get::<Option<i64>, _>("branch_turn").map(|t| t as u32),
+                user_messages: r.get::<i64, _>("users") as u32,
+            })
+            .collect())
+    }
+
+    /// Projekty s uloženými relacemi: (cesta, počet relací, poslední změna), nejnovější nahoře.
+    pub async fn list_projects(&self) -> Result<Vec<(String, u32, String)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT project, COUNT(*) AS n, MAX(updated_at) AS last FROM sessions
+             GROUP BY project ORDER BY last DESC",
+        )
+        .fetch_all(self.pool())
+        .await
+        .map_err(backend)?;
+        Ok(rows
+            .iter()
+            .map(|r| {
+                (
+                    r.get("project"),
+                    r.get::<i64, _>("n") as u32,
+                    r.get::<String, _>("last"),
+                )
+            })
+            .collect())
+    }
+
+    /// Relace podle id nebo jednoznačného začátku id (pro přepínání větví).
+    pub async fn resolve_session_id(&self, prefix: &str) -> Result<Option<String>, StoreError> {
+        let prefix = prefix.trim().replace(['%', '_'], "");
+        if prefix.len() < 4 {
+            return Ok(None);
+        }
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sessions WHERE id LIKE ? LIMIT 2")
+            .bind(format!("{prefix}%"))
+            .fetch_all(self.pool())
+            .await
+            .map_err(backend)?;
+        Ok(if ids.len() == 1 { ids.into_iter().next() } else { None })
+    }
+
+    /// Relace s uloženým KV slotem: (soubor, id relace, název).
+    pub async fn kv_slot_refs(&self) -> Result<Vec<(String, String, Option<String>)>, StoreError> {
+        let rows = sqlx::query("SELECT kv_slot_file, id, title FROM sessions WHERE kv_slot_file IS NOT NULL")
+            .fetch_all(self.pool())
+            .await
+            .map_err(backend)?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("kv_slot_file"), r.get("id"), r.get("title")))
+            .collect())
+    }
+
+    /// Zapomene smazané KV sloty (`--resume` pak přepočítá historii bez varování).
+    pub async fn clear_kv_slots(&self, files: &[String]) -> Result<u64, StoreError> {
+        let mut n = 0;
+        for f in files {
+            n += sqlx::query("UPDATE sessions SET kv_slot_file = NULL WHERE kv_slot_file = ?")
+                .bind(f)
+                .execute(self.pool())
+                .await
+                .map_err(backend)?
+                .rows_affected();
+        }
+        Ok(n)
     }
 
     /// Poslední relace projektu (pro `--resume last`).
@@ -209,5 +319,39 @@ mod tests {
         );
         assert_eq!(store.latest_session_id("C:/jiny").await.unwrap(), None);
         assert!(store.load_session("nic").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn branches_are_listed_with_parent() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let parent = SessionRecord {
+            id: "01PARENT".into(),
+            project: "C:/p".into(),
+            title: Some("rodič".into()),
+            ..Default::default()
+        };
+        let msgs = vec![text(Role::System, "s"), text(Role::User, "a"), text(Role::User, "b")];
+        store.save_session(&parent, &msgs).await.unwrap();
+        let branch = SessionRecord {
+            id: "01BRANCH".into(),
+            project: "C:/p".into(),
+            parent_id: Some("01PARENT".into()),
+            branch_turn: Some(1),
+            ..Default::default()
+        };
+        store.save_session(&branch, &msgs[..2]).await.unwrap();
+        let (rec, m) = store.load_session("01BRANCH").await.unwrap().unwrap();
+        assert_eq!(rec.parent_id.as_deref(), Some("01PARENT"));
+        assert_eq!(rec.branch_turn, Some(1));
+        assert_eq!(m.len(), 2);
+        let list = store.list_sessions("C:/p", 10).await.unwrap();
+        assert_eq!(list.len(), 2);
+        let b = list.iter().find(|s| s.id == "01BRANCH").unwrap();
+        assert_eq!((b.user_messages, b.parent_id.as_deref()), (1, Some("01PARENT")));
+        assert_eq!(list.iter().find(|s| s.id == "01PARENT").unwrap().user_messages, 2);
+        assert_eq!(store.resolve_session_id("01BR").await.unwrap().as_deref(), Some("01BRANCH"));
+        assert_eq!(store.resolve_session_id("01BRANCH").await.unwrap().as_deref(), Some("01BRANCH"));
+        assert_eq!(store.resolve_session_id("01B").await.unwrap(), None, "krátké");
+        assert_eq!(store.resolve_session_id("%").await.unwrap(), None);
     }
 }

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "golem-desktop-ui",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["apps/desktop/node_modules/vite/bin/vite.js", "apps/desktop"],
+      "port": 1420
+    }
+  ]
+}
