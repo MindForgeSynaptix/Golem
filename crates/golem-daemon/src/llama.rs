@@ -246,8 +246,109 @@ pub fn build(
     })
 }
 
+/// Pomocný server z `[llm.<section>]` (`embed`, `rerank`): `None` = vypnutý. Argumenty jdou
+/// z `args` beze změny (malé modely, bez autodetekce voleb); model musí existovat.
+pub fn build_aux(cfg: &Value, root: &Path, section: &str) -> Result<Option<LlamaCommand>, String> {
+    let Some(m) = cfg.get("llm").and_then(|l| l.get(section)) else {
+        return Ok(None);
+    };
+    if !get(m, "enabled").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(None);
+    }
+    let dir = cfg
+        .get("paths")
+        .and_then(|p| p.get("llamacpp_dir"))
+        .and_then(Value::as_str)
+        .ok_or("chybí [paths] llamacpp_dir")?;
+    let exe = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    let model = resolve(
+        root,
+        get(m, "model")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("[llm.{section}] chybí model"))?,
+    );
+    if !model.exists() {
+        return Err(format!(
+            "[llm.{section}] model nenalezen: {}",
+            model.display()
+        ));
+    }
+    let host = get(m, "host")
+        .and_then(Value::as_str)
+        .unwrap_or("127.0.0.1")
+        .to_string();
+    let port = get(m, "port")
+        .and_then(Value::as_integer)
+        .ok_or_else(|| format!("[llm.{section}] chybí port"))? as u16;
+    let mut args = vec![
+        "--model".to_string(),
+        model.display().to_string(),
+        "--host".into(),
+        host.clone(),
+        "--port".into(),
+        port.to_string(),
+        "--no-webui".into(),
+    ];
+    if let Some(extra) = get(m, "args").and_then(Value::as_array) {
+        args.extend(extra.iter().map(num));
+    }
+    Ok(Some(LlamaCommand {
+        program: resolve(root, dir).join(exe),
+        args,
+        skipped: vec![],
+        warnings: vec![],
+        host,
+        port,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn aux_server_from_config() {
+        let dir = std::env::temp_dir().join(format!("golem-aux-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("model")).unwrap();
+        std::fs::write(dir.join("model/e.gguf"), b"x").unwrap();
+        let cfg: Value = toml::from_str(
+            r#"
+            [paths]
+            llamacpp_dir = "bin"
+            [llm.embed]
+            enabled = true
+            model = "model/e.gguf"
+            port = 7702
+            args = ["--embedding", "--pooling", "last", "--threads", 4]
+            [llm.rerank]
+            enabled = false
+            model = "model/r.gguf"
+            port = 7703
+            "#,
+        )
+        .unwrap();
+        let c = build_aux(&cfg, &dir, "embed").unwrap().unwrap();
+        assert_eq!(c.health_url(), "http://127.0.0.1:7702/health");
+        assert!(c.args.ends_with(&[
+            "--pooling".into(),
+            "last".into(),
+            "--threads".into(),
+            "4".into()
+        ]));
+        assert!(build_aux(&cfg, &dir, "rerank").unwrap().is_none());
+        assert!(build_aux(&cfg, &dir, "chybi").unwrap().is_none());
+        let mut bad = cfg.clone();
+        bad["llm"]["embed"]["model"] = Value::String("model/neni.gguf".into());
+        assert!(
+            build_aux(&bad, &dir, "embed")
+                .unwrap_err()
+                .contains("nenalezen")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     const CFG: &str = r#"

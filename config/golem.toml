@@ -159,11 +159,19 @@ vram_elastic = true              # povolí POST /v1/vram pro GPU arbiter (opt-in
 deterministic = false            # true jen pro eval/RSI běhy (~3 % pomalejší)
 extra_args = []
 
-[llm.embed]                # F3 – stáhnout model, pak enabled = true
-enabled = false
-model = "model/embed/multilingual-e5-small-q8_0.gguf"
+[llm.embed]                # NCM + knowledge base (docs/06); spouští a hlídá golem-daemon
+enabled = true
+# Qwen/Qwen3-Embedding-0.6B-GGUF, Q8_0, 639 MB, 1024 dimenzí, SHA-256 06507c7b…c3e439
+model = "model/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
 port = 7702
-args = ["--embedding", "--pooling", "mean", "--n-gpu-layers", "0", "--ctx-size", "8192"]
+# CPU, 4 vlákna: hlavní model má 8 vláken (experti MoE na CPU), víc vláken embeddingu při
+# souběžném generování latenci zhorší (6 vláken: p95 331 ms; 4 vlákna: 192 ms – eval/reports/F3-blok1).
+# GPU varianta: "--n-gpu-layers", "99" → p95 65 ms / 160 ms, ale sebere ~1 GB rezervy VRAM.
+args = ["--embedding", "--pooling", "last", "--n-gpu-layers", "0", "--ctx-size", "8192",
+        "--ubatch-size", "2048", "--batch-size", "2048", "--threads", "4"]
+# Qwen3-Embedding je asymetrický: dotaz s instrukcí, dokument bez ní.
+query_instruction = "Given a question or situation from an AI coding agent's work, retrieve memories that help with it"
+dims = 0                   # 0 = plný rozměr; menší (např. 512) = Matryoshka zkrácení, menší RAM index
 
 [llm.rerank]               # F3
 enabled = false
@@ -296,12 +304,39 @@ inject_k_min = 3
 inject_k_max = 7
 candidates_ann = 50
 candidates_bm25 = 50
+candidates_entity = 30
 spread_hops = 2
 spread_decay = 0.5
+spread_seeds = 20             # z kolika nejaktivnějších uzlů se v každém skoku šíří aktivace
+score_pool = 60               # kolik nejslibnějších kandidátů se plně skóruje (latence!)
 actr_decay_d = 0.5
-weights = { similarity = 1.0, importance = 0.6, scope = 0.4, valence = 0.3 }
-dedup_threshold = 0.92
-consolidation_cron = "0 3 * * *"       # 3:00 každou noc (když PC běží a je nečinné)
+weights = { similarity = 1.0, importance = 0.6, scope = 0.4, valence = 0.3, base = 0.1, bm25 = 0.4, entity = 0.3 }
+dedup_threshold = 0.92        # Qwen3: parafráze 0,86–0,96, rozpor ~0,80 → pod 0,92 rozhoduje enkodér (LLM)
+min_similarity = 0.35         # Qwen3: dotaz↔relevantní ~0,70, nesouvisející 0,22–0,29
+mmr_lambda = 0.7              # relevance vs. různorodost vybraných vzpomínek
+token_budget = 1500           # blok „Vzpomínky“ v kontextu
+encode = true                 # po běhu zapisovat nové vzpomínky (enkodér, pomocný slot 1)
+encode_profile = "precise"    # profil modelu pro extrakci a porovnání vzpomínek (bez přemýšlení)
+consolidation_cron = "0 3 * * *"       # „spánek“ (docs/06 kap. 7): démon po termínu, když je agent nečinný; "" = jen ručně
+consolidation_idle_min = 15   # nečinnost agenta (minuty bez práce), než démon konsoliduje
+consolidation_lookback_days = 7         # shlukují se vzpomínky od poslední konsolidace, nejdál tolik dní zpět
+consolidation_cluster_threshold = 0.6   # podobnost k centroidu shluku (Qwen3: jiný fakt k témuž tématu 0,52–0,65, parafráze 0,86+)
+consolidation_min_cluster = 3           # reflexe až ze 3 souvisejících vzpomínek
+consolidation_max_cluster = 12          # do promptu nejvýš 12 nejdůležitějších ze shluku
+consolidation_max_clusters = 10         # nejvýš 10 volání modelu za jednu konsolidaci
+decay_min_age_days = 30       # rozklad (archivace) až u vzpomínek starších než 30 dní…
+decay_max_importance = 0.35   # …s důležitostí pod 0,35…
+decay_activation = -7.0       # …a ACT-R aktivací pod −7 (≈ jediný přístup před 14 dny); připnuté a preference nikdy
+
+[kb]                          # knowledge base (docs/06 kap. 8): dokumenty přidává uživatel – golem kb add
+enabled = true                # agent v ní hledá nástrojem `kb` (jen když ho policy povolí bez ptaní)
+chunk_tokens = 350            # největší úsek; dělí se podle nadpisů / bloků kódu / odstavců
+search_k = 5                  # výchozí počet výsledků
+per_doc = 3                   # nejvýš tolik úseků z jednoho dokumentu ve výsledku
+token_budget = 2500           # rozpočet tokenů výsledku nástroje
+max_file_kb = 1024            # větší soubory import přeskočí
+max_files = 2000              # nejvýš tolik souborů z jedné složky
+# query_instruction = "…"     # instrukce dotazu pro Qwen3-Embedding (výchozí: hledání pasáží dokumentů)
 
 [skills]
 dirs = ["skills"]

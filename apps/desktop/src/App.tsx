@@ -7,6 +7,7 @@ import { ApprovalDialog } from "./components/ApprovalDialog";
 import { Toasts } from "./components/Toasts";
 import { StatusBar } from "./components/StatusBar";
 import { Monitor } from "./components/Monitor";
+import { MemoryPanel } from "./components/MemoryPanel";
 
 function PlanBar() {
   const { planReady, approvePlan, dismissPlan } = useGolem();
@@ -61,7 +62,7 @@ function Empty() {
 }
 
 export function App() {
-  const { session, notice, connect, monitorOpen } = useGolem();
+  const { session, notice, connect, monitorOpen, memoryOpen } = useGolem();
   const [drawer, setDrawer] = useState(false);
   useEffect(() => {
     if (!new URLSearchParams(location.search).get("demo")) connect();
@@ -78,6 +79,8 @@ export function App() {
         <main className="flex min-w-0 flex-1 flex-col">
           {monitorOpen ? (
             <Monitor />
+          ) : memoryOpen ? (
+            <MemoryPanel />
           ) : session ? (
             <>
               <header className="flex h-12 shrink-0 items-center gap-3 border-b border-clay-700 px-4 min-[760px]:px-6">

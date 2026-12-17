@@ -1354,26 +1354,31 @@ name = "golem-app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "blake3",
  "chrono",
+ "futures",
  "golem-agent",
  "golem-bus",
  "golem-context",
  "golem-gpu",
  "golem-llm",
  "golem-mcp",
+ "golem-memory",
  "golem-plugins",
  "golem-policy",
  "golem-skills",
  "golem-store",
  "golem-tools",
  "golem-types",
+ "ignore",
  "keyring",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlx",
  "tokio",
  "toml",
  "tracing",
@@ -1408,6 +1413,7 @@ dependencies = [
  "golem-context",
  "golem-llm",
  "golem-mcp",
+ "golem-memory",
  "golem-plugins",
  "golem-policy",
  "golem-skills",
@@ -1526,10 +1532,18 @@ name = "golem-memory"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "blake3",
  "chrono",
+ "futures",
+ "golem-llm",
+ "golem-store",
  "golem-types",
  "serde",
+ "serde_json",
+ "sqlx",
  "thiserror 2.0.21",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -1662,6 +1676,7 @@ name = "golem-types"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

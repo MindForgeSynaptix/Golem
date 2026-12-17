@@ -36,7 +36,7 @@ const nid = (p: string) => `${p}-${++seq}`;
 export function userPromptText(text: string): string {
   const blocks = text.split("\n\n");
   while (blocks.length && /^(<prostředí>|\[runtime\])/.test(blocks[0])) blocks.shift();
-  const skill = blocks.findIndex((b) => b.startsWith("<skill name="));
+  const skill = blocks.findIndex((b) => b.startsWith("<skill name=") || b.startsWith("<vzpomínky>"));
   if (skill >= 0) blocks.length = skill;
   if (blocks.length && blocks[blocks.length - 1].startsWith("(Skill @")) blocks.pop();
   const prompt = blocks.join("\n\n").trim();

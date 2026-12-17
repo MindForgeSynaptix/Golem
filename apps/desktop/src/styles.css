@@ -77,6 +77,14 @@ body {
 .md ol { list-style: decimal; padding-left: 1.4em; }
 .md li + li { margin-top: 0.2em; }
 .md a { color: var(--color-verdigris); text-decoration: underline; text-underline-offset: 2px; }
+.md .cite {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  color: var(--color-verdigris);
+  border-bottom: 1px dotted var(--color-verdigris-dim);
+  cursor: pointer;
+}
+.md .cite:hover { border-bottom-style: solid; }
 .md code {
   font-family: var(--font-mono);
   font-size: 0.88em;

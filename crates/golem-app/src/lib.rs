@@ -3,7 +3,9 @@
 //! API pro desktop) a později desktop (Tauri).
 
 pub mod backup;
+pub mod kb;
 pub mod kvslots;
+pub mod memory;
 pub mod monitor;
 pub mod notify;
 pub mod update;

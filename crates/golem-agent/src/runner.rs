@@ -90,7 +90,7 @@ pub struct Session {
 }
 
 /// Text zprávy uživatele bez bloků, které přidává runtime: `<prostředí>`, poznámky `[runtime]`
-/// na začátku, `<skill>` a poznámka o chybějícím skillu na konci.
+/// na začátku, `<skill>`, `<vzpomínky>` a poznámka o chybějícím skillu na konci.
 pub fn user_prompt_text(text: &str) -> String {
     let mut blocks: Vec<&str> = text.split("\n\n").collect();
     while let Some(b) = blocks.first() {
@@ -100,8 +100,11 @@ pub fn user_prompt_text(text: &str) -> String {
             break;
         }
     }
-    // skilly: od prvního bloku `<skill name=` dál, poznámka o chybějícím skillu
-    if let Some(i) = blocks.iter().position(|b| b.starts_with("<skill name=")) {
+    // skilly a vzpomínky: od prvního bloku `<skill name=` / `<vzpomínky>` dál
+    if let Some(i) = blocks
+        .iter()
+        .position(|b| b.starts_with("<skill name=") || b.starts_with("<vzpomínky>"))
+    {
         blocks.truncate(i);
     }
     if blocks.last().is_some_and(|b| b.starts_with("(Skill @")) {
@@ -381,6 +384,8 @@ pub struct AgentRuntime {
     pub policy_profile: Option<Arc<PolicyEngine<PolicyMatcher>>>,
     /// Pojistky smyčky (konec tahu, smyčky, brána plánu) – `[agent.guards]`.
     pub guards: Guards,
+    /// Paměť NCM (vybavení před během, zápis po něm); `None` = bez paměti (subagenti, eval).
+    pub memory: Option<Arc<dyn crate::memory::MemoryHooks>>,
 }
 
 /// Jak dlouho nejvýš čekat na subagenty na pozadí, když chce hlavní agent skončit.
@@ -596,8 +601,34 @@ impl AgentRuntime {
                 json!({"prompt": user_text}),
             )
             .await;
-        let user_text = format!("{user_text}{}", hook_note(&prompt_hooks.context));
+        let mut user_text = format!("{user_text}{}", hook_note(&prompt_hooks.context));
         let mut max_turns = cfg.max_turns;
+        // paměť: vzpomínky na konec zprávy (dynamický ocas – stabilní prefix a KV cache zůstanou)
+        let mut recalled_ids: Vec<String> = vec![];
+        let clean_prompt = user_prompt_text(&user_text);
+        if prompt_hooks.deny.is_none()
+            && let Some(mem) = &self.memory
+        {
+            let cue = crate::memory::MemoryCue {
+                session_id: session.id.0.clone(),
+                text: clean_prompt.clone(),
+                tainted: session.tainted,
+            };
+            if let Some(r) = mem.recall(&cue).await
+                && !r.ids.is_empty()
+            {
+                self.emit(
+                    session,
+                    "memory.retrieved",
+                    json!({"ids": r.ids, "count": r.ids.len(), "candidates": r.candidates, "ms": r.ms}),
+                    true,
+                )
+                .await;
+                user_text = format!("{user_text}\n\n{}", r.block);
+                recalled_ids = r.ids;
+            }
+        }
+        let memory_start = session.messages.len() + 1;
         if let Some(reason) = &prompt_hooks.deny {
             max_turns = 0;
             out.stop = StopReason::Blocked(reason.clone());
@@ -924,6 +955,29 @@ impl AgentRuntime {
             true,
         )
         .await;
+        if let Some(mem) = &self.memory
+            && !matches!(out.stop, StopReason::Blocked(_))
+        {
+            // po kompresi už zprávy běhu nemusí ležet od `memory_start` – pak posledních 40
+            let messages = match session.messages.get(memory_start..) {
+                Some(m) if memory_start <= session.messages.len() => m.to_vec(),
+                _ => {
+                    let n = session.messages.len();
+                    session.messages[n.saturating_sub(40)..].to_vec()
+                }
+            };
+            mem.after_run(crate::memory::RunMemoryReport {
+                session_id: session.id.0.clone(),
+                user_text: clean_prompt,
+                messages,
+                final_text: out.final_text.clone(),
+                tool_errors: out.tool_errors,
+                completed: matches!(out.stop, StopReason::Completed),
+                worked,
+                tainted: session.tainted,
+                recalled: recalled_ids,
+            });
+        }
         out
     }
 
@@ -1666,6 +1720,7 @@ mod tests {
             background: Arc::new(BackgroundTasks::new()),
             policy_profile: None,
             guards: Guards::off(),
+            memory: None,
         };
         (rt, llm, store)
     }
@@ -1783,6 +1838,99 @@ mod tests {
             "ahoj"
         );
         assert_eq!(user_prompt_text("jen text"), "jen text");
+        assert_eq!(
+            user_prompt_text("Otázka\n\n<vzpomínky>\n[m:ABC123] (x) y\n</vzpomínky>"),
+            "Otázka"
+        );
+    }
+
+    struct FakeMemory {
+        cues: Mutex<Vec<crate::memory::MemoryCue>>,
+        reports: Mutex<Vec<crate::memory::RunMemoryReport>>,
+    }
+
+    #[async_trait]
+    impl crate::memory::MemoryHooks for FakeMemory {
+        async fn recall(
+            &self,
+            cue: &crate::memory::MemoryCue,
+        ) -> Option<crate::memory::RecalledMemories> {
+            self.cues.lock().unwrap().push(cue.clone());
+            Some(crate::memory::RecalledMemories {
+                block: "<vzpomínky>\n[m:AAAAAA] (procedural, 1. 1. 2026) Testy: cargo test.\n</vzpomínky>"
+                    .into(),
+                ids: vec!["01JXAAAAAA".into()],
+                candidates: 3,
+                ms: 1.0,
+            })
+        }
+        fn after_run(&self, report: crate::memory::RunMemoryReport) {
+            self.reports.lock().unwrap().push(report);
+        }
+    }
+
+    /// Paměť: vzpomínky dojdou modelu na konci zprávy uživatele, event `memory.retrieved`,
+    /// po běhu dostane paměť epizodu (čistý text, zprávy běhu, vložená id).
+    #[tokio::test]
+    async fn memory_is_recalled_into_prompt_and_run_reported() {
+        let dir = std::env::temp_dir().join(format!("golem-memrun-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut rt, llm, store) = runtime(
+            vec![vec![
+                Ok(Delta::Text("Spusť cargo test [m:AAAAAA].".into())),
+                Ok(Delta::Done),
+            ]],
+            &dir,
+        )
+        .await;
+        let mem = Arc::new(FakeMemory {
+            cues: Mutex::new(vec![]),
+            reports: Mutex::new(vec![]),
+        });
+        rt.memory = Some(mem.clone());
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(
+                &mut s,
+                "<prostředí>\nx\n</prostředí>\n\nJak spustit testy?",
+                &cfg(PermissionMode::Ask),
+            )
+            .await;
+        assert_eq!(out.stop, StopReason::Completed);
+        assert_eq!(mem.cues.lock().unwrap()[0].text, "Jak spustit testy?");
+        {
+            let seen = llm.seen.lock().unwrap();
+            let sent = match &seen[0].messages.last().unwrap().content[0] {
+                ContentPart::Text { text } => text.clone(),
+                _ => unreachable!(),
+            };
+            assert!(
+                sent.ends_with("</vzpomínky>")
+                    && sent.contains("Jak spustit testy?\n\n<vzpomínky>")
+            );
+            assert_eq!(user_prompt_text(&sent), "Jak spustit testy?");
+            let reports = mem.reports.lock().unwrap();
+            let r = &reports[0];
+            assert_eq!(
+                (r.user_text.as_str(), r.completed),
+                ("Jak spustit testy?", true)
+            );
+            assert_eq!(r.recalled, ["01JXAAAAAA"]);
+            assert_eq!(
+                r.messages.len(),
+                1,
+                "jen odpověď asistenta: {:?}",
+                r.messages
+            );
+            assert_eq!(r.final_text, "Spusť cargo test [m:AAAAAA].");
+        }
+        let ev = store.read_after(&s.id, 0, 100).await.unwrap();
+        assert!(
+            ev.iter()
+                .any(|e| e.kind == "memory.retrieved" && e.payload["count"] == 1)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Větev: nové id, konverzace o tah kratší, rodič se nemění; zadání tahu pro úpravu.
@@ -2830,6 +2978,7 @@ mod tests {
             background: Arc::new(BackgroundTasks::new()),
             policy_profile: None,
             guards: Guards::off(),
+            memory: None,
         };
         let mut s = Session::new("sys".into(), ToolContext::new(&dir));
         let out = rt
@@ -3243,6 +3392,7 @@ elif e == "Stop":
             background,
             policy_profile: None,
             guards: Guards::off(),
+            memory: None,
         };
         let mut s = Session::new("sys".into(), ToolContext::new(&dir));
         let out = rt

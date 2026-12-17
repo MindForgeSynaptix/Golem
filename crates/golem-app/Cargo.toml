@@ -24,6 +24,7 @@ golem-store.workspace = true
 reqwest.workspace = true
 golem-gpu.workspace = true
 blake3.workspace = true
+ignore.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 ulid.workspace = true
@@ -33,6 +34,10 @@ golem-mcp.workspace = true
 golem-types.workspace = true
 serde.workspace = true
 keyring.workspace = true
+golem-memory.workspace = true
+async-trait.workspace = true
+futures.workspace = true
 
 [dev-dependencies]
+sqlx.workspace = true
 axum.workspace = true

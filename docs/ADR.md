@@ -17,6 +17,14 @@ označit „nahrazeno“.
   SurrealDB (graf+vektor+FTS v jednom, embedded, licence BSL).
 - **Důsledky:** nulová správa serverů, malá RAM. Graf řešíme tabulkami + `petgraph` v RAM.
   `golem-store` traity umožní později Postgres/SurrealDB adaptér.
+- **Dodatek (17. 12. 2026, F3 – rozhodnutí uživatele):** paměť NCM a knowledge base začínají
+  **bez LanceDB**: fulltext přes **SQLite FTS5** (`unicode61 remove_diacritics`, BM25), vektory
+  jako BLOB (f32, normalizované) v tabulce `memory_vectors` a v RAM přesné hledání skalárním
+  součinem (`golem-memory::index`). Důvod: žádná další nativní závislost (lancedb táhne
+  protoc/arrow, docs/15), jedna databáze pro uzly, hrany, přístupy i fulltext (transakce, záloha
+  `VACUUM INTO` beze změny), a při 10K uzlech × 1024 dimenzí je přesné hledání ~5 ms. Změřeno:
+  vybavení p95 106 ms celkem na 10K uzlech (eval/reports/F3-blok1.md). LanceDB (nebo HNSW
+  index) zůstává jako pozdější adaptér za stejným rozhraním, až paměť přeroste ~200K uzlů.
 
 ## ADR-003 Inference jako samostatné procesy
 - **Rozhodnutí:** llama-server / sd-server jako child procesy řízené supervisorem.

@@ -5,6 +5,7 @@
 /// Úlohy na pozadí (subagenti, shell) – v `golem-tools`, aby je sdílel i nástroj shell.
 pub use golem_tools::background;
 pub mod guards;
+pub mod memory;
 pub mod plan;
 pub mod runner;
 pub mod subagent;
@@ -17,6 +18,7 @@ pub use runner::{
     Session, text_message, user_prompt_text,
 };
 pub use guards::Guards;
+pub use memory::{MemoryCue, MemoryHooks, RecalledMemories, RunMemoryReport};
 pub use subagent::TaskTool;
 
 use golem_types::PermissionMode;

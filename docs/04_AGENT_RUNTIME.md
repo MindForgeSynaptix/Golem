@@ -86,14 +86,17 @@ Jádro (vždy v kontextu, ~12 nástrojů, ≤ 3K tokenů schémat):
 | `todo` | seznam úkolů tahu (viditelný v UI) | žádné |
 | `task` | spuštění subagenta (typ, zadání, izolace) | dle subagenta |
 | `skill` | načtení těla skillu do kontextu | nízké |
-| `memory` | `search` / `remember` / `forget` / `pin` v NCM | nízké–střední |
+| `memory` | `op`: `search` / `remember` / `forget` / `pin` / `list` v NCM (F3 ✅; pravidlo `memory-use` povoluje search/list/remember/pin, `memory-forget` = ask; registruje se jen když ho policy povolí bez ptaní; `remember` v relaci s nedůvěryhodným obsahem zamítne) | nízké–střední |
 | `web` | `search` + `fetch` (HTML → Markdown, citace) | střední (taint) |
 | `tool_search` | najde a zpřístupní další nástroje (progresivní odhalování) | žádné |
 
 Rozšířené (načítají se přes `tool_search` nebo podle projektu): `git_*`, `lsp_diagnostics`,
 `lsp_symbols`, `repo_map`, `browser_*` (CDP), `screen_*` (computer use), `image_generate`,
 `image_edit`, `tts_speak`, `music_generate`, `sfx_generate`, `pdf_extract`, `ocr`,
-`notebook_*`, `schedule_*`, `notify`, `train_*`, `kb_*` (knowledge base), MCP nástroje.
+`notebook_*`, `schedule_*`, `notify`, `train_*`, MCP nástroje.
+
+Knowledge base (F3 blok 5) je jeden nástroj `kb` s `op` search/read/list (jako `memory`, místo
+skupiny `kb_*`), jen čtení; v sadě je od začátku, pokud policy povolí `kb search` bez ptaní.
 
 MCP nástroje (F2, `crates/golem-mcp`): servery z `config/mcp.json` a `<projekt>/.golem/mcp.json`
 (formát `mcpServers`) se spustí přes stdio, jen když je soubor potvrzený (`golem mcp trust`, otisk

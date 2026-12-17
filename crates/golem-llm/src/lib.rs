@@ -9,6 +9,7 @@
 //! - `openai`: streamovací klient OpenAI-kompatibilního API (`OpenAiClient`, `SseDecoder`).
 
 pub mod backend;
+pub mod embed;
 pub mod openai;
 pub mod repair;
 
@@ -18,6 +19,7 @@ use golem_types::{Message, ProfileName, ToolCall};
 use serde::{Deserialize, Serialize};
 
 pub use backend::{BackendCaps, BackendKind, Needs, pick_backend};
+pub use embed::{EmbedKind, Embedder, HttpEmbedder};
 pub use openai::{OpenAiClient, SseDecoder, profiles_from_toml};
 pub use repair::repair_json;
 

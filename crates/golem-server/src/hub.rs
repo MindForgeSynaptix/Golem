@@ -42,6 +42,17 @@ pub enum ClientMsg {
     Monitor,
     /// Záloha data/ teď (výsledek přijde všem jako `backup_finished`).
     BackupNow,
+    /// Panel Paměť: přehled, výpis, detail, úpravy (`req` se vrátí v odpovědi `memory`).
+    Memory {
+        #[serde(default)]
+        req: u64,
+        request: golem_app::memory::MemoryRequest,
+    },
+    /// Konsolidace paměti teď (výsledek přijde všem jako `memory_consolidated`).
+    MemoryConsolidate {
+        #[serde(default)]
+        dry_run: bool,
+    },
     /// Okno desktopu získalo/ztratilo fokus (systémové notifikace jen bez fokusu).
     UiFocus { focused: bool },
     ListSessions { project: String },
@@ -72,6 +83,9 @@ pub enum ServerMsg {
     Monitor { monitor: Value },
     BackupStarted,
     BackupFinished { ok: bool, result: Value },
+    /// Odpověď na `memory` (při chybě `result.error`).
+    Memory { req: u64, result: Value },
+    MemoryConsolidated { ok: bool, dry_run: bool, report: Value },
     Notification { notification: golem_app::notify::Notification },
     Sessions { project: String, sessions: Vec<Value> },
     Session { session: Value },
@@ -855,6 +869,24 @@ impl Hub {
                 }),
                 // fokus obsluhuje spojení (`client` v lib.rs), sem se nedostane
                 ClientMsg::UiFocus { .. } => None,
+                ClientMsg::Memory { req, request } => {
+                    let result = match golem_app::memory::ui_request(&self.env, &self.store, request).await {
+                        Ok(v) => v,
+                        Err(e) => json!({"error": e.to_string()}),
+                    };
+                    Some(ServerMsg::Memory { req, result })
+                }
+                ClientMsg::MemoryConsolidate { dry_run } => {
+                    let (env, store, out) = (self.env.clone(), self.store.clone(), self.out.clone());
+                    tokio::spawn(async move {
+                        let msg = match golem_app::memory::run_consolidation(&env, dry_run, Some(&store)).await {
+                            Ok(r) => ServerMsg::MemoryConsolidated { ok: true, dry_run, report: serde_json::to_value(&r).unwrap_or_default() },
+                            Err(e) => ServerMsg::MemoryConsolidated { ok: false, dry_run, report: json!({"error": e.to_string()}) },
+                        };
+                        let _ = out.send(msg);
+                    });
+                    None
+                }
                 ClientMsg::BackupNow => {
                     let cfg = golem_app::backup::BackupConfig::from_env(&self.env);
                     let (store, out) = (self.store.clone(), self.out.clone());
@@ -962,6 +994,10 @@ mod tests {
         assert!(matches!(serde_json::from_str::<ClientMsg>(r#"{"type":"list_personas"}"#).unwrap(), ClientMsg::ListPersonas));
         assert!(matches!(serde_json::from_str::<ClientMsg>(r#"{"type":"monitor"}"#).unwrap(), ClientMsg::Monitor));
         assert!(matches!(serde_json::from_str::<ClientMsg>(r#"{"type":"backup_now"}"#).unwrap(), ClientMsg::BackupNow));
+        let m: ClientMsg = serde_json::from_str(r#"{"type":"memory","req":4,"request":{"op":"browse","filter":{"text":"port","status":"all"}}}"#).unwrap();
+        assert!(matches!(m, ClientMsg::Memory { req: 4, request: golem_app::memory::MemoryRequest::Browse { .. } }));
+        assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"memory","request":{"op":"drop_all"}}"#).is_err());
+        assert!(matches!(serde_json::from_str::<ClientMsg>(r#"{"type":"memory_consolidate","dry_run":true}"#).unwrap(), ClientMsg::MemoryConsolidate { dry_run: true }));
         assert!(serde_json::from_str::<ClientMsg>(r#"{"type":"rm_rf"}"#).is_err());
         let m: ClientMsg = serde_json::from_str(
             r#"{"type":"approve_plan","session_id":"S","mode":"accept-edits"}"#,

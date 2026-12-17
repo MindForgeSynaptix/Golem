@@ -18,9 +18,18 @@ function golemConnection(): Plugin {
         } catch {
           /* démon ještě token nevytvořil */
         }
+        // port démona z [server] port konfigurace (jiný GOLEM_HOME = jiný démon)
+        let port = 7700;
+        try {
+          const cfg = readFileSync(resolve(home, "config/golem.toml"), "utf8");
+          const m = /^\[server\][^[]*?^port\s*=\s*(\d+)/ms.exec(cfg);
+          if (m) port = Number(m[1]);
+        } catch {
+          /* výchozí port */
+        }
         res.setHeader("Content-Type", "application/json");
         res.setHeader("Cache-Control", "no-store");
-        res.end(JSON.stringify({ url: "ws://127.0.0.1:7700/ws", token }));
+        res.end(JSON.stringify({ url: `ws://127.0.0.1:${port}/ws`, token }));
       });
     },
   };

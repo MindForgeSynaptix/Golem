@@ -16,6 +16,8 @@ pub struct SystemVars {
     pub mode: Option<String>,
     /// Názvy dostupných nástrojů (prompt vynechá zmínky o chybějících).
     pub tools: Option<Vec<String>>,
+    /// Paměť NCM zapnutá: prompt vysvětlí blok `<vzpomínky>` a automatický zápis.
+    pub memory: bool,
 }
 
 /// Vykreslí šablonu systémového promptu (Jinja2 syntaxe přes `minijinja`).
@@ -43,6 +45,9 @@ pub fn render_system_prompt(template: &str, vars: &SystemVars) -> Result<String,
     .collect();
     if let Some(tools) = &vars.tools {
         ctx.insert("tools", minijinja::Value::from(tools.clone()));
+    }
+    if vars.memory {
+        ctx.insert("memory", minijinja::Value::from(true));
     }
     let text = env
         .get_template("system")
@@ -166,6 +171,22 @@ mod tests {
         // pravidla úprav souborů jen pro agenta s nástrojem `edit` (výchozí šablona je má)
         assert!(out.contains("# Úpravy souborů") && !with_todo.contains("# Úpravy souborů"));
         assert!(out.contains("# Každá odpověď") && with_todo.contains("# Každá odpověď"));
+        // paměť: oddíl jen se zapnutou pamětí, nástroj `memory` jen když ho agent má
+        assert!(!out.contains("# Paměť"));
+        let mem = |tools: Vec<String>| {
+            render_system_prompt(
+                tpl,
+                &SystemVars {
+                    tools: Some(tools),
+                    memory: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let auto = mem(vec!["read".into()]);
+        assert!(auto.contains("# Paměť") && auto.contains("[m:") && !auto.contains("`memory`"));
+        assert!(mem(vec!["memory".into()]).contains("`memory`"));
     }
 
     #[test]

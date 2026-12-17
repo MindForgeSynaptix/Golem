@@ -224,6 +224,10 @@ impl GolemEnv {
     /// Stabilní prefix relace: systémový prompt + instrukce projektu.
     pub fn system_prompt(&self, project: &Path, mode_name: &str) -> anyhow::Result<String> {
         let mut tools = self.tool_registry(project)?.names();
+        // `memory` přidává až `runtime()` (potřebuje model a úložiště), prompt ho zmíní už teď
+        if self.memory_tool_enabled(project)? {
+            tools.push("memory".into());
+        }
         let agents = self.runnable_agents(project);
         if self.subagents_enabled(project)? && !agents.is_empty() {
             tools.push("task".into());
@@ -261,6 +265,8 @@ impl GolemEnv {
                     .filter(|_| role.is_none())
                     .and_then(|p| p.rules.clone()),
                 language: persona.map(|p| crate::persona::language_word(&p.language)),
+                // subagent vzpomínky nedostává (vybavuje se jen v hlavním běhu)
+                memory: role.is_none() && self.memory_active(),
             },
         )
         .map_err(anyhow::Error::msg)?;
@@ -634,6 +640,20 @@ impl GolemEnv {
                 .map_err(|e| anyhow::anyhow!("nástroj web: {e}"))?;
             tools.add(Arc::new(t));
         }
+        // `kb` jen když je knowledge base zapnutá a policy dovolí hledání bez ptaní (pravidlo
+        // `kb-read`); dokumenty přidává uživatel (`golem kb add`), agent je jen čte.
+        let kb_allowed = matches!(
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "kb",
+                args: &serde_json::json!({"op": "search", "query": "x"}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            }),
+            golem_types::Decision::Allow
+        );
+        if kb_allowed && let Some(k) = crate::kb::KbSettings::from_env(self) {
+            tools.add(Arc::new(crate::kb::KbTool::new(k)));
+        }
         if let Some(hub) = self.lsp_hub(project) {
             for t in golem_tools::lsp::lsp_tools(hub.clone()) {
                 tools.add(t);
@@ -984,6 +1004,22 @@ impl GolemEnv {
                 )));
             }
         }
+        // paměť NCM: vybavení před během, zápis po něm; nástroj `memory` jen když ho policy
+        // povolí bez ptaní (jako `skill` a `web`) a persona ho smí
+        let memory = crate::memory::AppMemory::new(
+            self,
+            project,
+            llm.clone(),
+            limits.summary_slot,
+            store.clone(),
+            bus.clone(),
+        )
+        .map(Arc::new);
+        if let Some(m) = &memory
+            && self.memory_tool_enabled(project)?
+        {
+            tools.add(Arc::new(crate::memory::MemoryTool::new(m.clone())));
+        }
         Ok(AgentRuntime {
             llm,
             tools,
@@ -996,7 +1032,71 @@ impl GolemEnv {
             background,
             policy_profile,
             guards: self.guards(),
+            memory: memory.map(|m| m as Arc<dyn golem_agent::MemoryHooks>),
         })
+    }
+
+    /// Dostane agent nástroj `memory`? Paměť zapnutá, persona ho smí a policy (zpřísněná
+    /// profilem persony) povolí `memory search` bez ptaní (pravidlo `memory-use`).
+    pub fn memory_tool_enabled(&self, project: &Path) -> anyhow::Result<bool> {
+        if !self.memory_active() || !self.persona_allows("memory") {
+            return Ok(false);
+        }
+        let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
+        let profile = match self
+            .persona
+            .as_ref()
+            .and_then(|p| p.policy_profile.as_deref())
+        {
+            Some(pp) => Some(crate::persona::load_profile_policy(
+                &self.root, project, pp,
+            )?),
+            None => None,
+        };
+        let call = golem_policy::CallContext {
+            tool: "memory",
+            args: &serde_json::json!({"op": "search", "query": "x"}),
+            mode: golem_types::PermissionMode::Ask,
+            tainted: false,
+        };
+        Ok(matches!(
+            golem_agent::runner::stricter(
+                policy.evaluate(&call),
+                profile.as_ref().map(|p| p.evaluate(&call))
+            ),
+            golem_types::Decision::Allow
+        ))
+    }
+
+    /// Je paměť pro tuto relaci zapnutá (`[memory] enabled` a persona ji nevypíná)?
+    pub fn memory_active(&self) -> bool {
+        crate::memory::MemorySettings::from_env(self).is_some()
+            && self
+                .persona
+                .as_ref()
+                .is_none_or(|p| p.memory_scope.as_deref() != Some("none"))
+    }
+
+    /// Kopie s vypnutou pamětí a knowledge base (eval: úlohy se nesmí ovlivňovat přes
+    /// vzpomínky ani dokumenty uživatele).
+    pub fn without_memory(&self) -> Self {
+        let mut env = self.clone();
+        if let Some(t) = env.config.as_table_mut() {
+            let mem = t
+                .entry("memory")
+                .or_insert_with(|| toml::Value::Table(Default::default()));
+            if let Some(m) = mem.as_table_mut() {
+                m.insert("enabled".into(), toml::Value::Boolean(false));
+            }
+            // knowledge base taky: výsledek úlohy nesmí záviset na dokumentech uživatele
+            let kb = t
+                .entry("kb")
+                .or_insert_with(|| toml::Value::Table(Default::default()));
+            if let Some(k) = kb.as_table_mut() {
+                k.insert("enabled".into(), toml::Value::Boolean(false));
+            }
+        }
+        env
     }
 }
 
@@ -1050,6 +1150,77 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("známé")
+        );
+    }
+
+    /// Pravidlo `memory-use` (schváleno 17. 12. 2026): search/list/remember/pin bez ptaní,
+    /// forget dál ask (`memory-forget`), neznámá operace = výchozí ask.
+    #[test]
+    fn memory_rules_in_core_policy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let policy = load_policy(&root, &std::env::temp_dir()).unwrap();
+        let decide = |op: &str| {
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "memory",
+                args: &serde_json::json!({"op": op, "query": "x", "id": "m:ABC123"}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            })
+        };
+        for op in ["search", "list", "remember", "pin"] {
+            assert!(matches!(decide(op), golem_types::Decision::Allow), "{op}");
+        }
+        for op in ["forget", "wipe"] {
+            assert!(
+                matches!(decide(op), golem_types::Decision::Ask { .. }),
+                "{op}"
+            );
+        }
+        let env = GolemEnv::load().unwrap();
+        let project = std::env::temp_dir();
+        assert!(env.memory_tool_enabled(&project).unwrap());
+        assert!(!env.without_memory().memory_tool_enabled(&project).unwrap());
+        let prompt = env.system_prompt(&project, "ask").unwrap();
+        assert!(prompt.contains("# Paměť") && prompt.contains("Nástroj `memory`"));
+    }
+
+    /// Pravidlo `kb-read` (schváleno 17. 12. 2026): KB jen čtení bez ptaní, jiná operace =
+    /// výchozí ask; nástroj je v sadě agenta, v evalu ne.
+    #[test]
+    fn kb_rule_in_core_policy() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let policy = load_policy(&root, &std::env::temp_dir()).unwrap();
+        let decide = |op: &str| {
+            policy.evaluate(&golem_policy::CallContext {
+                tool: "kb",
+                args: &serde_json::json!({"op": op, "query": "x", "id": "kb:ABC123"}),
+                mode: golem_types::PermissionMode::Ask,
+                tainted: false,
+            })
+        };
+        for op in ["search", "read", "list"] {
+            assert!(matches!(decide(op), golem_types::Decision::Allow), "{op}");
+        }
+        for op in ["add", "remove"] {
+            assert!(
+                matches!(decide(op), golem_types::Decision::Ask { .. }),
+                "{op}"
+            );
+        }
+        let env = GolemEnv::load().unwrap();
+        let project = std::env::temp_dir();
+        assert!(
+            env.tool_registry(&project)
+                .unwrap()
+                .names()
+                .contains(&"kb".to_string())
+        );
+        assert!(
+            !env.without_memory()
+                .tool_registry(&project)
+                .unwrap()
+                .names()
+                .contains(&"kb".to_string())
         );
     }
 
