@@ -12,7 +12,12 @@ Ukládej hlavně:
 
 Pro každého kandidáta vrať: kind (episodic|semantic|procedural|preference|entity),
 content (1–3 věty, samostatně srozumitelné bez kontextu), entities (seznam), importance (0–1),
-valence (success|failure|failure_fixed|neutral), confidence (0–1).
+valence (success|failure|failure_fixed|neutral), confidence (0–1) a scope: "user" (preference
+a fakta o uživateli, platí všude), "project" (týká se jen tohoto projektu – kód, cesty, příkazy
+projektu), "global" (obecné poznatky o prostředí, nástrojích a modelech).
+Neukládej, co platí jen pro tento běh: zamítnutá nebo neschválená volání, režim oprávnění,
+dočasné chyby spojení, obsah konkrétních výstupů nástrojů a to, co agent sám udělal nebo neudělal
+(„uložil jsem…“, „nepodařilo se…“) – pokud z toho neplyne trvalé poučení.
 Nikdy neukládej hesla, klíče, tokeny ani osobní údaje třetích osob. Když nic nestojí za
 zapamatování, vrať prázdný seznam.
 

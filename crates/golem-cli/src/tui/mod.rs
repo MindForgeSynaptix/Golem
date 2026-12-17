@@ -630,5 +630,9 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
         }
         eprintln!("↪ pokračování: golem --resume {}", s.id);
     }
+    // rozdělaný zápis do paměti z posledního běhu
+    if let Some(m) = &runtime.memory {
+        m.flush(std::time::Duration::from_secs(60)).await;
+    }
     result
 }

@@ -10,8 +10,12 @@
 | `projects` | `id`, `path`, `name`, `settings` (JSON) | |
 | `tasks` | `id`, `kind` (background/cron/workflow), `spec`, `state`, `checkpoint`, `next_run` | durable úlohy |
 | `approvals` | `id`, `event_seq`, `tool`, `args_hash`, `decision`, `scope`, `decided_by` | |
-| `memory_nodes`, `memory_edges`, `memory_access` | viz [06](06_NCM_PAMET.md) | |
-| `kb_documents`, `kb_chunks` | `id`, `source`, `version`, `hash` | vektory v LanceDB |
+| `memory_nodes` | `rid` (stabilní rowid pro FTS), `id` (ULID), `kind`, `scope`, `content`, `summary`, `importance`, `confidence`, `strength`, `valence`, `pinned`, `status`, `valid_from/to`, `session_id`, `provenance` (JSON) | NCM, viz [06](06_NCM_PAMET.md); migrace 0006 |
+| `memory_edges`, `memory_access`, `memory_entities` | hrany `(src, dst, kind)` + váha; přístupy `(node_id, at, kind)` pro ACT-R; entity (malá písmena) | |
+| `memory_vectors` | `node_id`, `model` (+ `@dims`), `dim`, `vec` (f32 LE BLOB, normalizovaný) | vektory v RAM se načtou jen pro aktuální model; jiný = čeká na re-embedding |
+| `memory_fts` | FTS5 nad `content`, `summary` (external content, triggery) | BM25, bez diakritiky |
+| `kb_documents` | `id`, `source` (kanonická cesta s `/` nebo URL), `source_kind` (file/url), `scope`, `title`, `format`, `version`, `hash` (BLAKE3 obsahu + verze dělení), `bytes`, `trust` (local/web), `status` | knowledge base, viz [06 kap. 8](06_NCM_PAMET.md); migrace 0007; `UNIQUE(source, scope)` |
+| `kb_chunks`, `kb_vectors`, `kb_fts` | úsek: `rid`, `id`, `doc_id`, `ord`, `context` („Název › Nadpis“), `content`, `start_line`/`end_line`, `tokens`; vektory jako u paměti; FTS5 nad `content`, `context` | vektory a fulltext stejně jako paměť (dodatek ADR-002); smazání dokumentu smaže úseky, vektory i fulltext |
 | `skills` | `name`, `version`, `origin`, `path`, `metrics` (JSON), `status` | index knihovny |
 | `models` | `id`, `kind`, `path`, `hash`, `base_id`, `license`, `metrics`, `status` | registry |
 | `training_jobs`, `training_metrics`, `datasets` | viz [09](09_TRENAZER.md) | |
@@ -37,7 +41,7 @@ Obálka (`schemas/event.schema.json`):
 | `message.*` | `user`, `assistant.delta`, `assistant.done`, `reasoning.delta`, `edited` |
 | `tool.*` | `call.requested`, `call.approved`, `call.denied`, `call.started`, `call.output`, `call.finished`, `call.failed` |
 | `agent.*` | `spawned`, `message`, `finished`, `stuck` |
-| `memory.*` | `retrieved`, `written`, `reinforced`, `consolidated`, `forgotten` |
+| `memory.*` | `retrieved` (`ids`, `count`, `candidates`, `ms`), `written` (`signals`, `candidates`, `created`, `reinforced`, `superseded` [[stará, nová]], `skipped`, `llm_calls`; při chybě `error`), `reinforced` (`ids` citovaných, `recalled`), `edited` (ruční úprava z UI: `op` pin\|unpin\|forget\|restore\|revise, `id`, `new_id`, `by`), `consolidated` (report konsolidace: `since`, `reembedded`, `clusters`, `reflections`, `reinforced`, `skipped`, `contradictions`, `archived`, `llm_calls`, `errors`; čas posledního = začátek další), `forgotten` (agent `memory`) |
 | `skill.*` | `loaded`, `proposed`, `approved`, `retired` |
 | `model.*` | `request`, `usage` (tokeny, tok/s, prefill), `switched`, `error` |
 | `gpu.*` | `lease.requested`, `lease.granted`, `lease.released`, `stats` |
@@ -56,7 +60,7 @@ ukládají sloučené (šetří zápisy).
 |---|---|
 | `GET /health`, `GET /metrics` | zdraví, Prometheus metriky (F2 ✅: `golem_gpu_*`, `golem_ram_*`, `golem_cpu_percent`, `golem_llm_*` z llama-serveru, `golem_agent_*{window="1h"\|"24h"}`; bez tokenu jako `/health`, jen čísla; `[server] metrics = false` vypne) |
 | `GET /api/monitor` | snímek monitoringu jako JSON (token): `system`, `gpus`, `gpu_processes`, `llm`, `agent.1h/24h`, `backup`, `kv_slots`, `daemon` – `golem monitor`, desktop (také WS `monitor`) |
-| `WS /ws?token=…` | obousměrný kanál UI (F2 ✅, `golem-server/src/hub.rs`): příkazy `list_projects`, `list_personas`, `monitor`, `backup_now`, `ui_focus` (`focused`), `list_sessions`, `open_session` (volitelně `persona`), `send_message`, `set_mode`, `cancel`, `approve`, `approve_plan`; démon posílá `hello` (+ čekající schválení), `projects`, `personas`, `monitor`, `backup_started`/`backup_finished`, `notification` (`kind`, `level`, `title`, `body`, `session_id`), `sessions`, `session` (u běžící relace i `live_events` od začátku běhu), `event`, `approval_request`/`approval_resolved`, `run_started`/`run_finished`, `error`. Jeden běh agenta naráz (jedno GPU, slot 0) |
+| `WS /ws?token=…` | obousměrný kanál UI (F2 ✅, `golem-server/src/hub.rs`): příkazy `list_projects`, `list_personas`, `monitor`, `backup_now`, `memory` (`req` + `request` s `op`: `overview` {scope, days}, `browse` {filter: text, scope, kind, status active\|archived\|superseded\|all, pinned, before, limit}, `show`/`forget`/`restore` {id}, `pin` {id, pinned}, `revise` {id, content}; F3 ✅), `memory_consolidate` (`dry_run`), `ui_focus` (`focused`), `list_sessions`, `open_session` (volitelně `persona`), `send_message`, `set_mode`, `cancel`, `approve`, `approve_plan`; démon posílá `hello` (+ čekající schválení), `projects`, `personas`, `monitor`, `backup_started`/`backup_finished`, `memory` (`req`, `result`; při chybě `result.error`), `memory_consolidated` (`ok`, `dry_run`, `report`), `notification` (`kind`, `level`, `title`, `body`, `session_id`), `sessions`, `session` (u běžící relace i `live_events` od začátku běhu), `event`, `approval_request`/`approval_resolved`, `run_started`/`run_finished`, `error`. Jeden běh agenta naráz (jedno GPU, slot 0) |
 | `POST /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions/:id/messages` | relace (REST alternativa k WS) |
 | `GET /api/sessions/:id/events?after=seq` (SSE) | stream eventů od daného seq (obnova po výpadku) |
 | `/api/projects`, `/api/memory`, `/api/skills`, `/api/models`, `/api/train`, `/api/evolve`, `/api/tasks`, `/api/media` | správa modulů |

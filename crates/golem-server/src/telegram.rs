@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
@@ -228,33 +228,7 @@ enum Who {
 }
 
 /// Skrytí tajných údajů ve zprávách, které odcházejí na servery Telegramu.
-pub fn redact(text: &str) -> String {
-    static RES: OnceLock<Vec<(regex::Regex, &'static str)>> = OnceLock::new();
-    let res = RES.get_or_init(|| {
-        [
-            (
-                r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)",
-                "[soukromý klíč skryt]",
-            ),
-            (
-                r"(?i)\b(password|passwd|pwd|heslo|secret|token|api[_-]?key|authorization)\b(\s*[:=]\s*|\s+)(bearer\s+)?[^\s,;]+",
-                "$1$2[skryto]",
-            ),
-            (
-                r"\b(sk-[A-Za-z0-9_\-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|\d{8,10}:[A-Za-z0-9_\-]{35})\b",
-                "[skryto]",
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(p, r)| regex::Regex::new(p).ok().map(|re| (re, r)))
-        .collect()
-    });
-    let mut out = text.to_string();
-    for (re, rep) in res {
-        out = re.replace_all(&out, *rep).into_owned();
-    }
-    out
-}
+pub use golem_types::redact::redact;
 
 /// Rozdělí text na zprávy do `max` znaků (přednostně na konci řádku).
 pub fn split_message(text: &str, max: usize) -> Vec<String> {

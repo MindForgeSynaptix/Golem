@@ -115,7 +115,7 @@ winget install --id Google.Protobuf -e
 
 | Fáze | Model | Kam |
 |---|---|---|
-| F3 | embedding (multilingual-e5-small GGUF nebo jina-embeddings-v5 nano GGUF) | `model/embed/` |
+| F3 | embedding: `Qwen3-Embedding-0.6B-Q8_0.gguf` z repa Qwen/Qwen3-Embedding-0.6B-GGUF (639 MB, SHA-256 06507c7b…c3e439) | `model/embed/` |
 | F3 | bge-reranker-v2-m3 Q4_K_M GGUF | `model/rerank/` |
 | F4 | Parakeet TDT 0.6B v3 (sherpa-onnx), Silero VAD, Piper cs_CZ, Kokoro | `model/voice/` |
 | F4 | Z-Image Turbo nebo FLUX.2 klein (GGUF) + text encoder | `model/image/` (nebo LocalAI/imagegen/models) |

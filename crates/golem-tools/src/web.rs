@@ -348,6 +348,21 @@ pub fn html_to_markdown(html: &str, url: &str) -> (Option<String>, String) {
     (title, collapse_blank_lines(&md))
 }
 
+/// Stažený dokument pro knowledge base: konečná URL, titulek a obsah jako Markdown/text.
+pub struct FetchedDocument {
+    pub url: String,
+    pub title: Option<String>,
+    pub markdown: String,
+}
+
+/// Stáhne stránku se stejnými pojistkami jako nástroj `web` (blokace soukromých adres,
+/// limit velikosti, převod HTML → Markdown). Pro `golem kb add <url>`.
+pub async fn fetch_document(cfg: &WebConfig, url: &str) -> Result<FetchedDocument, String> {
+    let client = fetch_client(cfg)?;
+    let p = fetch_page(&client, cfg, url).await?;
+    Ok(FetchedDocument { url: p.url, title: p.title, markdown: p.markdown })
+}
+
 async fn fetch_page(client: &reqwest::Client, cfg: &WebConfig, raw: &str) -> Result<Page, String> {
     let url = url::Url::parse(raw.trim()).map_err(|e| format!("neplatná URL {raw:?}: {e}"))?;
     check_url(&url, cfg.allow_private)?;

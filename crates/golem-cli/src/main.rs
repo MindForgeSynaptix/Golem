@@ -12,6 +12,8 @@ mod connect;
 mod monitor;
 mod backup;
 mod kv;
+mod memory;
+mod kb;
 mod update;
 mod tui;
 mod workflow;
@@ -198,6 +200,16 @@ enum Command {
     Kv {
         #[command(subcommand)]
         action: Option<kv::KvAction>,
+    },
+    /// Dlouhodobá paměť (NCM): přehled, hledání, archivace, konsolidace, export/import
+    Memory {
+        #[command(subcommand)]
+        action: Option<memory::MemoryAction>,
+    },
+    /// Knowledge base: dokumenty pro agenta (soubory, složky, weby) – přidání, hledání, odebrání
+    Kb {
+        #[command(subcommand)]
+        action: Option<kb::KbAction>,
     },
     /// Notifikace: `golem notify test` ukáže zkušební systémovou notifikaci
     Notify {
@@ -495,6 +507,13 @@ fn spawn_printer_opts(
                 ),
                 "session.compaction.failed" => eprintln!("  ⚠ komprese selhala: {}", text("error")),
                 "model.error" => eprintln!("  ✗ model: {}", first_line(&text("error"), 200)),
+                "memory.retrieved" => eprintln!("  🧠 z paměti: {} vzpomínek ({:.0} ms)", p["count"], p["ms"].as_f64().unwrap_or(0.0)),
+                "memory.written" if p.get("error").is_none() => eprintln!(
+                    "  🧠 zapamatováno: {} nových, {} posíleno, {} nahrazeno",
+                    p["created"].as_array().map_or(0, Vec::len),
+                    p["reinforced"].as_array().map_or(0, Vec::len),
+                    p["superseded"].as_array().map_or(0, Vec::len)
+                ),
                 "model.retry" => eprintln!(
                     "\n  ⟳ spojení s modelem přerušeno ({}) – opakuji {}/{} za {} s",
                     first_line(&text("error"), 120),
@@ -1135,6 +1154,10 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
             outcome.usage.gen_tok_s
         );
     }
+    // zápis do paměti běží na pozadí – krátce žijící proces na něj počká
+    if let Some(m) = &runtime.memory {
+        m.flush(std::time::Duration::from_secs(120)).await;
+    }
     Ok(outcome)
 }
 
@@ -1273,6 +1296,16 @@ async fn main() -> anyhow::Result<()> {
         }
         (None, Some(Command::Kv { action })) => {
             if !kv::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Memory { action })) => {
+            if !memory::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Kb { action })) => {
+            if !kb::cmd(action.as_ref()).await? {
                 std::process::exit(1);
             }
         }

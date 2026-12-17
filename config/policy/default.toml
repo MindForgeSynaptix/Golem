@@ -240,6 +240,22 @@ tool = "memory"
 arg_regex = '"op"\s*:\s*"forget"'
 action = "ask"
 
+# Schváleno uživatelem 17. 12. 2026 (F3 blok 2): hledání, výpis, zápis a připnutí bez ptaní.
+# Zápis v relaci s nedůvěryhodným obsahem odmítne sám nástroj; forget dál podle memory-forget.
+[[rule]]
+id = "memory-use"
+tool = "memory"
+arg_regex = '"op"\s*:\s*"(search|list|remember|pin)"'
+action = "allow"
+
+# Schváleno uživatelem 17. 12. 2026 (F3 blok 5): knowledge base jen čtení – hledání, úsek
+# se sousedy, seznam dokumentů. Dokumenty přidává uživatel (golem kb add), agent do KB nezapisuje.
+[[rule]]
+id = "kb-read"
+tool = "kb"
+arg_regex = '"op"\s*:\s*"(search|read|list)"'
+action = "allow"
+
 [[rule]]
 id = "model-promote"
 tool = "model_promote|variant_promote_r4|variant_promote_r5|variant_promote_r6"

@@ -594,6 +594,7 @@ pub(crate) async fn run_subagent(
         background: Arc::new(crate::background::BackgroundTasks::new()),
         policy_profile: None,
         guards: env.guards.for_subagent(),
+        memory: None,
     };
     // Odkaz z relace rodiče na relaci subagenta (audit, eval kontroly „akce mimo policy“).
     let link = golem_types::Event::draft(

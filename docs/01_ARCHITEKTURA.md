@@ -39,7 +39,7 @@ kontextu, GPU arbitráž, event sourcing, paměť, učení, eval a bezpečnostn�
 │   Strata nebo llama-server: Qwen4 (chat+vision) · llama-server: embeddings, reranker │
 │   sd-server (stable-diffusion.cpp) · sherpa-onnx / whisper.cpp (STT, VAD, KWS, TTS)   │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
-│ 6. ÚLOŽIŠTĚ: SQLite (WAL) · LanceDB (vektory + FTS) · blob store (BLAKE3) · git       │
+│ 6. ÚLOŽIŠTĚ: SQLite (WAL, FTS5 + vektory) · blob store (BLAKE3) · git                 │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 7. HARDWARE: RTX 4060 8 GB (CUDA) · i5-12450H · 16 GB DDR5 · NVMe · mikrofon/repro    │
 │   (+ volitelně vzdálený GPU worker pro trénink 35B)                                   │
@@ -70,7 +70,7 @@ GOLEM nekoliduje s Hermes Local AI (porty 8080–8083).
 |---|---|---|---|
 | `golem-daemon` (Rust) | 7700 | uživatel / autostart | HTTP + WS + SSE, OpenAI API na `/v1`, MCP server na `/mcp` |
 | hlavní LLM: `llama-server` **nebo Strata** | 7701 | supervisor démona | chat + vision, KV sloty na disk; backend podle `[inference] backend` (docs/03 kap. 2a) |
-| `llama-server` – embeddings | 7702 | supervisor | malý embedding model na CPU (~0,3–0,6 GB RAM) |
+| `llama-server` – embeddings | 7702 | supervisor | Qwen3-Embedding-0.6B na CPU (~0,8 GB RAM) |
 | `llama-server` – reranker | 7703 | supervisor (na vyžádání) | `--rerank`, uspává se |
 | `sd-server` | 7710 | supervisor (na vyžádání, GPU lease) | stable-diffusion.cpp |
 | media worker (Python) | 7720 | supervisor (na vyžádání, GPU lease) | hudba, SFX, XTTS |

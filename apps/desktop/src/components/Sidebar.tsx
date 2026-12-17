@@ -22,7 +22,7 @@ function tree(sessions: SessionSummary[]) {
 }
 
 export function Sidebar({ onPick }: { onPick?: () => void }) {
-  const { projects, project, sessions, session, running, selectProject, openSession: open, personas, persona, selectPersona } = useGolem();
+  const { projects, project, sessions, session, running, selectProject, openSession: open, personas, persona, selectPersona, memoryOpen, setMemoryOpen, link } = useGolem();
   const openSession = (id?: string) => {
     open(id);
     onPick?.();
@@ -122,6 +122,21 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
           </ul>
         </nav>
       )}
+
+      <div className={`border-t border-clay-700 px-2 py-2 ${project ? "" : "mt-auto"}`}>
+        <button
+          onClick={() => {
+            setMemoryOpen(!memoryOpen);
+            onPick?.();
+          }}
+          disabled={link !== "open"}
+          aria-pressed={memoryOpen}
+          className={`w-full rounded px-2 py-1 text-left text-[13.5px] disabled:opacity-50 ${memoryOpen ? "bg-clay-700 text-parchment" : "text-parchment-dim hover:bg-clay-800"}`}
+          title="Co si agent pamatuje: vzpomínky, vazby, konsolidace"
+        >
+          Paměť
+        </button>
+      </div>
     </aside>
   );
 }

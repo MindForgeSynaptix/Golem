@@ -810,6 +810,8 @@ async fn run_attempt(
     let profile = task.profile.clone().unwrap_or_else(|| "think".into());
 
     let event_store: Arc<dyn EventStore> = store.clone();
+    // eval měří harness a model: bez hooků a bez paměti (úlohy se nesmí ovlivňovat)
+    let env = &env.without_memory();
     let runtime = env.without_hooks().runtime(
         &workdir,
         llm,

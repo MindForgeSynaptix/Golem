@@ -311,6 +311,38 @@ async fn main() -> anyhow::Result<()> {
         None
     };
 
+    // embedding server NCM ([llm.embed], docs/06): vlastní supervisor, bez notifikací
+    let embed_task = if args.no_llm {
+        None
+    } else {
+        match llama::build_aux(&cfg, &root, "embed") {
+            Ok(Some(c)) => {
+                let date = chrono::Local::now().format("%Y-%m-%d");
+                tracing::info!("embedding server: {}", c.display());
+                let spec = ProcSpec {
+                    name: "llama-embed".into(),
+                    health_url: c.health_url(),
+                    program: c.program.clone(),
+                    args: c.args.clone(),
+                    cwd: root.clone(),
+                    log_path: data_dir.join("logs").join(format!("llama-embed-{date}.log")),
+                };
+                let policy = RestartPolicy {
+                    startup_timeout: Duration::from_secs(120),
+                    ..Default::default()
+                };
+                let event_store: Arc<dyn EventStore> = store.clone();
+                let (sup, _state) = Supervisor::new(spec, policy, Some(event_store));
+                Some(tokio::spawn(sup.run(shutdown_rx.clone())))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!("embedding server se nespustí: {e} (paměť pojede jen přes fulltext)");
+                None
+            }
+        }
+    };
+
     let server = cfg.get("server");
     let addr = format!(
         "{}:{}",
@@ -536,6 +568,36 @@ async fn main() -> anyhow::Result<()> {
         _ => None,
     };
 
+    // konsolidace paměti („spánek“, [memory] consolidation_cron): kontrola každých 10 min,
+    // spustí se po termínu cronu, až agent `consolidation_idle_min` minut nepracuje
+    let sleep_task = match golem_app::GolemEnv::load() {
+        Ok(env) if golem_app::memory::MemorySettings::from_env(&env).is_some()
+            && golem_app::memory::ConsolidationSchedule::from_env(&env).cron.is_some() => {
+            let sched = golem_app::memory::ConsolidationSchedule::from_env(&env);
+            let store = store.clone();
+            let mut stop = shutdown_rx.clone();
+            Some(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(600)) => {}
+                        _ = stop.wait_for(|s| *s) => break,
+                    }
+                    if !golem_app::memory::consolidation_due(&sched, &store, chrono::Utc::now()).await {
+                        continue;
+                    }
+                    match golem_app::memory::run_consolidation(&env, false, Some(&store)).await {
+                        Ok(r) => tracing::info!(
+                            "paměť: konsolidace – {} reflexí, {} rozporů, {} archivováno, {} vektorů doplněno",
+                            r.reflections.len(), r.contradictions.len(), r.archived.len(), r.reembedded
+                        ),
+                        Err(e) => tracing::warn!("paměť: konsolidace selhala: {e}"),
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
+
     tracing::info!("GOLEM démon na http://{addr} (kořen {})", root.display());
     let srv = tokio::spawn({
         let addr = addr.clone();
@@ -552,6 +614,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(t) = sup_task {
         let _ = t.await;
     }
+    if let Some(t) = embed_task {
+        let _ = t.await;
+    }
     if let Some(t) = tg_task {
         let _ = t.await;
     }
@@ -563,6 +628,9 @@ async fn main() -> anyhow::Result<()> {
         t.abort();
     }
     if let Some(t) = update_task {
+        t.abort();
+    }
+    if let Some(t) = sleep_task {
         t.abort();
     }
     let _ = srv.await;

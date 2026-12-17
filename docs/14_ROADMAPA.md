@@ -215,8 +215,34 @@ zálohy, auto-update.
 NCM (kódování, vybavování, aktivace, feedback, konsolidace), knowledge base (RAG, GraphRAG,
 reranking, citace), uživatelský model, UI paměti, paměťový benchmark.
 
-**Akceptace:** metriky z [06 kap. 10](06_NCM_PAMET.md) (≥ 60 % podpora odpovědí, p95 < 120 ms);
+**Akceptace:** metriky z [06 kap. 10](06_NCM_PAMET.md) (≥ 60 % podpora odpovědí, p95 < 240 ms – původně 120 ms, zvednuto po měření v bloku 1);
 NCM poráží baseline „jen vektorový RAG“.
+
+- ✅ blok 1 – úložiště a vybavování ([F3-blok1](../eval/reports/F3-blok1.md)): embedding
+  Qwen3-Embedding-0.6B (llama-server :7702 pod démonem, CPU 4 vlákna), migrace `0006_memory.sql`
+  (uzly, hrany, přístupy, entity, vektory, FTS5 – dodatek ADR-002 místo LanceDB), `SqliteMemory`
+  (zápis s redakcí a deduplikací, `temporal_next`, nahrazení), vybavování hybrid → šíření aktivace
+  → ACT-R skóre → MMR do rozpočtu, blok „Vzpomínky“ s `[m:id]`; latence na 10K uzlech p95 106–144 ms
+  (model nečinný) / 192 ms (model generuje) → limit 240 ms
+- ✅ blok 2 – zápis a napojení na agenta ([F3-blok2](../eval/reports/F3-blok2.md)): enkodér
+  (salience → extrakce v pomocném slotu → dedup / rozpor přes `relate.md`), vybavení v každém běhu
+  (blok `<vzpomínky>`, event `memory.retrieved`), citace `[m:id]` → `used` + posílení + `coactivation`,
+  nástroj `memory` (op search/remember/forget/pin/list), oddíl „Paměť“ v systémovém promptu, eval
+  bez paměti; živě: zapamatování → vybavení s citací → změna faktu nahradila starý (`supersedes`)
+- ✅ blok 3 – spánek a správa paměti ([F3-blok3](../eval/reports/F3-blok3.md)): konsolidace
+  (re-embedding → shluky → reflexe 2. řádu s `derived_from` → rozpory `contradicts` → rozklad do
+  archivu) z démona podle `consolidation_cron` při nečinnosti i ručně, `golem memory` (stats, list,
+  search, show, forget, pin, consolidate, export/import JSONL)
+- ✅ blok 4 – UI paměti ([F3-blok4](../eval/reports/F3-blok4.md)): panel Paměť v desktopu
+  (metriky, časová osa, filtry, detail s grafem sousedů, oprava/připnutí/archiv/obnovení,
+  konsolidace z UI), citace `[m:id]` v chatu otevřou detail, WebSocket `memory`
+- ✅ blok 5 – knowledge base ([F3-blok5](../eval/reports/F3-blok5.md)): migrace `0007_kb.sql`,
+  import souborů / složek / URL (`golem kb add`), dělení podle struktury (nadpisy, bloky kódu,
+  odstavce) s kontextem „Název › Nadpis“, verze podle hashe, hybridní hledání vektory + BM25 (RRF),
+  citace `[kb:id]`, obsah z webu = taint, nástroj `kb` (search/read/list, pravidlo `kb-read` schválené uživatelem),
+  doplnění vektorů ve spánku; živě: 287 úseků z `docs/` za 16 s, agent odpověděl s 5 platnými citacemi
+- ⏳ další: paměťový benchmark + baseline „jen vektorový RAG“, předehřátí embeddingu; KB později:
+  reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)
 

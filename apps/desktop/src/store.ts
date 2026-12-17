@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { getConnection } from "./connection";
 import { applyEvent, fromMessages, type GolemEvent, type Item, type UiMessage } from "./items";
+import { useMemory } from "./memory";
 
 export interface Project {
   path: string;
@@ -98,6 +99,9 @@ interface State {
   monitorHistory: MonitorPoint[];
   monitorOpen: boolean;
   setMonitorOpen: (open: boolean) => void;
+  /** Panel Paměť (vylučuje se s Monitoringem). */
+  memoryOpen: boolean;
+  setMemoryOpen: (open: boolean) => void;
   /** Záloha: běží / výsledek poslední ruční zálohy. */
   backupBusy: boolean;
   backupNote: { ok: boolean; text: string } | null;
@@ -161,7 +165,7 @@ if (typeof window !== "undefined") {
   document.addEventListener("visibilitychange", reportFocus);
 }
 
-function wsSend(msg: object) {
+export function wsSend(msg: object) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
@@ -183,6 +187,7 @@ export const useGolem = create<State>((set, get) => ({
   monitor: null,
   monitorHistory: [],
   monitorOpen: false,
+  memoryOpen: false,
   backupBusy: false,
   backupNote: null,
   toasts: [],
@@ -190,15 +195,19 @@ export const useGolem = create<State>((set, get) => ({
   openToast: (t) => {
     get().dismissToast(t.id);
     if (!t.session_id) return;
-    set({ monitorOpen: false });
+    set({ monitorOpen: false, memoryOpen: false });
     if (get().sessions.some((s) => s.id === t.session_id)) get().openSession(t.session_id);
   },
   backupNow: () => {
     set({ backupBusy: true, backupNote: null });
     wsSend({ type: "backup_now" });
   },
+  setMemoryOpen: (open) => {
+    set({ memoryOpen: open, monitorOpen: open ? false : get().monitorOpen });
+    if (open) useMemory.getState().refresh();
+  },
   setMonitorOpen: (open) => {
-    set({ monitorOpen: open });
+    set({ monitorOpen: open, memoryOpen: open ? false : get().memoryOpen });
     if (open) wsSend({ type: "monitor" });
     scheduleMonitor(get);
   },
@@ -234,6 +243,7 @@ export const useGolem = create<State>((set, get) => ({
       wsSend({ type: "monitor" });
       scheduleMonitor(get);
       reportFocus();
+      if (get().memoryOpen) useMemory.getState().refresh();
       const { project, session } = get();
       if (project) wsSend({ type: "list_sessions", project });
       const last = localStorage.getItem("golem.session");
@@ -265,7 +275,7 @@ export const useGolem = create<State>((set, get) => ({
   openSession: (id) => {
     const { project, persona } = get();
     if (!project) return;
-    set({ notice: null, planReady: false });
+    set({ notice: null, planReady: false, monitorOpen: false, memoryOpen: false });
     wsSend({ type: "open_session", project, session_id: id, persona: id ? undefined : (persona ?? undefined) });
   },
 
@@ -329,6 +339,10 @@ function handle(m: any, set: Set, get: Get) {
       setTimeout(() => get().dismissToast(t.id), t.level === "error" ? 20000 : 9000);
       break;
     }
+    case "memory":
+    case "memory_consolidated":
+      useMemory.getState().receive(m);
+      break;
     case "backup_started":
       set({ backupBusy: true, backupNote: null });
       break;

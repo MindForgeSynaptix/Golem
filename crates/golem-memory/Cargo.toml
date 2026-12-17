@@ -14,3 +14,14 @@ serde.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
+golem-llm.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+futures.workspace = true
+tokio.workspace = true
+blake3.workspace = true
+
+[dev-dependencies]
+golem-store.workspace = true
+futures.workspace = true
+toml.workspace = true

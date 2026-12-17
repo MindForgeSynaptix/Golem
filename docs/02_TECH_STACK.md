@@ -24,7 +24,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Validace | `jsonschema` | validace tool calls a výstupů |
 | Oprava JSON | vlastní modul + `llm_json`/`json5` styl parser | „self-healing“ tool calls z Q2 modelu |
 | Databáze | `sqlx` (SQLite, WAL, migrace) | relační data, eventy, audit |
-| Vektory + FTS | `lancedb` (Rust), `tantivy` (přes LanceDB nebo přímo) | hybridní vyhledávání, embedded |
+| Vektory + FTS | SQLite FTS5 + vektory (BLOB, přesné hledání v RAM) – dodatek ADR-002; `lancedb` až jako pozdější adaptér | hybridní vyhledávání, embedded |
 | Graf v paměti | `petgraph` | šíření aktivace NCM |
 | Hashování | `blake3` | content-addressed bloby, audit řetěz |
 | MCP | `rmcp` 3.x (spec 2026-07-28, kompatibilní s 2025-11-25) | klient i server, stdio + streamable HTTP |
@@ -69,7 +69,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Úloha | Engine | Model (výchozí → upgrade) |
 |---|---|---|
 | Chat, agent, vision | llama.cpp `llama-server` b13141+ (CUDA 12.4) **nebo Strata 0.2.31+** (`strata-q4-lite` / `strata`, MIT) – rozhodne A/B benchmark F0 ([17](17_STRATA_A_UNSLOTH.md)) | **Qwen4-35B-A3B UD-Q2_K_XL** + `mmproj-F16` (llama.cpp); Strata Compact / GSQ-RCO-IQ2_S + naše PLE tabulka (Strata) |
-| Embeddings | llama-server `--embedding` (CPU) | multilingual-e5-small (rychlý) → jina-embeddings-v5 nano/small nebo Qwen3-Embedding-0.6B (kvalita) |
+| Embeddings | llama-server `--embedding --pooling last` (CPU, 4 vlákna) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
 | Reranking | llama-server `--rerank` | bge-reranker-v2-m3 Q4_K_M |
 | Obrázky | stable-diffusion.cpp `sd-server` | SDXL Turbo (už staženo) → Z-Image Turbo / FLUX.2 klein (GGUF) |
 | STT | sherpa-onnx / whisper.cpp | Parakeet TDT 0.6B v3 (25 evropských jazyků) → Whisper large-v3-turbo jako fallback |
@@ -94,7 +94,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Data | Technologie | Soubor |
 |---|---|---|
 | Relace, zprávy, eventy, úlohy, audit, registry | SQLite (WAL, `sqlx`) | `data/golem.db` |
-| Vektory, hybridní hledání | LanceDB | `data/lance/` |
+| Vektory, hybridní hledání | SQLite FTS5 + `memory_vectors` | `data/golem.db` |
 | Velké artefakty (obrázky, audio, checkpointy, datasety) | blob store, BLAKE3 adresy | `data/blobs/ab/cd…` |
 | KV cache relací | llama-server `--slot-save-path` | `data/kv-slots/` (úklid podle `[kv_slots]`) |
 | Skilly, prompty, konfigurace, varianty RSI | git | repozitář + `data/evolve/` worktrees |

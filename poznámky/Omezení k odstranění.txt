@@ -54,3 +54,49 @@ Latence prvního tokenu se plní až od teď, starší běhy ji nemají.
 Historie průběhů se drží jen v otevřeném okně desktopu. Dlouhodobé grafy jdou přes Prometheus.
 
 Zjisti proč bylo tolik místa zaplněno: Restore without the file is safe, since the session just recomputes history and the CLI and TUI will warn about it. Disk holds 59 session-linked files (37.7 GB) and 17 orphans from test GOLEM_HOME; I'm checking the API store and config before writing. něco s kv sloty ale mělo by to být vyřešeno jen mi vysvětli co jsou to kv sloty a k čemu jsou a proč zabírají tolik místa?
+
+F3- Dvě věci, o kterých bys měl vědět:
+Funkci pro skrývání hesel a tokenů jsem přesunul z Telegram konektoru do sdíleného golem-types, aby ji paměť mohla použít. Telegram ji dál používá beze změny.
+Automatické formátování mi omylem přeformátovalo telegram.rs a main.rs démona. Vrátil jsem je a v diffu zůstaly jen moje skutečné změny.
+
+Zkontrolovat jestli je hotový GPU embedding z F3
+
+Ověření našlo čtyři chyby, všechny jsou opravené:
+
+Agent nevěděl, že má paměť. Snažil se zapsat AGENTS.md. Systémový prompt teď říká, že se pamatuje sám a nemá zakládat soubory s poznámkami.
+Do paměti se ukládaly přechodné věci. Globálně se uložilo, že „zápis vyžaduje schválení“, což platí jen pro ten jeden běh. Extrakční prompt teď vylučuje zamítnutá volání, režim oprávnění a podobné věci.
+Změna faktu se nezaznamenala. Heuristika neznala obraty jako „změna“ nebo „od dneška“; teď je zná.
+Nástroj měl jiný název argumentu než policy. Core policy má pravidlo memory-forget na "op", nástroj používal action. Nástroj teď používá op, policy jsem neměnil.
+
+Paměť se po běhu nezapisuje sama v relaci s obsahem z webu, u veřejné persony ani v evalu. Vybavovat se ale smí.
+
+Zbývá jeden problém s latencí. První vybavení po nečinnosti trvalo 429–1177 ms, teplý embedding má ~93 ms. Probouzí se CPU, embed server za to nemůže, a --load-mode mlock to nevyřeší. Limit 240 ms z bloku 1 tak platí pro souvislou práci, ne pro první tah po pauze. Pomohlo by předehřát embedding už ve chvíli, kdy uživatel píše; navrhuji to jako samostatný krok před akceptací F3.
+
+Nástroj memory je hotový, ale zatím ho agent nedostane. Registruje se jen tehdy, když ho policy povolí bez ptaní, a v core policy je zatím jen pravidlo forget = ask. Navrhované pravidlo:
+
+[[rule]]
+id = "memory-use"
+tool = "memory"
+arg_regex = '"op"\s*:\s*"(search|list|remember|pin)"'
+action = "allow"
+
+forget by dál vyžadoval schválení a v relaci s obsahem z webu nástroj zápis odmítne sám. Automatické vybavování a zápis běží i bez tohoto pravidla.
+
+Podrobnosti jsou v F3-blok2.md. Dokumentace v docs/04, 06, 13 a 14 odpovídá kódu.
+
+
+F3-Co jsem živě neověřil: spuštění z démona. Logiku termínu a nečinnosti pokrývá test, napojení v démonu je ověřené jen tím, že se přeloží.
+
+Odchylky od docs
+
+Kód se dělí jednoduchou heuristikou, ne podle AST (tree-sitter by byla nová závislost).
+Kontext úseku je jen „Název › Nadpis“, bez shrnutí modelem.
+Místo skupiny nástrojů kb_* je jeden nástroj kb, stejně jako memory.
+
+Neověřené a odložené
+
+Agent s výsledkem z webu v živém běhu (je pokrytý jen testem).
+Panel KB v desktopu zatím není.
+Na později: reranker (potřebuje stáhnout model, to bych chtěl až s tvým povolením), rozšiřování dotazů, multi-hop, GraphRAG, hledání mezer ve znalostech.
+
+Navržené pravidlo do config/policy/default.toml: kb-read, tool = "kb", op search, read nebo list → allow. Agent v KB jen čte, zapisuješ do ní ty přes CLI.

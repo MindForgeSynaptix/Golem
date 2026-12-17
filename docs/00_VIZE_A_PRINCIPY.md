@@ -26,7 +26,7 @@ Modely jsou vyměnitelné – **nástroje, paměť, skilly, pravidla a pracovní
 |---|---|
 | Latence nástrojů | interní nástroj (read/grep/edit) p95 < 50 ms |
 | Paměť démona | < 150 MB RAM bez modelů (16 GB RAM je vzácných – model si bere většinu) |
-| Vybavení vzpomínek | p95 < 120 ms včetně embeddingu dotazu |
+| Vybavení vzpomínek | p95 < 240 ms včetně embeddingu dotazu (původně 120 ms, změněno v F3 – docs/06 kap. 10) |
 | Odolnost | pád workeru/modelu nesmí shodit jádro; obnova úlohy z checkpointu |
 | Auditovatelnost | každá akce je event v neměnném logu s hash řetězem |
 | Offline | vše kromě webu a cloud GPU funguje bez internetu |

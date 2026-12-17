@@ -66,7 +66,8 @@
               "entities": {"type": "array", "items": {"type": "string"}},
               "importance": {"type": "number", "minimum": 0, "maximum": 1},
               "valence": {"enum": ["success", "failure", "failure_fixed", "neutral"]},
-              "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+              "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+              "scope": {"enum": ["user", "project", "global"]}
             },
             "additionalProperties": false
           }

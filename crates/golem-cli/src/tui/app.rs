@@ -433,6 +433,16 @@ impl App {
                 ),
             ),
             "model.error" => self.notice(Level::Error, format!("model: {}", s("error"))),
+            "memory.retrieved" => self.notice(Level::Info, format!("🧠 z paměti: {} vzpomínek", p["count"])),
+            "memory.written" if p.get("error").is_none() => {
+                let n = |k: &str| p[k].as_array().map_or(0, Vec::len);
+                if n("created") + n("reinforced") + n("superseded") > 0 {
+                    self.notice(
+                        Level::Info,
+                        format!("🧠 zapamatováno: {} nových, {} posíleno, {} nahrazeno", n("created"), n("reinforced"), n("superseded")),
+                    );
+                }
+            }
             "model.retry" => {
                 if p["live"].as_bool().unwrap_or(true) && self.stream_open {
                     let n = |k: &str| p["discard"][k].as_u64().unwrap_or(0) as usize;

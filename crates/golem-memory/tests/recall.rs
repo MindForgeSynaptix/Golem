@@ -1,0 +1,756 @@
+//! Zápis a vybavování nad SQLite v paměti s deterministickým „embedderem“ (pytel slov →
+//! hashované dimenze). Skutečný model měří `examples/recall_bench.rs`.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use golem_llm::{EmbedKind, Embedder, LlmError};
+use golem_memory::{
+    Cue, EdgeKind, MemoryConfig, MemoryKind, NewMemory, RememberOutcome, SqliteMemory, Valence,
+};
+
+struct BagOfWords;
+
+const DIM: usize = 256;
+
+fn bag(text: &str) -> Vec<f32> {
+    let mut v = vec![0f32; DIM];
+    for w in text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+    {
+        let w: String = w.to_lowercase().chars().take(5).collect();
+        let h = w.bytes().fold(1469598103934665603u64, |h, b| {
+            (h ^ b as u64).wrapping_mul(1099511628211)
+        });
+        v[(h % DIM as u64) as usize] += 1.0;
+    }
+    golem_llm::embed::finish_vector(v, None)
+}
+
+#[async_trait]
+impl Embedder for BagOfWords {
+    fn model_id(&self) -> String {
+        "bag@256".into()
+    }
+    async fn embed(&self, texts: &[String], _kind: EmbedKind) -> Result<Vec<Vec<f32>>, LlmError> {
+        Ok(texts.iter().map(|t| bag(t)).collect())
+    }
+}
+
+async fn memory() -> (golem_store::SqliteStore, SqliteMemory) {
+    let store = golem_store::SqliteStore::in_memory().await.unwrap();
+    let mem = SqliteMemory::open(
+        store.pool().clone(),
+        Some(Arc::new(BagOfWords)),
+        MemoryConfig::default(),
+    )
+    .await
+    .unwrap();
+    (store, mem)
+}
+
+fn fact(text: &str) -> NewMemory {
+    NewMemory::new(MemoryKind::Semantic, "global", text)
+}
+
+#[tokio::test]
+async fn remembers_recalls_and_dedups() {
+    let (_s, mem) = memory().await;
+    let a = mem
+        .remember(fact(
+            "Aktualizace llama.cpp se dělá skriptem novy_model.py v LocalAI.",
+        ))
+        .await
+        .unwrap();
+    mem.remember(fact("Uživatel chce odpovědi česky a stručně."))
+        .await
+        .unwrap();
+    mem.remember(fact("MTP na tomto notebooku zpomaluje generování tokenů."))
+        .await
+        .unwrap();
+    // téměř stejná věta = posílení, ne nový uzel
+    let again = mem
+        .remember(fact(
+            "Aktualizace llama.cpp se dělá skriptem novy_model.py v LocalAI!",
+        ))
+        .await
+        .unwrap();
+    assert!(
+        matches!(again, RememberOutcome::Reinforced(ref id, _) if id == a.id()),
+        "{again:?}"
+    );
+    assert_eq!(mem.count().await.unwrap(), 3);
+
+    let r = mem
+        .recall(&Cue::new("Jak se dělá aktualizace llama.cpp?"))
+        .await
+        .unwrap();
+    assert_eq!(r.items[0].id, a.id(), "{:#?}", r.items);
+    assert!(r.items[0].via.contains(&"ann") && r.items[0].via.contains(&"bm25"));
+    let block = r.render();
+    assert!(
+        block.starts_with("<vzpomínky>")
+            && block.contains(&format!("[m:{}]", &a.id()[a.id().len() - 6..]))
+    );
+    assert_eq!(r.resolve_short(&a.id()[a.id().len() - 6..]), Some(a.id()));
+
+    // nesouvisející dotaz nic nevloží (brána relevance)
+    let none = mem
+        .recall(&Cue::new("Kolik stojí letenka do Tokia?"))
+        .await
+        .unwrap();
+    assert!(none.items.is_empty(), "{:#?}", none.items);
+}
+
+#[tokio::test]
+async fn secrets_are_redacted_before_storing() {
+    let (_s, mem) = memory().await;
+    let id = mem
+        .remember(fact("Přihlášení do testovací DB: heslo = Xyzzy-pokus-42"))
+        .await
+        .unwrap();
+    let node = mem.get(id.id()).await.unwrap().unwrap();
+    assert!(!node.content.contains("Xyzzy"), "{}", node.content);
+}
+
+#[tokio::test]
+async fn scope_entities_graph_and_supersede() {
+    let (_s, mem) = memory().await;
+    let mut p = NewMemory::new(
+        MemoryKind::Procedural,
+        "project:golem",
+        "Testy se spouští cargo test --workspace.",
+    );
+    p.entities = vec!["Cargo".into()];
+    let golem = mem.remember(p).await.unwrap();
+    let other = mem
+        .remember(NewMemory::new(
+            MemoryKind::Procedural,
+            "project:jiny",
+            "Testy se spouští pytest -q.",
+        ))
+        .await
+        .unwrap();
+
+    let mut cue = Cue::new("Jak spustit testy?");
+    cue.scopes = vec!["project:golem".into(), "user".into()];
+    let r = mem.recall(&cue).await.unwrap();
+    assert!(r.items.iter().any(|x| x.id == golem.id()));
+    assert!(
+        !r.items.iter().any(|x| x.id == other.id()),
+        "cizí projekt nesmí prosáknout"
+    );
+
+    // entita bez shody slov
+    let mut cue = Cue::new("něco úplně jiného");
+    cue.entities = vec!["cargo".into()];
+    let r = mem.recall(&cue).await.unwrap();
+    assert_eq!(r.items.first().map(|x| x.id.as_str()), Some(golem.id()));
+
+    // šíření aktivace: chyba → oprava (bez společných slov s dotazem)
+    let mut err = fact("Build padá na chybě linkeru LNK1104 u golem.exe.");
+    err.valence = Valence::Failure;
+    let err = mem.remember(err).await.unwrap();
+    let mut fix = fact("Zavřít běžící démona, pak znovu sestavit.");
+    fix.valence = Valence::FailureFixed;
+    let fix = mem.remember(fix).await.unwrap();
+    mem.add_edge(err.id(), fix.id(), EdgeKind::SolvedBy, 0.9)
+        .await
+        .unwrap();
+    let mut cue = Cue::new("Linker hlásí LNK1104 při buildu golem.exe");
+    cue.debugging = true;
+    let r = mem.recall(&cue).await.unwrap();
+    let ids = r.ids();
+    assert!(
+        ids.contains(&err.id().to_string()) && ids.contains(&fix.id().to_string()),
+        "{:#?}",
+        r.items
+    );
+    let f = r.items.iter().find(|x| x.id == fix.id()).unwrap();
+    assert!(f.via.contains(&"graph") && f.parts.valence > 0.0);
+
+    // nahrazení: starší fakt už se nevybaví
+    let new = mem
+        .remember(fact("Testy GOLEMu: cargo nextest run."))
+        .await
+        .unwrap();
+    mem.supersede(golem.id(), new.id()).await.unwrap();
+    let r = mem.recall(&Cue::new("cargo test workspace")).await.unwrap();
+    assert!(!r.items.iter().any(|x| x.id == golem.id()));
+    assert_eq!(
+        mem.get(golem.id()).await.unwrap().unwrap().status,
+        "superseded"
+    );
+}
+
+#[tokio::test]
+async fn budget_mmr_session_and_reopen() {
+    let (store, mem) = memory().await;
+    let topics = [
+        "sekce [llm]",
+        "klíč timeout",
+        "výchozí port",
+        "cesty Windows",
+        "komentáře",
+        "pole agentů",
+        "proměnné prostředí",
+        "chybějící soubor",
+        "duplicitní klíče",
+        "Unicode názvy",
+        "velká čísla",
+        "prázdné tabulky",
+    ];
+    for t in topics {
+        let mut m = NewMemory::new(
+            MemoryKind::Episodic,
+            "global",
+            format!("Upravil jsem parser konfigurace ({t}) a spustil testy parseru."),
+        );
+        m.session_id = Some("s1".into());
+        mem.remember(m).await.unwrap();
+    }
+    let mut cue = Cue::new("parser konfigurace testy");
+    cue.token_budget = 90;
+    let r = mem.recall(&cue).await.unwrap();
+    let used: usize = r
+        .items
+        .iter()
+        .map(|x| golem_memory::estimate_tokens(&x.content) + 12)
+        .sum();
+    assert!(!r.items.is_empty() && used <= 90, "{used}");
+
+    let mut cue = Cue::new("parser konfigurace testy");
+    cue.k_max = 3;
+    assert_eq!(mem.recall(&cue).await.unwrap().items.len(), 3);
+
+    // epizody relace jsou propojené temporal_next
+    let n: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM memory_edges WHERE kind = 'temporal_next'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(n, 11);
+
+    // po znovuotevření se vektory načtou z disku
+    let again = SqliteMemory::open(
+        store.pool().clone(),
+        Some(Arc::new(BagOfWords)),
+        MemoryConfig::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(again.indexed(), 12);
+    let ids = again
+        .recall(&Cue::new("parser konfigurace"))
+        .await
+        .unwrap()
+        .ids();
+    again.record_access(&ids, "retrieved").await.unwrap();
+}
+
+#[tokio::test]
+async fn works_without_embedder() {
+    let store = golem_store::SqliteStore::in_memory().await.unwrap();
+    let mem = SqliteMemory::open(store.pool().clone(), None, MemoryConfig::default())
+        .await
+        .unwrap();
+    let a = mem
+        .remember(fact("Výchozí port hlavního modelu je 7701."))
+        .await
+        .unwrap();
+    let r = mem
+        .recall(&Cue::new("Jaký port má hlavní model?"))
+        .await
+        .unwrap();
+    assert_eq!(
+        r.items.first().map(|x| x.id.as_str()),
+        Some(a.id()),
+        "BM25 stačí i bez vektorů"
+    );
+}
+
+/// Model se skriptovanými odpověďmi (JSON z extrakce a z porovnání).
+struct Scripted(std::sync::Mutex<Vec<String>>, std::sync::atomic::AtomicU32);
+
+#[async_trait]
+impl golem_llm::LlmBackend for Scripted {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+    async fn chat_stream(
+        &self,
+        req: golem_llm::ChatRequest,
+    ) -> Result<futures::stream::BoxStream<'static, Result<golem_llm::Delta, LlmError>>, LlmError>
+    {
+        assert!(req.json_schema.is_some() && req.tools.is_empty());
+        assert_eq!(req.slot, Some(1), "enkodér běží v pomocném slotu");
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let text = self.0.lock().unwrap().remove(0);
+        Ok(Box::pin(futures::stream::iter(vec![
+            Ok(golem_llm::Delta::Text(text)),
+            Ok(golem_llm::Delta::Done),
+        ])))
+    }
+    async fn slot_save(&self, _: u32, _: &str) -> Result<(), LlmError> {
+        Ok(())
+    }
+    async fn slot_restore(&self, _: u32, _: &str) -> Result<(), LlmError> {
+        Ok(())
+    }
+    async fn tokenize_count(&self, t: &str) -> Result<usize, LlmError> {
+        Ok(t.len() / 3)
+    }
+}
+
+#[tokio::test]
+async fn encoder_extracts_and_resolves_contradiction() {
+    use golem_memory::{Encoder, Episode, ScopePolicy};
+    let (_s, mem) = memory().await;
+    let old_text =
+        "Uživatel chce odpovědi v češtině, stručné, s příklady kódu, bez emoji a bez tabulek.";
+    let new_text =
+        "Uživatel chce odpovědi v angličtině, podrobné, s příklady kódu, bez emoji a bez tabulek.";
+    let sim: f32 = bag(old_text)
+        .iter()
+        .zip(bag(new_text))
+        .map(|(a, b)| a * b)
+        .sum();
+    assert!(
+        (0.80..0.92).contains(&sim),
+        "testovací věty musí být v pásmu: {sim}"
+    );
+    let old = mem
+        .remember(NewMemory::new(MemoryKind::Preference, "user", old_text))
+        .await
+        .unwrap();
+
+    let extract = serde_json::json!({"candidates": [
+        {"kind": "preference", "content": new_text, "entities": [], "importance": 0.8,
+         "valence": "neutral", "confidence": 0.9, "scope": "user"},
+        {"kind": "procedural", "content": "Build GOLEMu padá na LNK1104, když běží démon; pomůže ho zavřít.",
+         "entities": ["golem.exe"], "importance": 0.7, "valence": "failure_fixed", "confidence": 0.9, "scope": "project"},
+        {"kind": "semantic", "content": "nejistá věc", "entities": [], "importance": 0.9,
+         "valence": "neutral", "confidence": 0.3, "scope": "global"}
+    ]});
+    let llm = Arc::new(Scripted(
+        std::sync::Mutex::new(vec![
+            extract.to_string(),
+            r#"{"relation": "contradicts"}"#.into(),
+        ]),
+        Default::default(),
+    ));
+    let enc = Encoder::new(llm.clone(), "precise", Some(1));
+    let scopes = ScopePolicy {
+        project: Some("project:golem".into()),
+        persona: None,
+    };
+
+    // bez signálů salience se model nevolá
+    let quiet = Episode {
+        user_text: "díky".into(),
+        completed: true,
+        ..Default::default()
+    };
+    let r = enc.encode(&mem, &quiet, &scopes).await.unwrap();
+    assert!(r.signals.is_empty() && r.llm_calls == 0);
+
+    let ep = Episode {
+        session_id: Some("s1".into()),
+        user_text: "Odteď mi odpovídej anglicky. A oprav build.".into(),
+        final_text: "Příčinou byl běžící démon.".into(),
+        tool_errors: 1,
+        worked: true,
+        completed: true,
+        ..Default::default()
+    };
+    let r = enc.encode(&mem, &ep, &scopes).await.unwrap();
+    assert_eq!(
+        (r.candidates, r.created.len(), r.skipped, r.llm_calls),
+        (3, 2, 1, 2),
+        "{r:?}"
+    );
+    assert_eq!(r.superseded.len(), 1);
+    assert_eq!(r.superseded[0].0, old.id());
+    assert_eq!(
+        mem.get(old.id()).await.unwrap().unwrap().status,
+        "superseded"
+    );
+    let proc = mem.get(&r.created[1]).await.unwrap().unwrap();
+    assert_eq!(
+        (proc.scope.as_str(), proc.valence.as_str()),
+        ("project:golem", "failure_fixed")
+    );
+    assert_eq!(llm.1.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    let mut cue = Cue::new("Jaké odpovědi chce uživatel?");
+    cue.scopes = scopes.recall_scopes();
+    let ids = mem.recall(&cue).await.unwrap().ids();
+    assert!(ids.contains(&r.created[0]) && !ids.contains(&old.id().to_string()));
+}
+
+async fn edge_count(store: &golem_store::SqliteStore, kind: &str) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM memory_edges WHERE kind = ?")
+        .bind(kind)
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+/// Spánek: re-embedding bez vektoru, shluk → reflexe s `derived_from`, rozpor → `contradicts`,
+/// stará nedůležitá vzpomínka → archiv (připnutá a preference ne); zdroje se konsolidují jednou.
+#[tokio::test]
+async fn consolidation_reflects_decays_and_reembeds() {
+    use golem_memory::{ConsolidateOptions, Encoder, consolidate, short_id};
+    let (store, mem) = memory().await;
+    let ep = |t: &str| NewMemory::new(MemoryKind::Episodic, "project:p", t);
+    let texts = [
+        "Cargo build padal na chybě linkeru LNK1104, protože běžel starý golem.exe; pomohlo ukončit proces.",
+        "Linker hlásil LNK1104 při cargo build, golem.exe byl spuštěný; po ukončení procesu build prošel.",
+        "Znovu chyba LNK1104 během cargo build – golem.exe držel běžící démon, ukončení procesu pomohlo.",
+        "LNK1104 u cargo build se objevil i dnes; golem.exe měl otevřený TUI, po zavření linker prošel.",
+    ];
+    let mut ids = vec![];
+    for t in texts {
+        let r = mem.remember(ep(t)).await.unwrap();
+        assert!(
+            matches!(r, RememberOutcome::Created(_)),
+            "parafráze se nesmí sloučit: {t}"
+        );
+        ids.push(r.id().to_string());
+    }
+    mem.remember(ep(
+        "Uživatel má na notebooku tmavé téma terminálu a písmo Cascadia.",
+    ))
+    .await
+    .unwrap();
+    // bez vektoru (embedding server byl nedostupný)
+    let novec = mem
+        .remember_with_vector(fact("Démon GOLEMu poslouchá na portu 7700."), None)
+        .await
+        .unwrap();
+    // staré a nedůležité → archiv; připnutá a preference zůstanou
+    let mut old = vec![];
+    for (kind, pinned, text) in [
+        (
+            MemoryKind::Semantic,
+            false,
+            "Kdysi se zkoušel editor Kakoune.",
+        ),
+        (
+            MemoryKind::Semantic,
+            true,
+            "Heslo k wifi v kavárně bylo na tabuli.",
+        ),
+        (
+            MemoryKind::Preference,
+            false,
+            "Uživatel občas poslouchá jazz.",
+        ),
+    ] {
+        let mut m = NewMemory::new(kind, "user", text);
+        m.importance = 0.2;
+        m.pinned = pinned;
+        old.push(mem.remember(m).await.unwrap().id().to_string());
+    }
+    let past = (chrono::Utc::now() - chrono::Duration::days(60))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    for id in &old {
+        sqlx::query("UPDATE memory_nodes SET created_at = ? WHERE id = ?")
+            .bind(&past)
+            .bind(id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE memory_access SET at = ? WHERE node_id = ?")
+            .bind(&past)
+            .bind(id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+
+    let s: Vec<&str> = ids.iter().map(|i| short_id(i)).collect();
+    let answer = serde_json::json!({
+        "reflections": [
+            {"content": "Chyba LNK1104 při cargo build na Windows znamená, že soubor drží běžící golem.exe (démon) – před buildem ho ukonči.",
+             "kind": "procedural", "importance": 0.8, "confidence": 0.95,
+             "derived_from": [format!("m:{}", s[0]), s[1]]},
+            {"content": "Soubor golem.exe drží vždy otevřený TUI, nikdy démon.", "kind": "semantic",
+             "importance": 0.5, "confidence": 0.9, "derived_from": [s[2], s[3]]},
+            {"content": "Třetí reflexe se už nevezme.", "kind": "semantic",
+             "importance": 0.5, "confidence": 0.9, "derived_from": [s[0], s[1]]}
+        ],
+        "contradictions": [{"ids": [s[2], s[3], "ZZZZZZ"], "description": "kdo drží soubor"}]
+    })
+    .to_string();
+    let llm = Arc::new(Scripted(
+        std::sync::Mutex::new(vec![answer]),
+        Default::default(),
+    ));
+    let enc = Encoder::new(llm.clone(), "precise", Some(1));
+    let mut opts = ConsolidateOptions {
+        cluster_threshold: 0.3,
+        ..Default::default()
+    };
+    let prompt = golem_memory::consolidate::DEFAULT_CONSOLIDATE;
+
+    // dry-run: plán bez modelu a bez zápisu
+    opts.dry_run = true;
+    let plan = consolidate(&mem, Some(&enc), prompt, &opts).await;
+    assert_eq!(
+        (plan.missing_vectors, plan.reembedded, plan.llm_calls),
+        (1, 0, 0)
+    );
+    assert_eq!(plan.clusters.len(), 1, "{:?}", plan.clusters);
+    assert_eq!(plan.clusters[0].ids, ids);
+    assert_eq!(plan.archived, [old[0].clone()]);
+    assert_eq!(mem.count().await.unwrap(), 9);
+
+    opts.dry_run = false;
+    let rep = consolidate(&mem, Some(&enc), prompt, &opts).await;
+    assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+    assert_eq!(
+        (rep.reembedded, rep.llm_calls, rep.reflections.len()),
+        (1, 1, 1)
+    );
+    assert_eq!(rep.archived, [old[0].clone()]);
+    assert_eq!(rep.contradictions.len(), 1);
+    assert_eq!(rep.contradictions[0].ids, [ids[2].clone(), ids[3].clone()]);
+    assert_eq!(rep.skipped, 1, "reflexe na sporných zdrojích se zahodí");
+    assert_eq!(edge_count(&store, "derived_from").await, 2);
+    assert_eq!(edge_count(&store, "contradicts").await, 1);
+    let refl = mem.get(&rep.reflections[0]).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            refl.kind.as_str(),
+            refl.scope.as_str(),
+            refl.confidence as f32
+        ),
+        ("reflection", "project:p", 0.8)
+    );
+    assert_eq!(mem.missing_vectors().await.unwrap(), 0);
+    let r = mem
+        .recall(&Cue::new("Jaký port má démon GOLEMu?"))
+        .await
+        .unwrap();
+    assert_eq!(r.items.first().map(|x| x.id.as_str()), Some(novec.id()));
+    let r = mem
+        .recall(&Cue::new("cargo build hlásí LNK1104, co s tím?"))
+        .await
+        .unwrap();
+    assert!(r.ids().contains(&rep.reflections[0]), "reflexe se vybavuje");
+
+    // podruhé: zdroje už konsolidované, model se nevolá (Scripted by spadl na prázdném seznamu)
+    let again = consolidate(&mem, Some(&enc), prompt, &opts).await;
+    assert!(
+        again.clusters.is_empty() && again.llm_calls == 0,
+        "{again:?}"
+    );
+}
+
+/// Export → import do prázdné databáze: uzly, entity, hrany; opakovaný import nic nezdvojí;
+/// vektory doplní re-embedding; neplatné řádky se nahlásí.
+#[tokio::test]
+async fn export_import_roundtrip() {
+    let (_s1, a) = memory().await;
+    let mut m = fact("Qwen4 na tomto notebooku běží s kontextem 65536 tokenů.");
+    m.entities = vec!["Qwen4".into()];
+    let x = a.remember(m).await.unwrap();
+    let y = a
+        .remember(NewMemory::new(
+            MemoryKind::Preference,
+            "user",
+            "Uživatel chce odpovědi česky.",
+        ))
+        .await
+        .unwrap();
+    a.add_edge(x.id(), y.id(), EdgeKind::Semantic, 0.4)
+        .await
+        .unwrap();
+    a.archive(y.id()).await.unwrap();
+    let active = a.export_jsonl(None, false).await.unwrap();
+    assert_eq!(active.len(), 1, "jen aktivní, hrana k archivované vypadne");
+    let lines = a.export_jsonl(None, true).await.unwrap();
+    assert_eq!(lines.len(), 3);
+    assert!(
+        lines[0].contains("\"record\":\"node\"") && lines[0].contains("\"entities\":[\"qwen4\"]")
+    );
+
+    let (s2, b) = memory().await;
+    let mut text = lines.join("\n");
+    text.push_str("\n{\"record\":\"node\",\"id\":\"X\",\"kind\":\"nic\",\"scope\":\"user\",\"content\":\"c\",\"created_at\":\"2026-01-01T00:00:00Z\"}\nnení json\n");
+    let rep = b.import_jsonl(&text).await.unwrap();
+    assert_eq!((rep.nodes, rep.edges, rep.existing), (2, 1, 0));
+    assert_eq!(
+        rep.invalid.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        [4, 5]
+    );
+    let again = b.import_jsonl(&lines.join("\n")).await.unwrap();
+    assert_eq!((again.nodes, again.edges, again.existing), (0, 0, 3));
+    assert_eq!(b.get(y.id()).await.unwrap().unwrap().status, "archived");
+    assert_eq!(b.missing_vectors().await.unwrap(), 1);
+    assert_eq!(b.reembed_missing(100).await.unwrap(), 1);
+    let r = b.recall(&Cue::new("Jaký kontext má Qwen4?")).await.unwrap();
+    assert_eq!(r.items.first().map(|i| i.id.as_str()), Some(x.id()));
+    let stats = b.stats().await.unwrap();
+    assert_eq!(stats["status"]["archived"], 1);
+    let ents: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memory_entities")
+        .fetch_one(s2.pool())
+        .await
+        .unwrap();
+    assert_eq!(ents, 1);
+}
+
+/// UI paměti: výpis s filtry a stránkováním, detail s hranami, oprava (nová verze převezme
+/// hrany a vybavuje se místo staré), obnovení z archivu, časová osa a metriky.
+#[tokio::test]
+async fn browse_detail_revise_restore() {
+    use golem_memory::{BrowseFilter, Cue};
+    let (_s, mem) = memory().await;
+    let a = mem
+        .remember(fact("Démon GOLEM poslouchá na portu 7700."))
+        .await
+        .unwrap();
+    let mut p = NewMemory::new(
+        MemoryKind::Procedural,
+        "project:p",
+        "Testy projektu se spouští příkazem cargo test --workspace.",
+    );
+    p.entities = vec!["cargo".into()];
+    let b = mem.remember(p).await.unwrap();
+    let c = mem
+        .remember(fact("Záloha běží každou neděli ve dvě ráno."))
+        .await
+        .unwrap();
+    mem.add_edge(a.id(), b.id(), EdgeKind::Semantic, 0.6)
+        .await
+        .unwrap();
+    mem.set_pinned(c.id(), true).await.unwrap();
+
+    let all = mem.browse(&BrowseFilter::default()).await.unwrap();
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
+    assert_eq!(all["items"][0]["id"], c.id(), "nejnovější první");
+    let page = mem
+        .browse(&BrowseFilter {
+            limit: Some(2),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let next = page["next"].as_i64().expect("další stránka");
+    let rest = mem
+        .browse(&BrowseFilter {
+            before: Some(next),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(rest["items"][0]["id"], a.id());
+    assert!(rest["next"].is_null());
+    let f = |text: &str| BrowseFilter {
+        text: Some(text.into()),
+        ..Default::default()
+    };
+    // bez diakritiky a jako prefix; všechna slova musí sedět
+    let hit = mem.browse(&f("zaloha nedel")).await.unwrap();
+    assert_eq!(hit["items"].as_array().unwrap().len(), 1);
+    assert!(
+        mem.browse(&f("záloha port")).await.unwrap()["items"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let proj = mem
+        .browse(&BrowseFilter {
+            scope: Some("project:p".into()),
+            kind: Some("procedural".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(proj["items"][0]["id"], b.id());
+    let pinned = mem
+        .browse(&BrowseFilter {
+            pinned: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(pinned["items"].as_array().unwrap().len(), 1);
+
+    let d = mem.detail(b.id()).await.unwrap().unwrap();
+    assert_eq!(d["entities"], serde_json::json!(["cargo"]));
+    assert_eq!(d["edges"][0]["direction"], "in");
+    assert_eq!(d["edges"][0]["other"]["id"], a.id());
+    assert_eq!(d["access"]["counts"]["written"], 1);
+    assert_eq!(d["has_vector"], true);
+
+    // oprava: nová verze, stará nahrazená, hrany převzaté
+    let new = mem
+        .revise(
+            a.id(),
+            "Démon GOLEM poslouchá na portu 7700 jen na 127.0.0.1.",
+        )
+        .await
+        .unwrap();
+    let old = mem.detail(a.id()).await.unwrap().unwrap();
+    assert_eq!(old["status"], "superseded");
+    let nd = mem.detail(&new).await.unwrap().unwrap();
+    assert_eq!(nd["provenance"]["author"], "user");
+    assert!(nd["confidence"].as_f64().unwrap() > 0.89);
+    let kinds: Vec<&str> = nd["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"semantic") && kinds.contains(&"supersedes"));
+    let r = mem
+        .recall(&Cue::new("Na jakém portu poslouchá démon?"))
+        .await
+        .unwrap();
+    assert_eq!(r.items[0].id, new, "vybaví se opravená verze");
+    assert!(mem.revise(a.id(), "znovu").await.is_err(), "nahrazená ne");
+
+    // archiv a obnovení
+    mem.archive(b.id()).await.unwrap();
+    let arch = mem
+        .browse(&BrowseFilter {
+            status: Some("archived".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(arch["items"][0]["id"], b.id());
+    assert!(mem.restore(b.id()).await.unwrap());
+    assert!(!mem.restore(a.id()).await.unwrap(), "nahrazená se neobnoví");
+    let r = mem
+        .recall(&Cue {
+            scopes: vec!["project:p".into()],
+            ..Cue::new("Jak spustit testy projektu cargo?")
+        })
+        .await
+        .unwrap();
+    assert!(r.items.iter().any(|i| i.id == b.id()));
+
+    let tl = mem.timeline(None, 7).await.unwrap();
+    let tl = tl.as_array().unwrap();
+    assert_eq!(tl.len(), 7);
+    let total: i64 = tl
+        .iter()
+        .flat_map(|d| d["kinds"].as_object().unwrap().values())
+        .map(|v| v.as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 4, "3 + opravená verze");
+    let u = mem.usage(7).await.unwrap();
+    assert_eq!(u["access"]["written"]["count"], 4);
+    mem.record_access(std::slice::from_ref(&new), "retrieved")
+        .await
+        .unwrap();
+    mem.record_access(std::slice::from_ref(&new), "used")
+        .await
+        .unwrap();
+    let u = mem.usage(7).await.unwrap();
+    assert_eq!(u["cite_rate"], 1.0);
+}

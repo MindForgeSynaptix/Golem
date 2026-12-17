@@ -43,7 +43,7 @@
 | Projekty | seznam, instrukce `GOLEM.md`, backlog, relace, paměť projektu, index |
 | Agenti | běžící subagenti, jejich kontext, stav, zrušení; definice agentů (editor) |
 | Úlohy | background a plánované úlohy, workflow, cron, historie běhů |
-| Paměť | graf asociací, časová osa, filtry, editace, metriky paměti |
+| Paměť | graf asociací, časová osa, filtry, editace, metriky paměti – ✅ F3 blok 4 (graf zatím sousedé jedné vzpomínky; docs/06 kap. 9) |
 | Skilly | knihovna, metriky (A/B delta, použití), Ctx2Skill běhy, schvalování návrhů |
 | Studio (Trenažér) | průvodce jobem (výběr metody, kvantizace, REAP, export – inspirace Unsloth Studio), VRAM estimátor, živé grafy loss/lr, porovnání běhů, registry modelů, Data Recipes (dataset z PDF/CSV/DOCX/repozitáře) |
 | Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač |

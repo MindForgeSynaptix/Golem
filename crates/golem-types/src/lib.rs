@@ -1,6 +1,8 @@
 //! Sdílené typy GOLEMu. Nezávisí na žádném jiném crate workspace.
 //! Kontrakty odpovídají `schemas/*.schema.json` (od F1 se schémata generují přes `schemars`).
 
+pub mod redact;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
