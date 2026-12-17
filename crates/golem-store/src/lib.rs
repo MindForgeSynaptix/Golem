@@ -5,11 +5,14 @@
 
 pub mod eval;
 pub mod sessions;
+pub mod snapshot;
 pub mod sqlite;
+pub mod tasks;
 
 pub use eval::EvalResultRow;
-pub use sessions::SessionRecord;
+pub use sessions::{SessionRecord, SessionSummary};
 pub use sqlite::SqliteStore;
+pub use tasks::{Executor, TaskRecord, TaskRun, TaskSpec};
 
 use std::fs;
 use std::io;

@@ -14,6 +14,8 @@
     "profile": {"type": "string"},
     "prompt_file": {"type": "string"},
     "fixture": {"type": "string"},
+    "setup": {"type": "array", "items": {"type": "string"}, "description": "příkazy v pracovní složce po zkopírování fixture (např. git init u agentic úloh)"},
+    "reference_commit": {"type": "string", "description": "jen validate_eval: zpráva commitu reference/ u úloh se setupem"},
     "verifier": {
       "type": "object",
       "required": ["kind"],

@@ -106,6 +106,110 @@ zálohy, auto-update.
 **Akceptace:** úlohy z golem-bench coding/agentic ≥ baseline Hermesu se stejným modelem;
 3 paralelní subagenti bez kolizí (worktree); UI 60 fps při 2 000 zprávách.
 
+**Průběh F2:**
+- ✅ git nástroje (`git_status`, `git_diff`, `git_log`), worktree izolace subagentů s přenosem
+  změn `subagent_merge`, paralelní subagenti s vlastními KV sloty – **akceptace „3 paralelní
+  subagenti bez kolizí“ splněna** (živě: 3 coder subagenti naráz, fáze 96 s vs. 230 s za sebou,
+  testy 3/3; [F2-worktree-subagents](../eval/reports/F2-worktree-subagents.md))
+- ✅ pravidlo `subagent-merge` (schváleno uživatelem 15. 12. 2026); subagent dědí příznak
+  nedůvěryhodného kontextu (oprava obcházení `tainted-escalation`)
+- ✅ hooky v1: příkazové hooky (UserPromptSubmit, PreToolUse, PostToolUse, Stop) s potvrzením
+  důvěry, `golem hooks [list|trust]` ([F2-hooks](../eval/reports/F2-hooks.md))
+- ✅ subagenti na pozadí (`task … background: true`, doručení výsledku, čekání před koncem)
+  ([F2-background-subagents](../eval/reports/F2-background-subagents.md))
+- ✅ týmy: `config/teams/*.toml`, nástroj `team` (deterministické kroky, předávání výsledků,
+  sdílený worktree), týmy `feature` a `bugfix` ([F2-teams](../eval/reports/F2-teams.md));
+  pravidlo `teams` schválené uživatelem 15. 12. 2026
+- ✅ MCP klient (stdio, `rmcp` 3.14; potvrzení `golem mcp trust`, nástroje `mcp__<server>__*` pod
+  policy, taint) a MCP server `golem mcp serve` (stdio, policy, audit); oprava event store pro
+  souběžný zápis více procesů ([F2-mcp](../eval/reports/F2-mcp.md)); HTTP transport s démonem
+- ✅ nástroj `web`: `search` (DuckDuckGo bez klíče / SearXNG / Brave API z `[web]`) a `fetch`
+  (readability → Markdown, zdroj pro citaci, stránkování), výstup taint, ochrana proti SSRF
+  (i po DNS a přesměrování) – [F2-web](../eval/reports/F2-web.md); pravidlo `web-fetch-tainted`
+  (fetch adresy sestavené modelem v nedůvěryhodné relaci → schválení; schváleno 15. 12. 2026)
+- ✅ prohlížeč přes CDP: `browser_open|snapshot|click|type|close` (Chrome/Edge, vlastní dočasný
+  profil, zákaz stahování a vyplňování hesel/plateb, Job Object) –
+  [F2-browser](../eval/reports/F2-browser.md); pravidla `browser`, `browser-type`, `browser-local`,
+  `browser-tainted` (schváleno uživatelem 15. 12. 2026)
+- ✅ LSP: `lsp_diagnostics`, `lsp_symbols`, `lsp_definition` (vlastní klient, rust-analyzer/
+  pyright/tsserver/gopls/clangd podle instalace), diagnostika po `edit`/`write`; server nespouští
+  kód projektu (`allow_build = false`) – [F2-lsp](../eval/reports/F2-lsp.md)
+- ✅ checkpointy a rewind: snímky souborů před `write`/`edit`/`subagent_merge` (blob store),
+  checkpoint každého tahu, `/rewind [N]` v TUI a `golem rewind` (soubory i konverzace, audit
+  `session.rewound` se zálohami) – [F2-checkpoints](../eval/reports/F2-checkpoints.md)
+- ✅ plan režim: jen čtení, plán ve struktuře Cíl/Kroky/Ověření/Rizika, schválení uživatelem
+  (TUI dialog a/k/n, headless dotaz v terminálu) s přepnutím režimu a provedením, `/plan` –
+  [F2-plan](../eval/reports/F2-plan.md)
+- ✅ větvení a editace relací: větev = relace bez posledních N tahů (rodič zůstává, migrace
+  `parent_session_id`/`branch_turn`), `/edit`, `/retry`, `/branch`, `/sessions`, `/switch`,
+  `golem sessions`, `golem branch` – [F2-branches](../eval/reports/F2-branches.md)
+- ✅ plánované úlohy (cron): tabulka `tasks`, `golem cron add/list/run/pause/resume/rm`,
+  plánovač v golem-daemonu (headless běh bez terminálu, výsledky v `data/tasks/`, audit) –
+  [F2-cron](../eval/reports/F2-cron.md)
+- ✅ workflow engine: YAML postupy z kroků `tool`/`agent` (stejná policy jako agent), šablony,
+  podmínky, checkpoint po každém kroku a `golem workflow resume`, spouštění ručně/cronem/hookem
+  – [F2-workflow](../eval/reports/F2-workflow.md)
+- ✅ desktop UI v1 (Tauri 2 + React 19, `apps/desktop`): projekty a relace, streamovaný chat
+  s kroky agenta, schvalování a schválení plánu, režimy, stav; démon má hub relací (`/ws`
+  s tokenem, jeden běh naráz, obnova rozpracovaného běhu po připojení). Virtualizovaný seznam:
+  165 fps (strop monitoru) při 2 000 zprávách, stream p95 6–12 ms/snímek –
+  [F2-desktop](../eval/reports/F2-desktop.md)
+- ✅ OpenAI API endpoint: `GET /v1/models`, `POST /v1/chat/completions` (model `golem` =
+  agent s nástroji a policy, stream, navázání relace, fronta při běžícím agentovi; ostatní
+  modely průchodem na llama-server), klíč = token démona, `[api]` v golem.toml; ověřeno
+  oficiálním SDK `openai` – [F2-openai-api](../eval/reports/F2-openai-api.md)
+- ✅ Telegram konektor (v démonovi, Bot API long polling): chat s agentem v projektu s průběhem
+  v jedné zprávě, schvalování akcí tlačítky (i z desktopu/API), plán → provést, `/projekt`
+  `/rezim` `/nova` `/stop` `/stav`, výsledky `golem cron`; jen `allowed_user_ids`, token ve
+  Windows Credential Manageru (`golem telegram token|ids|status`), redakce tajných údajů –
+  [F2-telegram](../eval/reports/F2-telegram.md)
+- ✅ persony a chatboti: `config/personas/*.toml` (jméno, pravidla, jazyk, profil, nástroje,
+  policy profil, který jen zpřísňuje – rozhoduje přísnější z výchozí policy a profilu);
+  `golem --persona`, `golem personas`, výběr v desktopu, model `golem/<persona>` v API,
+  `/persona` na Telegramu; veřejný chatbot pro cizí lidi (persona s `public-bot`, vlastní
+  složka, bez schvalování a detailů, limity) – [F2-persony](../eval/reports/F2-persony.md)
+- ✅ `golem connect`: brána démona `/v1/messages` (+ `count_tokens`) a `/v1/responses`
+  (+ `input_tokens`) jako průchod na nativní endpointy llama-serveru (token démona, audit
+  `api.connect`, doplnění polí streamu, která llama-server vynechává); `golem connect
+  [claude-code|codex|opencode|hermes] [--check] [--output json]` – nastavení a ověření
+  1 promptem + 1 voláním nástroje – [F2-connect](../eval/reports/F2-connect.md)
+- ✅ monitoring: GPU (VRAM, využití, teplota, příkon přes nvidia-smi), RAM/CPU (Win32), model
+  (`/metrics` llama-serveru, průměrné rychlosti z čítačů), agent za 1 h / 24 h z event logu
+  (tokeny, tok/s, prefill, latence 1. tokenu – nově v `model.usage`, běhy, chyby a zamítnutí
+  nástrojů); `/metrics` (Prometheus), `/api/monitor`, WS `monitor`, `golem monitor [--watch]
+  [--json]` (i bez démona), panel Monitoring a údaj VRAM/teplota v desktopu –
+  [F2-monitoring](../eval/reports/F2-monitoring.md)
+- ✅ zálohy: denní snímek `data/` v démonu (cron s dohnáním zmeškané zálohy), SQLite přes
+  `VACUUM INTO` + kontrola integrity a hash řetězu, manifest s BLAKE3, bloby sdílené hard
+  linkem, rotace `keep_days`/`keep_min`, volitelně `sync_dir`; `golem backup
+  [list|now|verify|restore]`, obnova odsune současná data a připojí novější eventy (replay);
+  sekce Zálohy v panelu Monitoring – [F2-zalohy](../eval/reports/F2-zalohy.md)
+- ✅ úklid KV slotů relací (`data/kv-slots`): démon každou hodinu maže sloty bez relace,
+  staré a nad limitem (`[kv_slots]`, nejnovější se drží), odkaz v relaci vynuluje;
+  `golem kv [list|gc]`, údaj v monitoringu – [F2-kv-slots](../eval/reports/F2-kv-slots.md)
+- ✅ auto-update: démon jednou za `interval_h` zkontroluje GOLEM (git vůči `origin/main`) a
+  nejnovější build llama.cpp (GitHub, hlásí až od `notify_build_gap` buildů), novinku jednou
+  jako event `system.update.available` + notifikaci; `golem update [check|llama]` – instalace
+  buildu llama.cpp do `data/llama.cpp/<tag>` jen se SHA-256 z GitHubu a kontrolou
+  `--version`, pin `llamacpp_dir` se mění ručně po smoke testu a A/B –
+  [F2-auto-update](../eval/reports/F2-auto-update.md)
+- ✅ shell na pozadí: `shell {background: true}` (limit až 24 h, sandbox Job Object), nástroj
+  `shell_job` (list/output/kill vlastní relace, pravidlo `session-internal`), doběhnutí se
+  doručí do relace (`shell.background.delivered`); živě s agentem –
+  [F2-shell-background](../eval/reports/F2-shell-background.md)
+- ✅ notifikace: centrum v démonu (konec delší úlohy agenta, schválení, příkaz/subagent na
+  pozadí, cron úloha, selhaná záloha, aktualizace, pád modelu) → upozornění v desktopu,
+  systémová notifikace Windows jen bez fokusu okna, volitelně Telegram; `[notifications]`,
+  `golem notify test` – [F2-notifikace](../eval/reports/F2-notifikace.md)
+- ✅ akceptace F2 ([F2-akceptace](../eval/reports/F2-akceptace.md)): UI 60 fps ✅ (165 fps),
+  3 paralelní subagenti ✅; golem-bench coding/agentic vs. Hermes – měření 1 (16. 12. 2026)
+  GOLEM 15/21, Hermes 19/21 (agentic 8/9 : 8/9, coding 8/12 : 11/12; p = 0,24) → nesplněno,
+  měření rušené kolísáním rychlosti serveru a druhým modelem v paměti; poté převzato 13 bodů
+  z uživatelova Hermesu – pojistky smyčky, tolerantní `edit`, oprava volání, komprese
+  ([F2-hermes-pruzkum](../eval/reports/F2-hermes-pruzkum.md)); měření 2 (prokládané, 5 kol, jeden
+  model v paměti) GOLEM 26/35, Hermes 25/35 (agentic 10/15 : 9/15, coding 16/20 : 16/20; p = 1,0),
+  GOLEM rychlejší ve všech úlohách (Ø 265 s vs. 354 s) → ≥ baseline ✅
+
 ## F3 – Paměť a znalosti (≈ 4–5 týdnů)
 
 NCM (kódování, vybavování, aktivace, feedback, konsolidace), knowledge base (RAG, GraphRAG,

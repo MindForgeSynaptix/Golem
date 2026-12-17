@@ -15,6 +15,71 @@ pub fn compaction_range(messages: &[Message]) -> Option<(usize, usize)> {
     (end >= start + 2).then_some((start, end))
 }
 
+/// Začátek textu, který nahradil starý výstup nástroje.
+pub const PRUNED_MARK: &str = "[starý výstup zkrácen]";
+
+/// Levné ořezání před kompresí modelem (zkušenost z Hermesu): velké výstupy nástrojů starší
+/// než posledních `keep_recent` zpráv nahradí jeden řádek – nástroj, argument, první a poslední
+/// řádek výstupu. Páry volání ↔ výsledek zůstávají celé. Vrací počet ušetřených znaků.
+pub fn prune_tool_outputs(messages: &mut [Message], keep_recent: usize, min_chars: usize) -> usize {
+    let limit = messages.len().saturating_sub(keep_recent);
+    let mut saved = 0;
+    for i in 0..limit {
+        if messages[i].role != Role::Tool {
+            continue;
+        }
+        let text = text_of(&messages[i]);
+        let chars = text.chars().count();
+        if chars < min_chars || text.starts_with(PRUNED_MARK) {
+            continue;
+        }
+        let id = messages[i].tool_call_id.clone();
+        let call = messages[..i]
+            .iter()
+            .rev()
+            .flat_map(|m| m.tool_calls.iter())
+            .find(|c| Some(&c.id) == id.as_ref());
+        let what = call.map_or_else(String::new, |c| {
+            let arg = ["command", "path", "pattern", "url", "query"]
+                .iter()
+                .find_map(|k| {
+                    c.arguments
+                        .get(*k)
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| c.arguments.to_string());
+            format!(" {} {}", c.name, clip_line(&arg, 100))
+        });
+        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        let first = clip_line(lines.next().unwrap_or(""), 120);
+        let last = clip_line(
+            text.lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .unwrap_or(""),
+            160,
+        );
+        let stub = format!(
+            "{PRUNED_MARK}{what} → {first} … ({} řádků) | poslední: {last}. Celý výstup už v kontextu \
+             není; když ho potřebuješ, zopakuj nástroj.",
+            text.lines().count()
+        );
+        saved += chars.saturating_sub(stub.chars().count());
+        messages[i].content = vec![ContentPart::Text { text: stub }];
+    }
+    saved
+}
+
+fn clip_line(s: &str, max: usize) -> String {
+    let s = s.replace('\n', " ");
+    if s.chars().count() <= max {
+        s
+    } else {
+        s.chars().take(max).collect::<String>() + "…"
+    }
+}
+
 fn text_of(m: &Message) -> String {
     m.content
         .iter()
@@ -133,6 +198,54 @@ mod tests {
             tool_call_id: None,
             reasoning: Some("tajné uvažování".into()),
         }
+    }
+
+    #[test]
+    fn prunes_old_large_tool_outputs_only() {
+        let mut h = history();
+        let shell = Message {
+            role: Role::Tool,
+            content: vec![ContentPart::Text {
+                text: format!(
+                    "exit code: 1 (2.0 s)\n{}FAILED test_x - assert 1 == 2\n",
+                    "řádek\n".repeat(400)
+                ),
+            }],
+            tool_calls: vec![],
+            tool_call_id: Some("s".into()),
+            reasoning: None,
+        };
+        h.insert(
+            4,
+            Message {
+                role: Role::Assistant,
+                content: vec![],
+                tool_calls: vec![ToolCall {
+                    id: "s".into(),
+                    name: "shell".into(),
+                    arguments: serde_json::json!({"command": "python -m pytest -q"}),
+                }],
+                tool_call_id: None,
+                reasoning: None,
+            },
+        );
+        h.insert(5, shell);
+        let len = h.len();
+        let saved = prune_tool_outputs(&mut h, 4, 1000);
+        assert!(saved > 3000, "{saved}");
+        assert_eq!(h.len(), len);
+        let t = text_of(&h[5]);
+        assert!(
+            t.starts_with(PRUNED_MARK) && t.contains("shell python -m pytest -q"),
+            "{t}"
+        );
+        assert!(
+            t.contains("exit code: 1") && t.contains("FAILED test_x"),
+            "{t}"
+        );
+        assert!(text_of(&h[3]).starts_with(PRUNED_MARK)); // starý velký read
+        assert_eq!(text_of(&h[len - 1]), "exit code: 0"); // poslední zprávy beze změny
+        assert_eq!(prune_tool_outputs(&mut h, 4, 1000), 0, "podruhé už nic");
     }
 
     fn history() -> Vec<Message> {

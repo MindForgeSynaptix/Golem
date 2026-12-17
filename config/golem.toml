@@ -20,6 +20,17 @@ host = "127.0.0.1"
 port = 7700
 auth_token_file = "data/auth.token"
 
+# OpenAI-kompatibilní API démona (docs/13 kap. 3): http://127.0.0.1:7700/v1, API klíč = token výše.
+# Model "golem" = agent GOLEMu v projektu (nástroje, policy, schvalování přes připojené UI;
+# bez UI se akce vyžadující souhlas zamítají). Jiný model = průchod na llama-server.
+[api]
+# project = "C:/cesta/k/projektu"   # výchozí projekt; jinak hlavička X-Golem-Project
+mode = "ask"                         # výchozí režim; jiný hlavičkou X-Golem-Mode
+modes = ["ask", "plan", "accept-edits"]   # režimy povolené přes API (auto/sandbox-yolo jen vědomě)
+passthrough = true                   # ostatní modely → llama-server (i s klientskými nástroji)
+show_tools = true                    # kroky nástrojů v reasoning_content
+queue_timeout_s = 600                # jak dlouho čekat, když agent pracuje jinde
+
 # ---------------------------------------------------------------------------------------------
 # Inferenční backend hlavního modelu (docs/03 kap. 2a, docs/17, ADR-015)
 #   "llama.cpp" – výchozí: vyhrál A/B F0 14. 12. 2026 (agentní tah 4,4 s vs 8,4 s na Stratě, eval/reports/F0-backend-ab.md)
@@ -40,7 +51,7 @@ mmproj   = "model/mmproj-F16.gguf"
 host     = "127.0.0.1"
 port     = 7701
 ctx_size = 131072
-parallel = 2               # slot 0 hlavní agent, slot 1 subagent/pomocné úlohy (ověřit benchmarkem F0)
+parallel = 4               # slot 0 hlavní agent, 1–3 subagenti (paralelně) a pomocné úlohy; KV je sdílená (kv_unified)
 kv_unified = true
 threads  = 8
 threads_batch = 8
@@ -76,11 +87,14 @@ lora = []
 # VŽDY posílat OBA přepínače konzistentně: llama-server s --reasoning auto sám doplní
 # enable_thinking=true, takže samotné reasoning_effort="off" skončí chybou šablony
 # (ověřeno smoke_test.py 12. 12. 2026).
+# min_p 0.05 (16. 12. 2026): Hermes neposílá vzorkování → server použije min_p 0.05 (výchozí
+# llama.cpp); s 0.0 při teplotě 1.0 a kvantu Q2 GOLEM častěji vybral málo pravděpodobný token
+# (eval/reports/F2-hermes-pruzkum.md, bod A).
 [llm.profiles.think]
 temperature = 1.0
 top_p = 0.95
 top_k = 20
-min_p = 0.0
+min_p = 0.05
 presence_penalty = 0.0
 chat_template_kwargs = { enable_thinking = true, reasoning_effort = "high" }
 
@@ -88,7 +102,7 @@ chat_template_kwargs = { enable_thinking = true, reasoning_effort = "high" }
 temperature = 1.0
 top_p = 0.95
 top_k = 20
-min_p = 0.0
+min_p = 0.05
 presence_penalty = 0.0
 chat_template_kwargs = { enable_thinking = true, reasoning_effort = "xhigh" }
 
@@ -106,6 +120,17 @@ top_p = 0.9
 top_k = 20
 min_p = 0.05
 presence_penalty = 0.0
+chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+
+# Shrnutí a komprese: bez přemýšlení, nízká teplota a stop na začátku volání nástroje – Qwen4
+# jinak místo souhrnu pokračuje jako agent a pošle <tool_call> (lekce z launcheru Local AI).
+[llm.profiles.summary]
+temperature = 0.3
+top_p = 0.9
+top_k = 20
+min_p = 0.05
+presence_penalty = 0.0
+stop = ["<tool_call>", "<function="]
 chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
 
 [llm.profiles.voice]
@@ -173,8 +198,13 @@ unhealthy_after = 3                    # tolik neúspěšných /health za sebou 
 max_restarts = 5                       # v okně restart_window_s; pak stav failed
 restart_window_s = 600
 
+[scheduler]                            # plánované úlohy (`golem cron`, docs/04 kap. 11) – spouští je golem-daemon
+enabled = true
+tick_s = 30                            # jak často démon kontroluje termíny
+run_timeout_min = 60                   # běh déle = ukončen (stav timeout)
+
 [context]
-system_prompt_max_tokens = 1500
+system_prompt_max_tokens = 2200
 tool_schemas_max_tokens  = 3000
 skills_index_max_tokens  = 1000
 instructions_max_tokens  = 2000
@@ -182,7 +212,7 @@ memories_max_tokens      = 1500
 tool_result_inline_max_tokens = 2000   # větší výstup → blob + náhled
 compact_at_ratio   = 0.75
 compact_target_tokens = 2000
-compact_profile    = "fast"            # komprese bez přemýšlení (lekce z Hermesu)
+compact_profile    = "summary"         # komprese bez přemýšlení, t 0.3, stop na <tool_call>
 rolling_summary    = true              # průběžné shrnutí na pozadí (slot 1)
 instruction_files  = ["GOLEM.md", "AGENTS.md", "CLAUDE.md"]
 
@@ -191,10 +221,22 @@ default_persona = "golem"
 default_profile = "think"
 max_turns = 80
 parallel_readonly_tools = true
-stuck_same_error = 3
-stuck_same_call  = 4
-subagent_max_concurrent = 2            # = počet slotů llama-serveru
+subagent_max_concurrent = 3            # nejvýš počet slotů llama-serveru − 1 (slot 0 = hlavní relace)
 agents_dirs = ["config/agents"]
+
+# Pojistky smyčky pro malý lokální model (eval/reports/F2-hermes-pruzkum.md, crates/golem-agent/src/guards.rs)
+[agent.guards]
+stall_nudges    = 2                    # odpověď bez nástroje se slibem / prázdná / jen uvažování → „proveď to“ (max za běh)
+verify_on_stop  = true                 # konec po změně kódu bez spuštění/testu nebo s otevřenými todo → výzva ověřit
+verify_nudges   = 2
+plan_gate       = true                 # první zápis kódového souboru až po plánu v todo (nikdy neblokuje natrvalo)
+plan_min_items  = 3
+same_call_warn  = 3                    # stejné volání: varování k výsledku / zastavení se shrnutím
+same_call_stop  = 5
+same_error_warn = 2                    # stejná chyba nástroje (neúspěšný shell se nepočítá)
+same_error_stop = 4
+model_retries   = 5                    # přerušené spojení / stream / načítání modelu: kolikrát tah zopakovat
+model_retry_delay_ms = 2000            # první prodleva, dál dvojnásobná, strop 30 s (2+4+8+16+30 s ≈ 1 min)
 
 [permissions]
 default_mode = "ask"                   # ask | accept-edits | plan | auto | sandbox-yolo
@@ -209,6 +251,44 @@ appcontainer = "sandbox-yolo"          # izolace souborů a sítě pro shell: sa
 # ACE pro SID kontejneru „golem.sandbox“ (jen čtení). Projekt dostane plný přístup vždy.
 # Např. ["~/AppData/Local/Python/pythoncore-3.14-64", "~/.cargo/bin"]
 read_paths = []
+
+[hooks]                                # docs/04 kap. 5 – příkazové hooky: config/hooks.toml + <projekt>/.golem/hooks.toml
+enabled = true                         # běží jen soubory potvrzené příkazem `golem hooks trust` (otisk obsahu)
+                                       # vzor: config/hooks.example.toml; eval běží vždy bez hooků
+
+[mcp]                                  # docs/13 – MCP klient: config/mcp.json + <projekt>/.golem/mcp.json
+enabled = true                         # spouští se jen zapnuté servery z potvrzených souborů (`golem mcp trust`)
+connect_timeout_s = 30                 # spuštění + handshake + seznam nástrojů; nástroje = mcp__<server>__<nástroj>
+                                       # (policy: výchozí „ptát se“, povolení např. tool = "mcp__docs__*");
+                                       # GOLEM jako MCP server: `golem mcp serve --project … --mode …` (stdio)
+
+[web]                                  # docs/04 – nástroj web: search + fetch (HTML → Markdown); výstup = taint
+enabled = true
+search = "duckduckgo"                  # duckduckgo (bez klíče) | searxng | brave | off
+searxng_url = ""                       # vlastní instance, např. "http://127.0.0.1:8888" (format=json povolený)
+brave_api_key_env = "BRAVE_API_KEY"    # klíč Brave Search API jen z proměnné prostředí, nikdy sem
+timeout_s = 30
+max_chars = 20000                      # znaků obsahu na jedno volání fetch (dál přes offset)
+max_mb = 5
+allow_private = false                  # fetch na localhost/LAN – vypnuto (ochrana proti SSRF)
+
+[browser]                              # docs/10 kap. 8 – nástroje browser_* přes CDP (Chrome/Edge)
+enabled = true                         # bez nainstalovaného Chrome/Edge se nástroje neregistrují
+executable = ""                        # prázdné = najít automaticky (Chrome, Edge, Chromium)
+headless = true                        # false = okno prohlížeče je vidět
+max_chars = 8000                       # znaků textu stránky na jeden výpis (dál přes offset)
+timeout_s = 30
+
+[lsp]                                  # docs/04 kap. 8 – nástroje lsp_* a diagnostika po edit/write
+enabled = true                         # použijí se jen nainstalované servery: rust-analyzer, pyright,
+                                       # typescript-language-server, gopls, clangd
+disabled = []                          # jména serverů, které nepoužívat
+allow_build = false                    # true = rust-analyzer smí spouštět build skripty, proc-makra a cargo
+                                       # check (kód projektu běží BEZ schválení – jen pro důvěryhodné projekty)
+diagnostics_after_edit = true          # po edit/write připojit nové chyby (jen běžící server)
+after_edit_wait_ms = 3000
+startup_timeout_s = 120                # úvodní indexace velkého projektu
+request_timeout_s = 30
 
 [memory]
 enabled = true
@@ -273,13 +353,72 @@ image_port = 7710
 image_default_model = "sd_xl_turbo_1.0_q8_0.gguf"
 media_worker_port = 7720
 
+# Telegram (běží v golem-daemonu): chat s agentem, schvalování akcí tlačítky, výsledky `golem cron`.
+# Nastavení: bot u @BotFather → `golem telegram token` (Credential Manager) → napiš botovi →
+# `golem telegram ids` → ID sem → enabled = true → restart démona. Ostatní uživatele bot ignoruje.
 [connectors.telegram]
 enabled = false
 token_account = "golem-telegram"
 allowed_user_ids = []
-policy_profile = "public-bot"
+# project = 'C:\cesta\k\projektu'    # výchozí projekt (jinak /projekt v chatu)
+mode = "ask"                           # výchozí režim; /rezim přepne jen mezi `modes`
+modes = ["ask", "plan", "accept-edits"]
+approvals = true                       # žádosti o schválení (i z desktopu/API) chodí i sem
+notify_tasks = true                    # výsledky naplánovaných úloh
+max_age_s = 300                        # starší zprávy (démon neběžel) se nespustí
 
+# Veřejný chatbot: cizí lidé (mimo allowed_user_ids) si píšou s personou, která MUSÍ mít
+# policy_profile (jinak se nezapne). Běží ve vlastní složce data/personas/<id>/workspace,
+# na nic se neptá (co by se ptalo, se zamítne), neukazuje nástroje ani chyby.
+[connectors.telegram.public]
+enabled = false
+persona = "vypravec"
+users = []                             # prázdné = kdokoli; jinak jen tato ID
+max_messages_per_hour = 20             # na uživatele
+max_chars = 2000                       # nejdelší zpráva
+
+# Notifikace démonu: konec delší úlohy agenta, čekající schválení, doběhlý příkaz/subagent na
+# pozadí, cron úloha, selhaná záloha, nová aktualizace, pád modelu. V okně desktopu vždy;
+# systémová notifikace Windows jen, když okno nemá fokus (nebo neběží). Test: golem notify test
+[notifications]
+enabled = true
+toast = true                           # systémová notifikace Windows
+sound = true
+telegram = false                       # přeposlat vlastníkovi bota ([connectors.telegram]); schvalování a cron úlohy posílá bot sám
+min_run_s = 30                         # konec úlohy agenta hlásit až od této délky
+kinds = []                             # jen tyto druhy (prázdné = všechny): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed
+
+# Aktualizace: démon jednou za interval_h zkontroluje nové commity GOLEMu (git fetch) a nové
+# vydání llama.cpp (GitHub API) a dá vědět. Sám nic nestahuje ani neinstaluje (docs/11 kap. 7).
+# Ručně: golem update [check | llama [--tag bNNNNN]]
+[update]
+check = true
+interval_h = 24
+llama_repo = "ggml-org/llama.cpp"
+llama_asset = "win-cuda-12.4-x64"      # zip pro tuto platformu: llama-<tag>-bin-<asset>.zip (+ cudart)
+notify_build_gap = 300                 # buildy vycházejí desítky denně – ohlásit až od tohoto odstupu
+git_remote = "origin"
+git_branch = "main"
+
+# Úklid uložených KV slotů relací (llm.main.slot_save_path): soubor na relaci, 1–2 GB.
+# Je to jen cache – smazaný slot znamená, že první tah po --resume přepočítá historii.
+# Démon uklízí 5 min po startu a pak každou hodinu. Ručně: golem kv [list|gc]
+[kv_slots]
+gc = true
+max_total_gb = 20                      # strop součtu; nad ním se maže od nejstaršího
+max_age_days = 14                      # starší sloty pryč (0 = bez limitu stáří)
+keep_recent = 3                        # tolik nejnovějších zůstane vždy
+# sloty bez relace v golem.db (testy, smazané relace) se mažou po hodině
+
+# Zálohy data/ (docs/11 kap. 6): databáze jako konzistentní snímek (i za běhu), ostatní soubory
+# kopií, bloby sdílené s minulou zálohou. Bez kv-slots (cache modelu), logs a auth.token.
+# Plánuje golem-daemon; zmeškaný termín (vypnutý počítač) dožene po startu.
+# Ručně: golem backup [list|now|verify|restore]
 [backup]
 enabled = true
 cron = "30 2 * * *"
 keep_days = 14
+keep_min = 3                           # tolik nejnovějších záloh zůstane vždy, i starších
+dir = ""                               # prázdné = data/backups; relativní cesta = od kořene GOLEMu
+sync_dir = ""                          # kopie každé zálohy jinam (jiný disk, OneDrive…); prázdné = ne
+include_logs = false

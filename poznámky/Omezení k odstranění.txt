@@ -1,0 +1,56 @@
+F2- Omezení:
+Úlohy na pozadí žijí jen v běžícím programu. Po přerušení v TUI (Esc) se výsledek doručí v dalším tahu téže relace, ale po ukončení programu se ztratí. Trvalé úlohy přijdou s položkou „background a cron úlohy“.
+Hlavní agent zatím nemá nástroj na zjištění stavu nebo zrušení úlohy na pozadí.
+
+F2-Výpis obsahu složky (read na složku, dir v shellu) jména souborů jako .env dál ukáže. Jméno souboru ale tajemství není, chráněný je obsah.
+Šikovně zamaskované vzory zachytí až izolace souborů přes AppContainer.
+
+Popis je v docs/11_BEZPECNOST.md a v eval/reports/F2-mcp.md. Model je vypnutý a nic není commitnuté, commit bude na konci F2.
+
+F2- pyright, tsserver, gopls a clangd- Jak to běží:Klient je vlastní a malý, bez další knihovny. Jazykový server se spustí při prvním použití a skončí spolu s GOLEMem.
+Použijí se jen nainstalované servery. Na tvém počítači je to zatím jen rust-analyzer; pyright, tsserver, gopls a clangd se zapojí samy, když je nainstaluješ.
+Nástroje lsp_* se nabídnou jen v projektu, kde se nějaký server hodí, takže v čistě pythonních projektech nezabírají místo.
+
+F2-Omezení:Za plán se bere každá dokončená odpověď v plan režimu, i když model jen položí doplňující otázku. Pak odpovíš přes [n].
+Plán se neukládá jako samostatný soubor, zůstává jen v konverzaci relace.
+
+Report je v eval/reports/F2-plan.md, doplnil jsem docs/04_AGENT_RUNTIME.md a docs/14_ROADMAPA.md. Model je vypnutý a dočasné soubory smazané. Dalším bodem F2 je větvení a editace relací.
+
+F2-Omezení:Soubory projektu jsou jedny pro všechny větve, takže přepnutí relace soubory nemění; agent dostane upozornění, aby je před úpravou přečetl. Úplné oddělení větví by šlo přes git worktree.
+/edit a /retry soubory nevracejí. S vrácením souborů použij /branch N soubory a pak napiš zadání.
+Mazání, štítky, export a hledání v historii relací jsou samostatné body.
+
+F-2Co zatím chybí:Agent si úlohy sám plánovat neumí, zakládáš je ty. Nástroj pro agenta by potřeboval nové pravidlo policy, a to je změna jádra.
+Při doběhnutí úlohy nepřijde upozornění (desktop ani Telegram). Výsledek najdeš v golem cron list a v data/tasks/.
+Úlohy běží jen tehdy, když běží démon. Jeho automatické spouštění se startem systému je samostatný bod.
+Příkazy shell na pozadí zatím nejsou. Také potřebují nový nástroj na čtení výstupu a pravidlo policy, takže se tě na ně zeptám, až na ně dojde.
+
+F2-Daň za opravu: i neškodné příkazy jako rg "a|b" nebo cargo test 2>&1 se teď v accept-edits ptají.
+
+Vedlejší nález (neměnil jsem): pravidlo shell-destructive bere slovo format i v git log --format=…, takže se na takový příkaz zbytečně ptá. Je to opatrné a neškodné, tak jsem ho nechal být.¨
+
+F2- Co zatím chybí:Instalátor jsem nezkoušel, protože Tauri si k němu stahuje NSIS z internetu.
+V UI ještě není editace a větvení zpráv (jsou v TUI a CLI), náhled změn v souborech a detail subagentů.
+Nová relace dostane název až po prvním dokončeném běhu.
+
+F2-Co zatím chybí:golem connect, tedy /v1/messages a /v1/responses pro Claude Code a Codex.
+Obrázky pro model golem.
+Návaznost konverzací se pamatuje jen do restartu démona. Po něm vznikne nová relace s celou historií; funguje to, jen bez zrychlení.
+
+F2-Omezení: zatím jen text (bez obrázků a hlasovek) a odpovědi jako prostý text bez Markdownu. Persony pro cizí lidi (profil public-bot) jsou další blok F2.
+
+F2-Změny v personach a 
+Co zbývá:
+
+Anthropic SDK na disku není a nestahoval jsem ho, takže Messages ověřil jen můj klient.
+Tvou konfiguraci Hermes jsem neměnil, teď míří na port 8081. Na GOLEM ho přepneš přes hermes model, hodnoty vypíše golem connect hermes.
+Paměť a policy GOLEMu jako vrstva pro cizí aplikace zatím nejsou. GOLEM vidí jen jejich požadavky na model, paměť přijde s F3.
+
+Co zatím nefunguje:
+
+Tvoje verze llama-serveru nehlásí zaplnění KV cache, takže ten měřák se zatím neukazuje.
+Teplotu CPU Windows bez nástroje výrobce neposkytují.
+Latence prvního tokenu se plní až od teď, starší běhy ji nemají.
+Historie průběhů se drží jen v otevřeném okně desktopu. Dlouhodobé grafy jdou přes Prometheus.
+
+Zjisti proč bylo tolik místa zaplněno: Restore without the file is safe, since the session just recomputes history and the CLI and TUI will warn about it. Disk holds 59 session-linked files (37.7 GB) and 17 orphans from test GOLEM_HOME; I'm checking the API store and config before writing. něco s kv sloty ale mělo by to být vyřešeno jen mi vysvětli co jsou to kv sloty a k čemu jsou a proč zabírají tolik místa?

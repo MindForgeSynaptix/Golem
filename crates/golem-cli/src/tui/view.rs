@@ -313,7 +313,50 @@ pub fn render(f: &mut Frame, app: &App) {
 
     if let Some(p) = &app.approval {
         render_approval(f, body, p);
+    } else if app.plan_review {
+        render_plan_review(f, body);
     }
+}
+
+/// Dialog schválení plánu (plán samotný je nad ním v konverzaci).
+fn render_plan_review(f: &mut Frame, area: Rect) {
+    let key = |k: &'static str, c: Color| {
+        Span::styled(k, Style::default().fg(c).add_modifier(Modifier::BOLD))
+    };
+    let body = vec![
+        Line::raw("Plán je hotový (výše). Schválit a provést?"),
+        Line::raw(""),
+        Line::from(vec![
+            key("[a]", Color::Green),
+            Span::raw(" provést – úpravy souborů bez ptaní (accept-edits)"),
+        ]),
+        Line::from(vec![
+            key("[k]", Color::Green),
+            Span::raw(" provést – každou změnu potvrdím (ask)"),
+        ]),
+        Line::from(vec![
+            key("[n]", Color::Red),
+            Span::raw(" upravit plán – napiš připomínky (zůstává režim plan)"),
+        ]),
+    ];
+    let w = area.width.saturating_sub(4).min(70);
+    let h = (body.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width.saturating_sub(w)) / 2,
+        y: area.y + area.height.saturating_sub(h),
+        width: w,
+        height: h,
+    };
+    f.render_widget(Clear, rect);
+    f.render_widget(
+        Paragraph::new(body).block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" plán ke schválení ")
+                .border_style(Style::default().fg(Color::Cyan)),
+        ),
+        rect,
+    );
 }
 
 fn render_approval(f: &mut Frame, area: Rect, p: &super::app::PendingApproval) {
@@ -469,5 +512,14 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("[s] povolit v této relaci"));
+    }
+
+    #[test]
+    fn renders_plan_review_dialog() {
+        let mut app = App::new(header(), false);
+        app.plan_review = true;
+        let s = screen(&app, 90, 24);
+        assert!(s.contains("plán ke schválení") && s.contains("[a] provést"), "{s}");
+        assert!(s.contains("[n] upravit plán"), "{s}");
     }
 }

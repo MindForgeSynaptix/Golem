@@ -2,6 +2,8 @@
 //! (wasmtime, F2) nebo vestavěná funkce. Hooky jsou deterministické pojistky – „vždy spusť testy
 //! po editu“ patří sem, ne do promptu.
 
+pub mod hooks;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 

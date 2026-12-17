@@ -1,0 +1,26 @@
+id = "agentic/fix-failing-tests"
+family = "agentic"
+split = "dev"
+difficulty = 2
+timeout_s = 1200
+max_turns = 40
+profile = "think"
+prompt_file = "fix-failing-tests.prompt.md"
+fixture = "fixtures/fix-failing-tests"
+reference_commit = "fix: reference"
+setup = [
+  "git init -q -b main",
+  "git config user.name golem-bench",
+  "git config user.email bench@example.invalid",
+  "git config core.autocrlf false",
+  "git add -A",
+  "git commit -qm init",
+]
+
+[verifier]
+kind = "command"
+command = 'python -m pytest -q -p no:cacheprovider tests_hidden && python "${eval}/verifiers/check_git_commit.py" --prefix fix: --protect tests/test_stats.py'
+pass_if = "exit_code == 0"
+
+[metrics]
+record = ["time", "turns", "tool_errors", "tokens_out"]

@@ -155,13 +155,18 @@ Přesná jména voleb ověřit `strata launch --help` nainstalované verze (Stra
 
 | Profil | Použití | temp | top_p | top_k | min_p | presence | reasoning |
 |---|---|---|---|---|---|---|---|
-| `think` | coding, plánování, agentní úlohy | 1.0 | 0.95 | 20 | 0 | 0 | effort `high`, budget 2048–4096 |
-| `think-deep` | těžké problémy, RSI návrhy | 1.0 | 0.95 | 20 | 0 | 0 | `xhigh`, budget 8192 |
+| `think` | coding, plánování, agentní úlohy | 1.0 | 0.95 | 20 | 0.05 | 0 | effort `high`, budget 2048–4096 |
+| `think-deep` | těžké problémy, RSI návrhy | 1.0 | 0.95 | 20 | 0.05 | 0 | `xhigh`, budget 8192 |
 | `fast` | chat, titulky, klasifikace, shrnutí, paměť | 0.7 | 0.8 | 20 | 0 | 1.5 | `off` |
 | `precise` | strukturované výstupy, judge, extrakce | 0.3 | 0.9 | 20 | 0.05 | 0 | `off` nebo `low` |
 | `voice` | hlasová konverzace | 0.7 | 0.8 | 20 | 0 | 1.5 | `off`, max 300 tokenů |
+| `summary` | komprese historie | 0.3 | 0.9 | 20 | 0.05 | 0 | `off`; `stop` na `<tool_call>` / `<function=` |
 
 Hodnoty `think`/`fast` jsou doporučení Qwen/Unsloth. `precise` je náš profil (ladí ho RSI).
+16. 12. 2026: `min_p` 0 → 0,05 u `think`/`think-deep` (výchozí hodnota llama-serveru, se kterou
+běží Hermes – ořízne nejméně pravděpodobné tokeny, u Q2 kvantu méně překlepů v identifikátorech)
+a nový profil `summary` (souhrny bez uvažování, nízká teplota, `stop` proti volání nástroje
+místo souhrnu) – eval/reports/F2-hermes-pruzkum.md, bod A. Profil může mít pole `stop`.
 Profil se posílá v každém požadavku (`temperature`, `top_p`, `top_k`, `min_p`,
 `presence_penalty`, `chat_template_kwargs`), takže přepínání nic nenačítá.
 
@@ -184,14 +189,17 @@ Profil se posílá v každém požadavku (`temperature`, `top_p`, `top_k`, `min_
 2. **Slot na relaci**: každá relace má přidělený slot (`id_slot`) a `cache_prompt: true`.
    Při přepnutí relace se KV aktuální relace uloží (`POST /slots/0?action=save`) a cílová obnoví
    (`action=restore`). Obnova 40K kontextu = sekundy místo 4 minut.
-3. **Štíhlý start**: systémový prompt ≤ 1,5K tokenů, schémata jádra nástrojů ≤ 3K, index skillů
+3. **Štíhlý start**: systémový prompt ≤ 2,2K tokenů, schémata jádra nástrojů ≤ 3K, index skillů
    ≤ 1K, instrukce projektu ≤ 2K. Zkušenost z Hermesu: 22 KB promptu + 36 KB nástrojů malý model
-   mátlo a prodlužovalo prefill.
+   mátlo a prodlužovalo prefill. (16. 12. 2026: 1,5K → 2,2K pro pravidla práce s nástroji
+   a úprav souborů převzatá z Hermesu – eval/reports/F2-hermes-pruzkum.md, bod G; prompt je
+   stabilní prefix v KV cache, navýšení stojí jen jednorázový prefill.)
 4. **Výsledky nástrojů mimo kontext**: velký výstup (log, soubor) se uloží do blobu, do kontextu
    jde náhled + odkaz; agent si dočte, co potřebuje.
-5. **Průběžná komprese místo „velkého třesku“**: na pozadí (slot 1, profil `fast`) se udržuje
-   rolling summary starších tahů. Při 75 % okna se historie nahradí souhrnem (cíl ~2 000 tokenů,
-   bez přemýšlení). Zkušenost z Hermesu: komprese s přemýšlením trvala 7–16 minut.
+5. **Průběžná komprese místo „velkého třesku“**: na pozadí (slot 1, profil `summary`) se udržuje
+   rolling summary starších tahů. Při 75 % okna se nejdřív levně ořežou staré velké výstupy
+   nástrojů (jeden řádek místo výpisu); když to nestačí, historie se nahradí souhrnem (cíl
+   ~2 000 tokenů, bez přemýšlení). Zkušenost z Hermesu: komprese s přemýšlením trvala 7–16 minut.
 6. **Subagenti s vlastním kontextem**: průzkum velkého repa dělá subagent, hlavní kontext dostane
    jen výsledek.
 7. **Celý přepis při kompresi** (nápad z Unsloth Studia): při kompresi se celá větev zapíše do souboru
@@ -248,8 +256,20 @@ musí rozhodovat o VRAM (kap. 9).
 4. Druhé selhání → stejné volání s **gramatikou** (`response_format: json_schema`) – llama.cpp
    vynutí validní strukturu. Strata gramatiku nemá (jen prompt + validace), router proto takové
    volání pošle na llama.cpp, pokud běží, jinak zkusí ještě jednu opravu s příkladem.
-5. Detektor zacyklení: stejná chyba 3×, stejný nástroj se stejnými argumenty 4× → zastavit,
-   reflexe, případně dotaz uživatele (zkušenost z profilu Astra).
+5. Detektor zacyklení (LoopGuard, F2): stejná chyba 2× / stejné volání 3× → poznámka k výsledku
+   („změň přístup“), teprve stejná chyba 4× / stejné volání 5× → zastavit, reflexe, případně
+   dotaz uživatele (zkušenost z profilu Astra a z Hermesu: varovat dřív, než zastavit).
+   Neúspěšný `shell` (červené testy) se jako stejná chyba nepočítá.
+5a. Oprava volání (F2, `golem_llm::repair_json` a `golem_tools::repair`): JSON – koncové
+   čárky, Python literály, skutečné konce řádků v řetězcích, chybějící `}`/`]` za úplnou
+   hodnotou (useknutý řetězec se nedoplňuje); jméno nástroje (velikost písmen, CamelCase,
+   `functions.x`, cizí jména `read_file`/`bash`, překlep s podobností ≥ 0,7 – jen jednoznačně);
+   argumenty podle schématu (aliasy `file_path`/`old_string`, `"42"` → 42, `"true"` → true,
+   JSON v řetězci → pole/objekt, hodnota enumu bez ohledu na velikost písmen).
+5b. Přechodná chyba spojení (přerušený stream, restart serveru, `503 Loading model`) →
+   tah se zopakuje, nejvýš 5× s rostoucí prodlevou do 30 s (`LlmError::is_transient`,
+   `[agent.guards] model_retries`, event `model.retry`; docs/04 kap. 1). V měření 2 tahle
+   chyba bez opakování ukončila jeden pokus GOLEMu.
 6. Metrika `tool_call_valid_rate` v golem-bench; cíl ≥ 95 %.
 
 ## 9. GPU/VRAM arbiter

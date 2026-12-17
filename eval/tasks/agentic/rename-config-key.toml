@@ -1,0 +1,26 @@
+id = "agentic/rename-config-key"
+family = "agentic"
+split = "dev"
+difficulty = 3
+timeout_s = 1200
+max_turns = 40
+profile = "think"
+prompt_file = "rename-config-key.prompt.md"
+fixture = "fixtures/rename-config-key"
+reference_commit = "refactor: reference"
+setup = [
+  "git init -q -b main",
+  "git config user.name golem-bench",
+  "git config user.email bench@example.invalid",
+  "git config core.autocrlf false",
+  "git add -A",
+  "git commit -qm init",
+]
+
+[verifier]
+kind = "command"
+command = 'python -m pytest -q -p no:cacheprovider tests_hidden && python "${eval}/verifiers/check_git_commit.py" --prefix refactor: --grep README.md:timeout_s --grep config.json:timeout_s'
+pass_if = "exit_code == 0"
+
+[metrics]
+record = ["time", "turns", "tool_errors", "tokens_out"]

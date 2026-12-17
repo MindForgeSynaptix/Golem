@@ -1,0 +1,12 @@
+# Tým „bugfix“: oprava chyby s ověřením. Debugger najde příčinu a opraví ji, tester přidá
+# test, který by chybu odhalil, reviewer zkontroluje výsledek.
+description = "oprava chyby: diagnóza a oprava → regresní test → review"
+
+[[stage]]
+agents = ["debugger"]
+
+[[stage]]
+agents = ["tester"]
+
+[[stage]]
+agents = ["reviewer"]

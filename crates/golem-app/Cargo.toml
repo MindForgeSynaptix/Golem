@@ -1,0 +1,38 @@
+[package]
+name = "golem-app"
+description = "Sestavení aplikace: kořen a konfigurace GOLEMu, model, systémový prompt, AgentRuntime, relace (sdílí CLI, TUI, démon a desktop)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+toml.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+golem-agent.workspace = true
+golem-bus.workspace = true
+golem-context.workspace = true
+golem-llm.workspace = true
+golem-policy.workspace = true
+golem-skills.workspace = true
+golem-store.workspace = true
+reqwest.workspace = true
+golem-gpu.workspace = true
+blake3.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+ulid.workspace = true
+golem-tools.workspace = true
+golem-plugins.workspace = true
+golem-mcp.workspace = true
+golem-types.workspace = true
+serde.workspace = true
+keyring.workspace = true
+
+[dev-dependencies]
+axum.workspace = true

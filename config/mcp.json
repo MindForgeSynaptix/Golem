@@ -1,5 +1,5 @@
 {
-  "$comment": "MCP servery pro GOLEM (formát kompatibilní s Claude Code / Cursor). Python workery GOLEMu jsou také MCP servery – spouští je supervisor podle [media]/[trainer] v golem.toml, sem patří externí servery. Každý server musí mít v policy povolené nástroje.",
+  "$comment": "MCP servery pro GOLEM (formát kompatibilní s Claude Code / Cursor). Python workery GOLEMu jsou také MCP servery – spouští je supervisor podle [media]/[trainer] v golem.toml, sem patří externí servery. Servery se spouští jen po potvrzení souboru (`golem mcp trust`); nástroje jsou mcp__<server>__<nástroj> a bez pravidla policy se na každé volání ptá. Proměnné: ${golem}, ${project}; volitelně cwd, timeout_s.",
   "mcpServers": {
     "filesystem-docs": {
       "command": "npx",

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Hlavní okno: jen vlastní příkaz `connection` (žádný přístup k souborům ani shellu z UI).",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

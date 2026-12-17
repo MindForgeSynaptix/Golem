@@ -5,6 +5,11 @@
 use serde::Deserialize;
 use std::collections::HashMap;
 
+pub mod client;
+pub mod server;
+
+pub use client::{McpConnection, McpHub, McpTool};
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct McpServerConfig {
     pub command: Option<String>,
@@ -15,6 +20,12 @@ pub struct McpServerConfig {
     pub env: HashMap<String, String>,
     #[serde(default = "enabled_default")]
     pub enabled: bool,
+    /// Pracovní složka serveru (výchozí: projekt).
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Timeout jednoho volání nástroje v sekundách (výchozí 120).
+    #[serde(default)]
+    pub timeout_s: Option<u64>,
 }
 
 fn enabled_default() -> bool {
@@ -30,6 +41,17 @@ pub struct McpConfig {
 impl McpConfig {
     pub fn from_json(src: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(src)
+    }
+
+    /// Servery seřazené podle jména.
+    pub fn sorted(&self) -> Vec<(String, McpServerConfig)> {
+        let mut v: Vec<_> = self
+            .servers
+            .iter()
+            .map(|(k, c)| (k.clone(), c.clone()))
+            .collect();
+        v.sort_by(|a, b| a.0.cmp(&b.0));
+        v
     }
 }
 

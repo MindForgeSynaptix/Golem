@@ -3,7 +3,7 @@
 //! ```text
 //! tah: model.stream(historie, nástroje, profil) → text/uvažování do UI (bus)
 //!      tool calls → [neznámý nástroj?] → [režim plan?] → Policy (allow/ask/deny)
-//!                 → Approver (ask) → Tool.run → výsledek do historie → StuckDetector
+//!                 → Approver (ask) → Tool.run → výsledek do historie → LoopGuard (guards.rs)
 //!      bez tool calls → hotovo (při finish_reason=length záchrana: „pokračuj / write append“)
 //! ```
 //!
@@ -13,19 +13,24 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::background::BackgroundTasks;
 use async_trait::async_trait;
 use futures::StreamExt;
 use golem_bus::{EventBus, EventStore};
 use golem_llm::{ChatRequest, Delta, LlmBackend, LlmError, Usage};
+use golem_plugins::HookEvent;
+use golem_plugins::HookOutcome;
+use golem_plugins::hooks::{HookRun, HookSet};
 use golem_policy::{CallContext, PolicyEngine, PolicyMatcher};
-use golem_tools::{ToolContext, ToolRegistry, truncate_middle};
+use golem_tools::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry, truncate_middle};
 use golem_types::{
     AgentId, ContentPart, Decision, Event, Message, PermissionMode, ProfileName, Risk, Role,
     SessionId, ToolCall,
 };
 use serde_json::{Value, json};
 
-use crate::{RunConfig, StopReason, StuckDetector};
+use crate::guards::{self, Guards, LoopGuard, LoopVerdict, Stall};
+use crate::{RunConfig, StopReason};
 
 /// Kolik znaků výstupu nástroje jde do kontextu (rozpočet `tool_result_inline_max_tokens`).
 const TOOL_RESULT_MAX_CHARS: usize = 16_000;
@@ -76,6 +81,75 @@ pub struct Session {
     pub counted_len: usize,
     /// Kolikrát se historie komprimovala.
     pub compactions: u32,
+    /// Checkpointy tahů (stav souborů a délka konverzace před tahem) pro rewind.
+    pub checkpoints: Vec<golem_tools::checkpoint::TurnCheckpoint>,
+    /// Persona relace (`config/personas/<id>.toml`); `None` = výchozí.
+    pub persona: Option<String>,
+    /// Kolikrát brána plánu vrátila zápis kódu (nikdy neblokuje natrvalo, viz `guards::plan_gate`).
+    pub plan_gate_blocks: u32,
+}
+
+/// Text zprávy uživatele bez bloků, které přidává runtime: `<prostředí>`, poznámky `[runtime]`
+/// na začátku, `<skill>` a poznámka o chybějícím skillu na konci.
+pub fn user_prompt_text(text: &str) -> String {
+    let mut blocks: Vec<&str> = text.split("\n\n").collect();
+    while let Some(b) = blocks.first() {
+        if b.starts_with("<prostředí>") || b.starts_with("[runtime]") {
+            blocks.remove(0);
+        } else {
+            break;
+        }
+    }
+    // skilly: od prvního bloku `<skill name=` dál, poznámka o chybějícím skillu
+    if let Some(i) = blocks.iter().position(|b| b.starts_with("<skill name=")) {
+        blocks.truncate(i);
+    }
+    if blocks.last().is_some_and(|b| b.starts_with("(Skill @")) {
+        blocks.pop();
+    }
+    blocks.join("\n\n").trim().to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn stricter_decision() {
+    let ask = || Decision::Ask {
+        reason: "a".into(),
+        risk: golem_types::Risk::Low,
+    };
+    let deny = || Decision::Deny { reason: "d".into() };
+    assert_eq!(stricter(Decision::Allow, None), Decision::Allow);
+    assert_eq!(stricter(Decision::Allow, Some(deny())), deny());
+    assert_eq!(stricter(ask(), Some(Decision::Allow)), ask());
+    assert_eq!(stricter(deny(), Some(ask())), deny());
+    assert_eq!(stricter(Decision::Allow, Some(ask())), ask());
+}
+
+/// Přísnější ze dvou rozhodnutí policy (deny > ask > allow); při shodě vyhrává první.
+pub fn stricter(a: Decision, b: Option<Decision>) -> Decision {
+    let rank = |d: &Decision| match d {
+        Decision::Allow => 0,
+        Decision::Ask { .. } => 1,
+        Decision::Deny { .. } => 2,
+    };
+    match b {
+        Some(b) if rank(&b) > rank(&a) => b,
+        _ => a,
+    }
+}
+
+/// Kolik checkpointů tahů relace drží (starší se zahodí; bloby zůstanou).
+pub const MAX_CHECKPOINTS: usize = 100;
+
+/// Výsledek „vrať o N tahů“.
+#[derive(Debug, Clone)]
+pub struct RewindReport {
+    pub turns: usize,
+    pub files: Vec<(std::path::PathBuf, golem_tools::checkpoint::FileRestore)>,
+    /// Kolik zpráv konverzace se odebralo; `None` = konverzace se nevracela.
+    pub messages_removed: Option<usize>,
+    /// Proč se konverzace nevrátila (komprese, jen soubory…).
+    pub chat_note: Option<String>,
 }
 
 impl Session {
@@ -89,6 +163,123 @@ impl Session {
             context_tokens: 0,
             counted_len: 0,
             compactions: 0,
+            checkpoints: Vec::new(),
+            persona: None,
+            plan_gate_blocks: 0,
+        }
+    }
+
+    /// Checkpointy včetně snímků rozběhnutého (nebo přerušeného) tahu.
+    pub fn checkpoints_with_pending(&self) -> Vec<golem_tools::checkpoint::TurnCheckpoint> {
+        let mut cps = self.checkpoints.clone();
+        if let (Some(fc), Some(last)) = (&self.tool_ctx.checkpoints, cps.last_mut()) {
+            golem_tools::checkpoint::merge_snapshots(&mut last.files, fc.pending());
+        }
+        cps
+    }
+
+    /// Vrátí relaci o `turns` posledních tahů: soubory změněné nástroji GOLEMu (`files`)
+    /// a konverzaci (`chat`). Změny přes shell se nevracejí.
+    pub fn rewind(
+        &mut self,
+        turns: usize,
+        files: bool,
+        chat: bool,
+    ) -> Result<RewindReport, String> {
+        let blob_root = self
+            .tool_ctx
+            .checkpoints
+            .as_ref()
+            .map(|c| c.blob_root().to_path_buf())
+            .ok_or("relace nesleduje checkpointy")?;
+        let cps = self.checkpoints_with_pending();
+        let plan = golem_tools::checkpoint::plan_rewind(&cps, turns, self.compactions)
+            .ok_or_else(|| format!("relace má jen {} tahů s checkpointem", cps.len()))?;
+        // rozpracované snímky už jsou v plánu
+        if let Some(fc) = &self.tool_ctx.checkpoints {
+            fc.begin_turn();
+        }
+        let mut report = RewindReport {
+            turns,
+            files: vec![],
+            messages_removed: None,
+            chat_note: None,
+        };
+        if files {
+            report.files = golem_tools::checkpoint::restore_files(&blob_root, &plan.files);
+            // Agent musí vrácené soubory znovu přečíst (pravidlo „přečti než přepíšeš“).
+            for (p, _) in &report.files {
+                self.tool_ctx.seen_file_hashes.remove(p);
+            }
+        }
+        if chat {
+            match plan.messages {
+                Some(n) if n <= self.messages.len() => {
+                    report.messages_removed = Some(self.messages.len() - n);
+                    self.messages.truncate(n);
+                    self.tainted = plan.tainted;
+                    self.context_tokens = 0;
+                    self.counted_len = 0;
+                }
+                _ => {
+                    report.chat_note =
+                        Some("konverzace se mezitím komprimovala – vrácené jsou jen soubory".into())
+                }
+            }
+        } else {
+            report.chat_note = Some("konverzace beze změny (jen soubory)".into());
+        }
+        self.checkpoints = cps;
+        self.checkpoints.truncate(plan.keep);
+        Ok(report)
+    }
+
+    /// Zadání uživatele v tahu, který je `turns` tahů od konce (1 = poslední), bez bloků
+    /// přidaných runtime (prostředí, poznámky, skilly) – pro úpravu a regeneraci zprávy.
+    pub fn turn_prompt(&self, turns: usize) -> Option<String> {
+        let cps = self.checkpoints_with_pending();
+        let cp = cps.get(cps.len().checked_sub(turns)?)?;
+        if cp.compactions != self.compactions {
+            return None;
+        }
+        let m = self.messages.get(cp.messages)?;
+        if m.role != Role::User {
+            return None;
+        }
+        let text = m.content.iter().find_map(|p| match p {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })?;
+        Some(user_prompt_text(text))
+    }
+
+    /// Větev relace (docs/04 kap. 9): relace dostane nové id a vrátí se o `turns` tahů
+    /// (konverzace vždy, soubory s `files`); původní relace zůstává uložená pod starým id.
+    /// Vrací id rodiče a výsledek vrácení. Přes kompresi historie větvit nejde.
+    pub fn branch(
+        &mut self,
+        turns: usize,
+        files: bool,
+    ) -> Result<(SessionId, RewindReport), String> {
+        let cps = self.checkpoints_with_pending();
+        let plan = golem_tools::checkpoint::plan_rewind(&cps, turns, self.compactions)
+            .ok_or_else(|| format!("relace má jen {} tahů s checkpointem", cps.len()))?;
+        if plan.messages.is_none() {
+            return Err(
+                "konverzace se od toho tahu komprimovala – větev z ní nejde vytvořit".into(),
+            );
+        }
+        let report = self.rewind(turns, files, true)?;
+        let parent = std::mem::replace(&mut self.id, SessionId::new());
+        Ok((parent, report))
+    }
+
+    /// Nahradí systémový prompt (první zprávu relace).
+    pub fn set_system_prompt(&mut self, prompt: String) {
+        let msg = text_message(Role::System, prompt);
+        match self.messages.first_mut() {
+            Some(m) if m.role == Role::System => *m = msg,
+            _ => self.messages.insert(0, msg),
         }
     }
 
@@ -181,7 +372,56 @@ pub struct AgentRuntime {
     pub store: Option<Arc<dyn EventStore>>,
     pub bus: EventBus,
     pub agent_id: AgentId,
+    /// Potvrzené hooky (docs/04 kap. 5); prázdná sada = bez hooků.
+    pub hooks: Arc<HookSet>,
+    /// Subagenti na pozadí (sdílené s nástrojem `task`); runner doručuje jejich výsledky.
+    pub background: Arc<BackgroundTasks>,
+    /// Policy profil persony (`config/policy/<profil>.toml`): jen zpřísňuje – rozhoduje
+    /// přísnější z `policy` a profilu (docs/04 kap. 10).
+    pub policy_profile: Option<Arc<PolicyEngine<PolicyMatcher>>>,
+    /// Pojistky smyčky (konec tahu, smyčky, brána plánu) – `[agent.guards]`.
+    pub guards: Guards,
 }
+
+/// Jak dlouho nejvýš čekat na subagenty na pozadí, když chce hlavní agent skončit.
+const BACKGROUND_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// Souhrn výsledků hooků jedné události.
+#[derive(Default)]
+struct HookVerdict {
+    deny: Option<String>,
+    modify: Option<Value>,
+    context: Vec<String>,
+}
+
+fn hook_verdict(runs: &[HookRun]) -> HookVerdict {
+    let mut v = HookVerdict::default();
+    for r in runs {
+        match &r.outcome {
+            HookOutcome::Allow => {}
+            HookOutcome::Deny { reason } => {
+                v.deny.get_or_insert_with(|| reason.clone());
+            }
+            HookOutcome::Modify { value } => v.modify = Some(value.clone()),
+            HookOutcome::Context { text } => v.context.push(text.clone()),
+        }
+    }
+    v
+}
+
+fn hook_note(texts: &[String]) -> String {
+    texts
+        .iter()
+        .map(|t| format!("\n\n[hook] {}", t.trim()))
+        .collect()
+}
+
+/// Levné ořezání před kompresí: výstupy nástrojů mimo posledních N zpráv a delší než M znaků.
+const PRUNE_KEEP_RECENT: usize = 12;
+const PRUNE_MIN_CHARS: usize = 1500;
+
+/// Kolikrát smí hook `Stop` vrátit agenta k práci v jednom běhu (pojistka proti smyčce).
+const MAX_STOP_HOOK_BLOCKS: u32 = 3;
 
 /// Výsledek jednoho tahu modelu.
 #[derive(Default)]
@@ -192,6 +432,9 @@ struct ModelTurn {
     invalid_calls: Vec<String>,
     usage: Usage,
     finish: String,
+    /// Latence: první delta (text, uvažování nebo nástroj) a celé volání, v ms.
+    first_token_ms: Option<u64>,
+    elapsed_ms: u64,
 }
 
 const TRUNCATED_NOTE: &str = "[runtime] Tvoje odpověď byla useknuta limitem délky odpovědi. \
@@ -215,6 +458,91 @@ impl AgentRuntime {
         self.bus.publish(ev);
     }
 
+    /// Doručí výsledky doběhlých úloh na pozadí (subagenti, příkazy shellu) do relace
+    /// (jako poznámku runtime).
+    async fn deliver_background(&self, session: &mut Session) -> usize {
+        let done = self.background.take(&session.id.0);
+        for f in &done {
+            if f.output.tainted {
+                session.tainted = true;
+            }
+            let text = if f.kind == "shell" {
+                format!(
+                    "[runtime] Příkaz na pozadí {} skončil: {}\n{}",
+                    f.id,
+                    f.label,
+                    f.output.as_text()
+                )
+            } else {
+                format!(
+                    "[runtime] Subagent na pozadí {} ({}) doběhl. Jeho výsledek:\n{}",
+                    f.label,
+                    f.id,
+                    f.output.as_text()
+                )
+            };
+            session.messages.push(text_message(Role::User, text));
+            let (kind, payload) = if f.kind == "shell" {
+                (
+                    "shell.background.delivered",
+                    json!({"id": f.id, "command": f.label, "ok": f.output.ok}),
+                )
+            } else {
+                (
+                    "subagent.background.delivered",
+                    json!({"id": f.id, "agent": f.label, "ok": f.output.ok}),
+                )
+            };
+            self.emit(session, kind, payload, true).await;
+        }
+        done.len()
+    }
+
+    /// Spustí hooky události (jen když nějaké jsou) a zapíše `hook.ran` do auditu.
+    async fn run_hooks(
+        &self,
+        session: &Session,
+        event: HookEvent,
+        tool: Option<&str>,
+        mut payload: Value,
+    ) -> HookVerdict {
+        if !self.hooks.has(event, tool) {
+            return HookVerdict::default();
+        }
+        payload["event"] = json!(format!("{event:?}"));
+        payload["session_id"] = json!(session.id.0);
+        payload["agent_id"] = json!(self.agent_id.0);
+        payload["cwd"] = json!(session.tool_ctx.cwd);
+        payload["project"] = json!(session.tool_ctx.project_root);
+        payload["mode"] = json!(golem_policy::mode_name(session.tool_ctx.mode));
+        payload["tainted"] = json!(session.tainted);
+        let runs = self
+            .hooks
+            .run(event, tool, &payload, &session.tool_ctx.project_root)
+            .await;
+        for r in &runs {
+            let outcome = match &r.outcome {
+                HookOutcome::Allow => json!({"outcome": "allow"}),
+                HookOutcome::Deny { reason } => json!({"outcome": "deny", "reason": reason}),
+                HookOutcome::Modify { .. } => json!({"outcome": "modify"}),
+                HookOutcome::Context { text } => {
+                    json!({"outcome": "context", "chars": text.chars().count()})
+                }
+            };
+            self.emit(
+                session,
+                "hook.ran",
+                json!({
+                    "event": format!("{event:?}"), "tool": tool, "command": r.command,
+                    "result": outcome, "ms": r.ms, "error": r.error,
+                }),
+                true,
+            )
+            .await;
+        }
+        hook_verdict(&runs)
+    }
+
     /// Jeden úkol uživatele: smyčka tahů až do odpovědi bez nástrojů nebo zastavení.
     pub async fn run(&self, session: &mut Session, user_text: &str, cfg: &RunConfig) -> RunOutcome {
         let started = Instant::now();
@@ -228,21 +556,96 @@ impl AgentRuntime {
             invalid_tool_calls: 0,
             elapsed_s: 0.0,
         };
-        session.messages.push(text_message(Role::User, user_text));
         session.tool_ctx.mode = cfg.mode;
         session.tool_ctx.session_id = Some(session.id.clone());
+        if let Some(fc) = session.tool_ctx.checkpoints.clone() {
+            // snímky přerušeného předchozího tahu patří k němu
+            let leftover = fc.begin_turn();
+            if let Some(last) = session.checkpoints.last_mut() {
+                golem_tools::checkpoint::merge_snapshots(&mut last.files, leftover);
+            }
+            session
+                .checkpoints
+                .push(golem_tools::checkpoint::TurnCheckpoint {
+                    at: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0),
+                    prompt: user_prompt_text(user_text)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(80)
+                        .collect(),
+                    messages: session.messages.len(),
+                    compactions: session.compactions,
+                    tainted: session.tainted,
+                    files: vec![],
+                });
+            if session.checkpoints.len() > MAX_CHECKPOINTS {
+                let extra = session.checkpoints.len() - MAX_CHECKPOINTS;
+                session.checkpoints.drain(..extra);
+            }
+        }
+        let prompt_hooks = self
+            .run_hooks(
+                session,
+                HookEvent::UserPromptSubmit,
+                None,
+                json!({"prompt": user_text}),
+            )
+            .await;
+        let user_text = format!("{user_text}{}", hook_note(&prompt_hooks.context));
+        let mut max_turns = cfg.max_turns;
+        if let Some(reason) = &prompt_hooks.deny {
+            max_turns = 0;
+            out.stop = StopReason::Blocked(reason.clone());
+            out.final_text = format!("Zprávu zablokoval hook: {reason}");
+        } else {
+            session
+                .messages
+                .push(text_message(Role::User, user_text.clone()));
+        }
         self.emit(session, "message.user", json!({"text": user_text}), true)
             .await;
+        let mut stop_blocks = 0u32;
 
-        let mut stuck = StuckDetector::new(3, 4);
+        let mut loops = LoopGuard::default();
+        let (mut stall_used, mut verify_used) = (0u32, 0u32);
+        // poslední změněný soubor s kódem, po kterém ještě neproběhlo spuštění/test
+        let mut unverified: Option<String> = None;
+        // agent v tomto běhu pracoval (zápis, úprava, todo) → kontrolovat otevřené úkoly
+        let mut worked = false;
         let tools = self.tools.openai_schemas();
-        'turns: while out.turns < cfg.max_turns {
+        'turns: while out.turns < max_turns {
             out.turns += 1;
+            self.deliver_background(session).await;
             if let Some(limit) = cfg.context.ctx_size
                 && session.context_tokens > 0
                 && session.estimated_tokens() as f32 >= cfg.context.compact_at_ratio * limit as f32
             {
-                self.compact(session, cfg).await;
+                // nejdřív levně: staré velké výstupy nástrojů → jeden řádek; model až když to nestačí
+                let saved = golem_context::prune_tool_outputs(
+                    &mut session.messages,
+                    PRUNE_KEEP_RECENT,
+                    PRUNE_MIN_CHARS,
+                );
+                if saved > 0 {
+                    session.context_tokens =
+                        session.context_tokens.saturating_sub((saved / 3) as u32);
+                    self.emit(
+                        session,
+                        "session.pruned",
+                        json!({"chars": saved, "tokens_after": session.estimated_tokens()}),
+                        true,
+                    )
+                    .await;
+                }
+                if session.estimated_tokens() as f32 >= cfg.context.compact_at_ratio * limit as f32
+                {
+                    self.compact(session, cfg).await;
+                }
             }
             let req = ChatRequest {
                 messages: session.messages.clone(),
@@ -251,7 +654,7 @@ impl AgentRuntime {
                 slot: session.slot,
                 json_schema: None,
             };
-            let turn = match self.model_turn(session, req).await {
+            let mut turn = match self.model_turn(session, req).await {
                 Ok(t) => t,
                 Err(e) => {
                     self.emit(
@@ -266,6 +669,20 @@ impl AgentRuntime {
                 }
             };
             add_usage(&mut out.usage, &turn.usage);
+            // překlep / cizí jméno nástroje (`read_file`, `Bash`) → existující nástroj
+            let names = self.tools.names();
+            for c in &mut turn.calls {
+                if let Some(fixed) = golem_tools::repair::tool_name(&c.name, &names) {
+                    self.emit(
+                        session,
+                        "tool.call.repaired",
+                        json!({"id": c.id, "name": {"from": c.name, "to": fixed}}),
+                        true,
+                    )
+                    .await;
+                    c.name = fixed;
+                }
+            }
             self.emit(
                 session,
                 "model.usage",
@@ -275,6 +692,8 @@ impl AgentRuntime {
                     "completion_tokens": turn.usage.completion_tokens,
                     "prefill_tok_s": turn.usage.prefill_tok_s,
                     "gen_tok_s": turn.usage.gen_tok_s,
+                    "first_token_ms": turn.first_token_ms,
+                    "elapsed_ms": turn.elapsed_ms,
                 }),
                 true,
             )
@@ -319,36 +738,152 @@ impl AgentRuntime {
                         .push(text_message(Role::User, TRUNCATED_NOTE));
                     continue;
                 }
+                // odpověď bez nástroje, která nevypadá jako konec (slib, prázdno, jen uvažování)
+                if stall_used < self.guards.stall_nudges
+                    && let Some(kind) =
+                        guards::stall_kind(&turn.text, &turn.reasoning, &turn.finish)
+                    && !(cfg.mode == PermissionMode::Plan && kind == Stall::Announced)
+                {
+                    stall_used += 1;
+                    self.emit(session, "agent.nudge", json!({"kind": kind.as_str()}), true)
+                        .await;
+                    session.messages.push(text_message(Role::User, kind.note()));
+                    continue;
+                }
+                // subagenti na pozadí ještě běží → počkat na výsledky a pokračovat
+                let pending = self.background.pending(&session.id.0);
+                if !pending.is_empty() {
+                    self.emit(
+                        session,
+                        "agent.waiting",
+                        json!({"background": pending.iter().map(|(id, a)| format!("{a} ({id})")).collect::<Vec<_>>()}),
+                        false,
+                    )
+                    .await;
+                    self.background.wait(&session.id.0, BACKGROUND_WAIT).await;
+                    if self.deliver_background(session).await > 0 {
+                        continue;
+                    }
+                }
+                // konec po změně kódu bez spuštění/testu nebo s otevřenými úkoly → ověřit/dokončit
+                if self.guards.verify_on_stop
+                    && verify_used < self.guards.verify_nudges
+                    && cfg.mode != PermissionMode::Plan
+                {
+                    let file = unverified
+                        .as_deref()
+                        .filter(|_| self.tools.get("shell").is_some());
+                    let todos: &[golem_tools::todo::TodoItem] =
+                        if worked { &session.tool_ctx.todos } else { &[] };
+                    if let Some(note) = guards::verify_note(file, todos) {
+                        verify_used += 1;
+                        self.emit(
+                            session,
+                            "agent.nudge",
+                            json!({"kind": "verify", "file": file}),
+                            true,
+                        )
+                        .await;
+                        session.messages.push(text_message(Role::User, note));
+                        continue;
+                    }
+                }
+                // hook Stop může vrátit agenta k práci („ještě ne, dokonči X“)
+                if stop_blocks < MAX_STOP_HOOK_BLOCKS {
+                    let v = self
+                        .run_hooks(
+                            session,
+                            HookEvent::Stop,
+                            None,
+                            json!({"final_text": turn.text}),
+                        )
+                        .await;
+                    if let Some(reason) = v.deny {
+                        stop_blocks += 1;
+                        session.messages.push(text_message(
+                            Role::User,
+                            format!("[hook Stop] Ještě nekonči: {reason}"),
+                        ));
+                        continue;
+                    }
+                }
                 out.final_text = turn.text;
                 out.stop = StopReason::Completed;
                 break;
             }
 
-            for call in &turn.calls {
-                out.tool_calls += 1;
-                let (ok, result) = self.execute(session, call, cfg).await;
-                if !ok {
-                    out.tool_errors += 1;
+            // po sobě jdoucí volání `task` (nezávislí subagenti) běží paralelně
+            let mut groups: Vec<std::ops::Range<usize>> = Vec::new();
+            for (i, call) in turn.calls.iter().enumerate() {
+                match groups.last_mut() {
+                    Some(g) if call.name == "task" && turn.calls[g.start].name == "task" => {
+                        g.end = i + 1
+                    }
+                    _ => groups.push(i..i + 1),
                 }
-                session.messages.push(Message {
-                    role: Role::Tool,
-                    content: vec![ContentPart::Text {
-                        text: result.clone(),
-                    }],
-                    tool_calls: vec![],
-                    tool_call_id: Some(call.id.clone()),
-                    reasoning: None,
-                });
-                if ok && matches!(call.name.as_str(), "write" | "edit") {
-                    stuck.progress();
-                }
-                if let Some(reason) = stuck.observe(call, (!ok).then_some(result.as_str())) {
-                    self.emit(session, "agent.stuck", json!({"reason": reason}), true)
+            }
+            for g in groups {
+                let executed = if g.len() > 1 {
+                    self.execute_parallel(session, &turn.calls[g.clone()], cfg)
+                        .await
+                } else {
+                    vec![self.execute(session, &turn.calls[g.start], cfg).await]
+                };
+                for (call, (ok, result)) in turn.calls[g].iter().zip(executed) {
+                    out.tool_calls += 1;
+                    if !ok {
+                        out.tool_errors += 1;
+                    }
+                    let read_only = self
+                        .tools
+                        .get(&call.name)
+                        .is_some_and(|t| t.spec().read_only);
+                    let mut text = loops
+                        .dedup_read(call, read_only, ok, &result)
+                        .unwrap_or(result);
+                    let arg = |k: &str| call.arguments.get(k).and_then(|v| v.as_str());
+                    if ok && matches!(call.name.as_str(), "write" | "edit") {
+                        loops.progress();
+                        worked = true;
+                        if let Some(p) = arg("path").filter(|p| guards::is_code_path(p)) {
+                            unverified = Some(p.to_string());
+                        }
+                    }
+                    if ok && call.name == "todo" {
+                        worked = true;
+                    }
+                    if call.name == "shell"
+                        && !text.starts_with("ZAMÍTNUTO")
+                        && arg("command").is_some_and(guards::is_verify_command)
+                    {
+                        unverified = None;
+                    }
+                    let verdict = loops.observe(&self.guards, call, (!ok).then_some(text.as_str()));
+                    if let LoopVerdict::Warn(w) = &verdict {
+                        self.emit(
+                            session,
+                            "agent.loop.warning",
+                            json!({"tool": call.name}),
+                            true,
+                        )
                         .await;
-                    // Stop + reflexe (docs/04 kap. 1): poslední tah bez nástrojů na shrnutí.
-                    out.final_text = self.summarize_after_stop(session, cfg, &reason).await;
-                    out.stop = StopReason::Stuck(reason);
-                    break 'turns;
+                        text = format!("{text}\n\n{w}");
+                    }
+                    session.messages.push(Message {
+                        role: Role::Tool,
+                        content: vec![ContentPart::Text { text }],
+                        tool_calls: vec![],
+                        tool_call_id: Some(call.id.clone()),
+                        reasoning: None,
+                    });
+                    if let LoopVerdict::Stop(reason) = verdict {
+                        self.emit(session, "agent.stuck", json!({"reason": reason}), true)
+                            .await;
+                        // Stop + reflexe (docs/04 kap. 1): poslední tah bez nástrojů na shrnutí.
+                        out.final_text = self.summarize_after_stop(session, cfg, &reason).await;
+                        out.stop = StopReason::Stuck(reason);
+                        break 'turns;
+                    }
                 }
             }
             for bad in &turn.invalid_calls {
@@ -369,6 +904,12 @@ impl AgentRuntime {
         }
 
         out.elapsed_s = started.elapsed().as_secs_f32();
+        if let (Some(fc), Some(last)) = (
+            &session.tool_ctx.checkpoints,
+            session.checkpoints.last_mut(),
+        ) {
+            golem_tools::checkpoint::merge_snapshots(&mut last.files, fc.end_turn());
+        }
         let stop = format!("{:?}", out.stop);
         self.emit(
             session,
@@ -554,15 +1095,74 @@ impl AgentRuntime {
     }
 
     /// `live = false`: delty nejdou do UI (pomocné volání, např. shrnutí historie).
+    ///
+    /// Přechodnou chybu spojení (přerušený stream, restart serveru) tah zopakuje – nástroje se
+    /// spouštějí až po celém tahu, takže opakování nemá vedlejší účinky. Událost `model.retry`
+    /// nese, kolik znaků už streamovaného textu a uvažování má UI zahodit.
     async fn model_turn_opts(
         &self,
         session: &Session,
         req: ChatRequest,
         live: bool,
     ) -> Result<ModelTurn, LlmError> {
-        let mut stream = self.llm.chat_stream(req).await?;
+        let mut attempt = 0u32;
+        loop {
+            match self.model_attempt(session, req.clone(), live).await {
+                Ok(turn) => return Ok(turn),
+                Err((e, partial)) if e.is_transient() && attempt < self.guards.model_retries => {
+                    attempt += 1;
+                    let delay_ms = self
+                        .guards
+                        .model_retry_delay_ms
+                        .saturating_mul(1 << (attempt - 1).min(16))
+                        .min(guards::MAX_MODEL_RETRY_DELAY_MS);
+                    self.emit(
+                        session,
+                        "model.retry",
+                        json!({
+                            "attempt": attempt,
+                            "max": self.guards.model_retries,
+                            "error": e.to_string(),
+                            "delay_ms": delay_ms,
+                            "live": live,
+                            "discard": {
+                                "text_chars": if live { partial.0 } else { 0 },
+                                "reasoning_chars": if live { partial.1 } else { 0 },
+                            },
+                        }),
+                        true,
+                    )
+                    .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                }
+                Err((e, _)) => return Err(e),
+            }
+        }
+    }
+
+    /// Jeden pokus o tah; při chybě vrací i kolik znaků textu a uvažování už stihlo přijít
+    /// (kvůli `model.retry`).
+    async fn model_attempt(
+        &self,
+        session: &Session,
+        req: ChatRequest,
+        live: bool,
+    ) -> Result<ModelTurn, (LlmError, (usize, usize))> {
+        let started = std::time::Instant::now();
+        let mut stream = match self.llm.chat_stream(req).await {
+            Ok(s) => s,
+            Err(e) => return Err((e, (0, 0))),
+        };
         let mut turn = ModelTurn::default();
         while let Some(delta) = stream.next().await {
+            if turn.first_token_ms.is_none()
+                && matches!(
+                    delta,
+                    Ok(Delta::Text(_) | Delta::Reasoning(_) | Delta::ToolCall(_))
+                )
+            {
+                turn.first_token_ms = Some(started.elapsed().as_millis() as u64);
+            }
             match delta {
                 Ok(Delta::Text(t)) => {
                     if live {
@@ -594,10 +1194,34 @@ impl AgentRuntime {
                 Ok(Delta::Done) => break,
                 // Rozbitý JSON argumentů: zbytek tahu platí, model dostane opravnou zprávu.
                 Err(LlmError::InvalidToolCall(raw)) => turn.invalid_calls.push(raw),
-                Err(e) => return Err(e),
+                Err(e) => {
+                    let partial = (turn.text.chars().count(), turn.reasoning.chars().count());
+                    return Err((e, partial));
+                }
             }
         }
+        turn.elapsed_ms = started.elapsed().as_millis() as u64;
         Ok(turn)
+    }
+
+    /// Volání nástroje mimo model (krok workflow): stejná cesta jako volání modelu – PreToolUse
+    /// hooky, policy, schvalování, audit, PostToolUse. Vrací (ok, text).
+    pub async fn call_tool(
+        &self,
+        session: &mut Session,
+        id: &str,
+        name: &str,
+        args: Value,
+        cfg: &RunConfig,
+    ) -> (bool, String) {
+        session.tool_ctx.mode = cfg.mode;
+        session.tool_ctx.session_id = Some(session.id.clone());
+        let call = ToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments: args,
+        };
+        self.execute(session, &call, cfg).await
     }
 
     /// Provede jedno volání nástroje přes policy. Vrací (ok, text pro model).
@@ -607,6 +1231,62 @@ impl AgentRuntime {
         call: &ToolCall,
         cfg: &RunConfig,
     ) -> (bool, String) {
+        match self.prepare(session, call, cfg).await {
+            Prepared::Done(ok, text) => (ok, text),
+            Prepared::Run(ready) => {
+                let started = Instant::now();
+                let result = ready
+                    .tool
+                    .run(ready.args.clone(), &mut session.tool_ctx)
+                    .await;
+                let duration_ms = started.elapsed().as_millis() as u64;
+                self.complete(session, call, ready, result, duration_ms)
+                    .await
+            }
+        }
+    }
+
+    /// Několik nezávislých volání (subagenti `task`) naráz: povolení a schvalování postupně,
+    /// běh souběžně (každý s kopií kontextu nástrojů), výsledky v původním pořadí.
+    async fn execute_parallel(
+        &self,
+        session: &mut Session,
+        calls: &[ToolCall],
+        cfg: &RunConfig,
+    ) -> Vec<(bool, String)> {
+        let mut prepared = Vec::with_capacity(calls.len());
+        for call in calls {
+            prepared.push(self.prepare(session, call, cfg).await);
+        }
+        let runs = prepared.iter().map(|p| {
+            let mut ctx = session.tool_ctx.clone();
+            let run = match p {
+                Prepared::Run(r) => Some((r.tool.clone(), r.args.clone())),
+                Prepared::Done(..) => None,
+            };
+            async move {
+                let (tool, args) = run?;
+                let started = Instant::now();
+                let result = tool.run(args, &mut ctx).await;
+                Some((result, started.elapsed().as_millis() as u64))
+            }
+        });
+        let outs = futures::future::join_all(runs).await;
+        let mut results = Vec::with_capacity(calls.len());
+        for ((p, call), out) in prepared.into_iter().zip(calls).zip(outs) {
+            results.push(match (p, out) {
+                (Prepared::Done(ok, text), _) => (ok, text),
+                (Prepared::Run(ready), Some((result, ms))) => {
+                    self.complete(session, call, ready, result, ms).await
+                }
+                (Prepared::Run(_), None) => (false, "CHYBA: nástroj neběžel".into()),
+            });
+        }
+        results
+    }
+
+    async fn prepare(&self, session: &mut Session, call: &ToolCall, cfg: &RunConfig) -> Prepared {
+        session.tool_ctx.tainted = session.tainted;
         let Some(tool) = self.tools.get(&call.name) else {
             let msg = format!(
                 "CHYBA: nástroj {:?} neexistuje. Dostupné nástroje: {}.",
@@ -620,7 +1300,7 @@ impl AgentRuntime {
                 true,
             )
             .await;
-            return (false, msg);
+            return Prepared::Done(false, msg);
         };
         self.emit(
             session,
@@ -640,21 +1320,93 @@ impl AgentRuntime {
                 true,
             )
             .await;
-            return (false, format!("ZAMÍTNUTO: {reason}"));
+            return Prepared::Done(false, format!("ZAMÍTNUTO: {reason}"));
         }
 
-        let decision = self.policy.evaluate(&CallContext {
+        // brána plánu: první zápis kódu až po plánu v `todo` (nikdy neblokuje natrvalo)
+        if self.guards.plan_gate
+            && matches!(call.name.as_str(), "write" | "edit")
+            && self.tools.get("todo").is_some()
+            && call
+                .arguments
+                .get("path")
+                .and_then(|v| v.as_str())
+                .is_some_and(guards::is_code_path)
+            && let Err(msg) = guards::plan_gate(
+                &session.tool_ctx.todos,
+                self.guards.plan_min_items,
+                session.plan_gate_blocks,
+            )
+        {
+            session.plan_gate_blocks += 1;
+            self.emit(
+                session,
+                "tool.call.denied",
+                json!({"id": call.id, "reason": "plan_gate", "by": "guard"}),
+                true,
+            )
+            .await;
+            return Prepared::Done(false, msg);
+        }
+
+        // argumenty podle schématu (aliasy `file_path` → `path`, "42" → 42 …)
+        let (mut args, fixes) =
+            golem_tools::repair::coerce_args(&tool.spec().input_schema, call.arguments.clone());
+        if !fixes.is_empty() {
+            self.emit(
+                session,
+                "tool.call.repaired",
+                json!({"id": call.id, "args": fixes}),
+                true,
+            )
+            .await;
+        }
+        // PreToolUse hooky: zamítnutí, úprava argumentů (ty pak znovu posoudí policy), kontext
+        let pre = self
+            .run_hooks(
+                session,
+                HookEvent::PreToolUse,
+                Some(&call.name),
+                json!({"tool": {"name": call.name, "args": args}}),
+            )
+            .await;
+        if let Some(reason) = pre.deny {
+            self.emit(
+                session,
+                "tool.call.denied",
+                json!({"id": call.id, "reason": reason, "by": "hook"}),
+                true,
+            )
+            .await;
+            return Prepared::Done(false, format!("ZAMÍTNUTO hookem: {reason}"));
+        }
+        if let Some(new) = pre.modify.filter(|v| v.is_object()) {
+            self.emit(
+                session,
+                "tool.call.modified",
+                json!({"id": call.id, "args": new, "by": "hook"}),
+                true,
+            )
+            .await;
+            args = new;
+        }
+        let policy_args = golem_tools::policy_view(tool.as_ref(), &args);
+        let ctx = CallContext {
             tool: &call.name,
-            args: &call.arguments,
+            args: &policy_args,
             mode: cfg.mode,
             tainted: session.tainted,
-        });
+        };
+        let decision = stricter(
+            self.policy.evaluate(&ctx),
+            self.policy_profile.as_ref().map(|p| p.evaluate(&ctx)),
+        );
         match decision {
             Decision::Allow => {}
             Decision::Ask { reason, risk } => {
                 let req = ApprovalRequest {
                     tool: call.name.clone(),
-                    args: call.arguments.clone(),
+                    args: args.clone(),
                     reason: reason.clone(),
                     risk,
                 };
@@ -694,7 +1446,7 @@ impl AgentRuntime {
                         }
                         h
                     };
-                    return (
+                    return Prepared::Done(
                         false,
                         format!(
                             "ZAMÍTNUTO: akce vyžaduje schválení ({reason}) a nebyla povolena. {hint}"
@@ -710,7 +1462,7 @@ impl AgentRuntime {
                     true,
                 )
                 .await;
-                return (
+                return Prepared::Done(
                     false,
                     format!("ZAMÍTNUTO bezpečnostní politikou: {reason}. Tuto akci neopakuj."),
                 );
@@ -724,11 +1476,57 @@ impl AgentRuntime {
             false,
         )
         .await;
-        let started = Instant::now();
-        let result = tool
-            .run(call.arguments.clone(), &mut session.tool_ctx)
+        Prepared::Run(Ready {
+            tool,
+            args,
+            context: pre.context,
+        })
+    }
+
+    /// Výsledek nástroje → eventy, příznak nedůvěryhodnosti, text pro model.
+    async fn complete(
+        &self,
+        session: &mut Session,
+        call: &ToolCall,
+        ready: Ready,
+        result: Result<ToolOutput, ToolError>,
+        duration_ms: u64,
+    ) -> (bool, String) {
+        let Ready {
+            tool,
+            args,
+            mut context,
+        } = ready;
+        let (ok, text) = self
+            .complete_inner(session, call, &tool, result, duration_ms)
             .await;
-        let duration_ms = started.elapsed().as_millis() as u64;
+        // PostToolUse hooky: kontext (výsledek testů, lint…) k výsledku nástroje
+        let post = self
+            .run_hooks(
+                session,
+                HookEvent::PostToolUse,
+                Some(&call.name),
+                json!({
+                    "tool": {"name": call.name, "args": args},
+                    "result": {"ok": ok, "text": truncate_middle(&text, 4000)},
+                }),
+            )
+            .await;
+        context.extend(post.context);
+        if let Some(reason) = post.deny {
+            context.push(reason);
+        }
+        (ok, format!("{text}{}", hook_note(&context)))
+    }
+
+    async fn complete_inner(
+        &self,
+        session: &mut Session,
+        call: &ToolCall,
+        tool: &Arc<dyn Tool>,
+        result: Result<ToolOutput, ToolError>,
+        duration_ms: u64,
+    ) -> (bool, String) {
         match result {
             Ok(output) => {
                 if output.tainted || tool.spec().taints_context {
@@ -760,6 +1558,21 @@ impl AgentRuntime {
             }
         }
     }
+}
+
+/// Výsledek kontroly volání: hotovo (neexistující nástroj, zamítnutí) nebo nástroj ke spuštění.
+enum Prepared {
+    Done(bool, String),
+    Run(Ready),
+}
+
+/// Volání připravené ke spuštění (prošlo hooky i policy).
+struct Ready {
+    tool: Arc<dyn Tool>,
+    /// argumenty po případné úpravě hookem
+    args: Value,
+    /// kontext z PreToolUse hooků (připojí se k výsledku)
+    context: Vec<String>,
 }
 
 fn add_usage(total: &mut Usage, u: &Usage) {
@@ -849,6 +1662,10 @@ mod tests {
             store: Some(store.clone()),
             bus: EventBus::new(256),
             agent_id: AgentId("main".into()),
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            policy_profile: None,
+            guards: Guards::off(),
         };
         (rt, llm, store)
     }
@@ -869,6 +1686,201 @@ mod tests {
             completion_tokens: 20,
             ..Default::default()
         }))
+    }
+
+    /// Checkpointy: tah 1 vytvoří a.txt a změní b.txt, tah 2 změní a.txt; rewind o 1 vrátí
+    /// tah 2 (soubor i konverzaci), rewind o další 1 vrátí i tah 1 (a.txt smazán, b.txt původní).
+    #[tokio::test]
+    async fn rewind_restores_files_and_conversation() {
+        let dir = std::env::temp_dir().join(format!("golem-rewind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b.txt"), "původní\n").unwrap();
+        let (rt, _llm, _store) = runtime(
+            vec![
+                vec![
+                    call("1", "write", json!({"path": "a.txt", "content": "jedna\n"})),
+                    call("2", "read", json!({"path": "b.txt"})),
+                    Ok(Delta::Done),
+                ],
+                vec![
+                    call(
+                        "3",
+                        "edit",
+                        json!({"path": "b.txt", "old_text": "původní", "new_text": "změněno"}),
+                    ),
+                    Ok(Delta::Done),
+                ],
+                vec![Ok(Delta::Text("Tah 1 hotov.".into())), Ok(Delta::Done)],
+                vec![
+                    call(
+                        "4",
+                        "edit",
+                        json!({"path": "a.txt", "old_text": "jedna", "new_text": "dva"}),
+                    ),
+                    Ok(Delta::Done),
+                ],
+                vec![Ok(Delta::Text("Tah 2 hotov.".into())), Ok(Delta::Done)],
+            ],
+            &dir,
+        )
+        .await;
+        let mut ctx = ToolContext::new(&dir);
+        ctx.checkpoints = Some(golem_tools::checkpoint::FileCheckpoints::new(
+            dir.join(".blobs"),
+        ));
+        let mut s = Session::new("sys".into(), ctx);
+        let c = cfg(PermissionMode::AcceptEdits);
+        rt.run(&mut s, "první úkol", &c).await;
+        let after_first = s.messages.len();
+        rt.run(&mut s, "druhý úkol", &c).await;
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "dva\n");
+        assert_eq!(s.checkpoints.len(), 2);
+        assert_eq!(
+            s.checkpoints[0].files.len(),
+            2,
+            "{:?}",
+            s.checkpoints[0].files
+        );
+        assert_eq!(s.checkpoints[1].prompt, "druhý úkol");
+
+        let before = s.messages.len();
+        let r = s.rewind(1, true, true).unwrap();
+        assert_eq!(r.messages_removed, Some(before - after_first));
+        assert_eq!(s.messages.len(), after_first);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "jedna\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("b.txt")).unwrap(),
+            "změněno\n"
+        );
+        assert_eq!(s.checkpoints.len(), 1);
+
+        let r = s.rewind(1, true, true).unwrap();
+        assert!(!dir.join("a.txt").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("b.txt")).unwrap(),
+            "původní\n"
+        );
+        assert_eq!(s.messages.len(), 1, "jen systémový prompt");
+        assert_eq!(r.files.len(), 2);
+        assert!(s.checkpoints.is_empty());
+        assert!(s.rewind(1, true, true).is_err());
+        // agent musí vrácené soubory znovu přečíst
+        assert!(s.tool_ctx.seen_file_hashes.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prompt_text_without_runtime_blocks() {
+        let t = "<prostředí>\npracovní složka: C:/p\n</prostředí>\n\n[runtime] Uživatel změnil režim.\n\n\
+                 Oprav chybu.\n\nDruhý odstavec.\n\n<skill name=\"x\">\ntělo\n\ndál\n</skill>";
+        assert_eq!(user_prompt_text(t), "Oprav chybu.\n\nDruhý odstavec.");
+        assert_eq!(
+            user_prompt_text("ahoj\n\n(Skill @nic není k dispozici – pracuj bez něj.)"),
+            "ahoj"
+        );
+        assert_eq!(user_prompt_text("jen text"), "jen text");
+    }
+
+    /// Větev: nové id, konverzace o tah kratší, rodič se nemění; zadání tahu pro úpravu.
+    #[tokio::test]
+    async fn branch_truncates_and_gets_new_id() {
+        let dir = std::env::temp_dir().join(format!("golem-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (rt, _llm, _store) = runtime(
+            vec![
+                vec![Ok(Delta::Text("Jedna.".into())), Ok(Delta::Done)],
+                vec![Ok(Delta::Text("Dva.".into())), Ok(Delta::Done)],
+            ],
+            &dir,
+        )
+        .await;
+        let mut ctx = ToolContext::new(&dir);
+        ctx.checkpoints = Some(golem_tools::checkpoint::FileCheckpoints::new(
+            dir.join(".blobs"),
+        ));
+        let mut s = Session::new("sys".into(), ctx);
+        let c = cfg(PermissionMode::Ask);
+        rt.run(&mut s, "<prostředí>\nx\n</prostředí>\n\nPrvní otázka", &c)
+            .await;
+        let after_first = s.messages.len();
+        rt.run(
+            &mut s,
+            "[runtime] poznámka\n\nDruhá otázka\nna dva řádky",
+            &c,
+        )
+        .await;
+        assert_eq!(
+            s.turn_prompt(1).as_deref(),
+            Some("Druhá otázka\nna dva řádky")
+        );
+        assert_eq!(s.turn_prompt(2).as_deref(), Some("První otázka"));
+        assert_eq!(s.turn_prompt(3), None);
+        assert_eq!(s.checkpoints[1].prompt, "Druhá otázka");
+        let old = s.id.clone();
+        let (parent, r) = s.branch(1, false).unwrap();
+        assert_eq!(parent, old);
+        assert_ne!(s.id, old);
+        assert_eq!(s.messages.len(), after_first);
+        assert!(r.files.is_empty());
+        assert_eq!(s.checkpoints.len(), 1);
+        assert!(s.branch(5, false).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Workflow: krok `tool` (read přes policy), krok `agent` s výstupem předchozího kroku
+    /// v zadání, krok s nesplněnou podmínkou se přeskočí, zápis v režimu ask bez schvalovatele
+    /// selže (workflow nemá víc práv než agent).
+    #[tokio::test]
+    async fn workflow_steps_use_policy_and_templates() {
+        use crate::workflow::{Workflow, WorkflowState, run_step};
+        let dir = std::env::temp_dir().join(format!("golem-wf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zpravy.md"), "- vydána verze 2\n").unwrap();
+        let (rt, llm, _store) = runtime(
+            vec![vec![
+                Ok(Delta::Text("Shrnutí: verze 2.".into())),
+                Ok(Delta::Done),
+            ]],
+            &dir,
+        )
+        .await;
+        let wf = Workflow::parse(
+            "steps:\n  - id: cist\n    tool: read\n    args: { path: \"{{ inputs.soubor }}\" }\n\
+             \x20 - id: shrn\n    agent: \"Shrň: {{ steps.cist.output }}\"\n\
+             \x20 - id: nikdy\n    if: \"{{ steps.cist.skipped }}\"\n    agent: x\n\
+             \x20 - id: zapis\n    tool: write\n    args: { path: out.md, content: \"{{ steps.shrn.output }}\" }\n\
+             inputs:\n  soubor: { default: zpravy.md }\n",
+        )
+        .unwrap();
+        let mut st = WorkflowState {
+            inputs: wf.resolve_inputs(&Default::default()).unwrap(),
+            ..Default::default()
+        };
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let c = cfg(PermissionMode::Ask);
+        for step in &wf.steps {
+            let r = run_step(&rt, step, &st, &json!({}), &mut s, &c).await;
+            st.steps.insert(step.id.clone(), r);
+            st.next += 1;
+        }
+        assert!(st.steps["cist"].ok && st.steps["cist"].output.contains("vydána verze 2"));
+        assert_eq!(st.steps["shrn"].output, "Shrnutí: verze 2.");
+        let seen = llm.seen.lock().unwrap();
+        let prompt = format!("{:?}", seen[0].messages.last().unwrap().content);
+        assert!(
+            prompt.contains("vydána verze 2"),
+            "výstup kroku v zadání: {prompt}"
+        );
+        assert!(st.steps["nikdy"].skipped);
+        assert!(!st.steps["zapis"].ok, "{}", st.steps["zapis"].output);
+        assert!(!dir.join("out.md").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -950,6 +1962,7 @@ mod tests {
             compaction_prompt: Some("Shrň.".into()),
             compact_profile: "fast".into(),
             summary_slot: Some(1),
+            subagent_slots: vec![],
             transcript_dir: Some(dir.join("prepisy")),
         };
         let mut s = Session::new("systém".into(), ToolContext::new(&dir));
@@ -1075,7 +2088,7 @@ mod tests {
         {
             let seen = llm.seen.lock().unwrap();
             assert_eq!(seen.len(), 3);
-            assert_eq!(seen[0].tools.len(), 6);
+            assert_eq!(seen[0].tools.len(), 10); // jádro včetně shell_job
         }
         store.verify_chain().await.unwrap();
         assert!(store.count().await.unwrap() >= 10);
@@ -1150,6 +2163,256 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    fn user_notes(s: &Session) -> Vec<String> {
+        s.messages
+            .iter()
+            .filter(|m| m.role == Role::User)
+            .flat_map(|m| m.content.iter())
+            .filter_map(|p| match p {
+                ContentPart::Text { text } if text.starts_with("[runtime]") => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn text_turn(t: &str) -> Vec<Result<Delta, LlmError>> {
+        vec![Ok(Delta::Text(t.into())), Ok(Delta::Done)]
+    }
+
+    /// Slib akce bez nástroje → výzva „proveď to“; nejvýš `stall_nudges`× za běh.
+    #[tokio::test]
+    async fn stall_nudge_returns_agent_to_work_with_limit() {
+        let dir = temp("nudge");
+        let turns = vec![
+            text_turn("Kód je napsaný. Teď spustím testy:"),
+            text_turn(""),
+            text_turn("Nejdřív ověřím výstup…"),
+        ];
+        let (mut rt, _, _) = runtime(turns, &dir).await;
+        rt.guards = Guards::default();
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "úkol", &cfg(PermissionMode::Ask)).await;
+        assert!(matches!(out.stop, StopReason::Completed), "{:?}", out.stop);
+        assert_eq!(out.turns, 3);
+        let notes = user_notes(&s);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("nezavolal jsi nástroj") && notes[1].contains("prázdná"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Konec po zápisu kódu bez spuštění → výzva ověřit (nejvýš 2×); spuštění testu ji ruší.
+    #[tokio::test]
+    async fn verify_on_stop_after_unverified_code_change() {
+        let dir = temp("verify");
+        let write = || {
+            vec![
+                call(
+                    "w",
+                    "write",
+                    json!({"path": "app.py", "content": "print(1)\n"}),
+                ),
+                Ok(Delta::Done),
+            ]
+        };
+        let turns = vec![
+            write(),
+            text_turn("Hotovo, app.py je napsaný."),
+            text_turn("Ověřit to nejde."),
+            text_turn("Opravdu hotovo."),
+        ];
+        let (mut rt, _, _) = runtime(turns, &dir).await;
+        rt.guards = Guards {
+            plan_gate: false,
+            ..Guards::default()
+        };
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "napiš app.py", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.turns, 4);
+        assert_eq!(out.final_text, "Opravdu hotovo.");
+        let notes = user_notes(&s);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("(app.py)") && notes[0].contains("neproběhlo"));
+
+        // README se nespouští → žádná výzva
+        let dir2 = temp("verify-doc");
+        let turns = vec![
+            vec![
+                call(
+                    "w",
+                    "write",
+                    json!({"path": "README.md", "content": "# x\n"}),
+                ),
+                Ok(Delta::Done),
+            ],
+            text_turn("Hotovo."),
+        ];
+        let (mut rt, _, _) = runtime(turns, &dir2).await;
+        rt.guards = Guards::default();
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir2));
+        let out = rt
+            .run(&mut s, "readme", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.turns, 2);
+        assert!(user_notes(&s).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir2);
+    }
+
+    /// Brána plánu: první zápis kódu bez `todo` se vrátí, s plánem projde.
+    #[tokio::test]
+    async fn plan_gate_requires_todo_before_first_code_write() {
+        let dir = temp("plangate");
+        let write = |id: &str| {
+            vec![
+                call(
+                    id,
+                    "write",
+                    json!({"path": "app.py", "content": "print(1)\n"}),
+                ),
+                Ok(Delta::Done),
+            ]
+        };
+        let plan = json!({"items": [
+            {"text": "funkce – hotovo, když: vrací 1", "status": "in_progress"},
+            {"text": "CLI – hotovo, když: tiskne 1", "status": "pending"},
+            {"text": "ověření – hotovo, když: python app.py vypíše 1", "status": "pending"},
+        ]});
+        let turns = vec![
+            write("w1"),
+            vec![call("t", "todo", plan), Ok(Delta::Done)],
+            write("w2"),
+            text_turn("Hotovo."),
+        ];
+        let (mut rt, _, _) = runtime(turns, &dir).await;
+        rt.tools.add(Arc::new(golem_tools::todo::TodoTool::new()));
+        rt.guards = Guards {
+            verify_on_stop: false,
+            ..Guards::default()
+        };
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "napiš app.py", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.turns, 4, "{:?}", out.stop);
+        let tool_texts: Vec<String> = s
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .flat_map(|m| m.content.iter())
+            .filter_map(|p| match p {
+                ContentPart::Text { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            tool_texts[0].starts_with("ZATÍM NEZAPSÁNO"),
+            "{tool_texts:?}"
+        );
+        assert!(dir.join("app.py").exists());
+        assert_eq!(s.plan_gate_blocks, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Cizí jméno nástroje a aliasy argumentů se opraví, místo aby volání selhalo.
+    #[tokio::test]
+    async fn tool_name_and_args_are_repaired() {
+        let dir = temp("repair");
+        std::fs::write(dir.join("a.txt"), "obsah souboru\n").unwrap();
+        let turns = vec![
+            vec![
+                call(
+                    "r",
+                    "read_file",
+                    json!({"file_path": "a.txt", "offset": "1"}),
+                ),
+                Ok(Delta::Done),
+            ],
+            text_turn("Přečteno."),
+        ];
+        let (rt, _, store) = runtime(turns, &dir).await;
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "čti", &cfg(PermissionMode::Ask)).await;
+        assert_eq!(out.tool_errors, 0, "{:?}", s.messages);
+        let tool_text = s
+            .messages
+            .iter()
+            .find(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .unwrap();
+        assert!(tool_text.contains("obsah souboru"), "{tool_text}");
+        let evs = store.read_after(&s.id, 0, 1000).await.unwrap();
+        let repaired = evs
+            .iter()
+            .filter(|e| e.kind == "tool.call.repaired")
+            .count();
+        assert_eq!(repaired, 2, "jméno + argumenty");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Stream přerušený uprostřed tahu → tah se zopakuje; UI dostane, kolik znaků zahodit,
+    /// a do historie jde jen odpověď z úspěšného pokusu.
+    #[tokio::test]
+    async fn interrupted_stream_retries_model_turn() {
+        let dir = temp("retry");
+        let turns = vec![
+            vec![
+                Ok(Delta::Reasoning("úvaha".into())),
+                Ok(Delta::Text("Čtu sou".into())),
+                Err(LlmError::Connection("error decoding response body".into())),
+            ],
+            text_turn("Hotovo."),
+        ];
+        let (rt, llm, store) = runtime(turns, &dir).await;
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "úkol", &cfg(PermissionMode::Ask)).await;
+        assert!(matches!(out.stop, StopReason::Completed), "{:?}", out.stop);
+        assert_eq!(out.turns, 1);
+        assert_eq!(llm.seen.lock().unwrap().len(), 2);
+        let answer = format!("{:?}", s.messages.last().unwrap().content);
+        assert!(
+            answer.contains("Hotovo.") && !answer.contains("Čtu sou"),
+            "{answer}"
+        );
+        let evs = store.read_after(&s.id, 0, 1000).await.unwrap();
+        let retry: Vec<_> = evs.iter().filter(|e| e.kind == "model.retry").collect();
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].payload["attempt"], 1);
+        assert_eq!(retry[0].payload["discard"]["text_chars"], 7);
+        assert_eq!(retry[0].payload["discard"]["reasoning_chars"], 5);
+        assert!(!evs.iter().any(|e| e.kind == "model.error"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Opakuje se nejvýš `model_retries`×; chyba požadavku (HTTP 400) se neopakuje vůbec.
+    #[tokio::test]
+    async fn model_retry_has_limit_and_skips_request_errors() {
+        let dir = temp("retry-limit");
+        let broken = || vec![Err(LlmError::Connection("stream skončil předčasně".into()))];
+        let (rt, llm, _) = runtime((0..10).map(|_| broken()).collect(), &dir).await;
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "úkol", &cfg(PermissionMode::Ask)).await;
+        assert!(matches!(out.stop, StopReason::Error(_)), "{:?}", out.stop);
+        let retries = rt.guards.model_retries as usize;
+        assert_eq!(
+            llm.seen.lock().unwrap().len(),
+            1 + retries,
+            "1 pokus + opakování"
+        );
+
+        let bad = vec![vec![Err(LlmError::Http {
+            status: 400,
+            body: "context exceeded".into(),
+        })]];
+        let (rt, llm, _) = runtime(bad, &dir).await;
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "úkol", &cfg(PermissionMode::Ask)).await;
+        assert!(matches!(out.stop, StopReason::Error(_)), "{:?}", out.stop);
+        assert_eq!(llm.seen.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn stuck_detector_stops_repeated_failing_call() {
         let dir = temp("stuck");
@@ -1159,7 +2422,8 @@ mod tests {
                 Ok(Delta::Done),
             ]
         };
-        let mut turns: Vec<_> = (0..3).map(|_| failing()).collect();
+        // výchozí pojistky: varování od 2. stejné chyby, zastavení na 4.
+        let mut turns: Vec<_> = (0..4).map(|_| failing()).collect();
         turns.push(vec![
             Ok(Delta::Text("Shrnutí: soubor neexistuje.".into())),
             Ok(Delta::Done),
@@ -1168,7 +2432,14 @@ mod tests {
         let mut s = Session::new("systém".into(), ToolContext::new(&dir));
         let out = rt.run(&mut s, "čti", &cfg(PermissionMode::Ask)).await;
         assert!(matches!(out.stop, StopReason::Stuck(_)), "{:?}", out.stop);
-        assert_eq!(out.turns, 3);
+        assert_eq!(out.turns, 4);
+        let warned = s.messages.iter().any(|m| {
+            m.role == Role::Tool
+                && m.content.iter().any(
+                    |p| matches!(p, ContentPart::Text { text } if text.contains("opakuje už 2×")),
+                )
+        });
+        assert!(warned, "chybí varování před zastavením");
         // stop + reflexe: závěrečný tah bez nástrojů
         assert_eq!(out.final_text, "Shrnutí: soubor neexistuje.");
         assert!(llm.seen.lock().unwrap().last().unwrap().tools.is_empty());
@@ -1235,11 +2506,16 @@ mod tests {
             bus: rt.bus.clone(),
             tools: ToolRegistry::core(),
             agents,
-            prompt: Arc::new(|def, tools, _| {
+            prompt: Arc::new(|def, tools, _, _| {
                 format!("Role {} · nástroje {}", def.name, tools.join(","))
             }),
             limits: crate::ContextLimits::default(),
-            slot: Some(1),
+            slots: crate::subagent::SlotPool::new(vec![1]),
+            worktrees_dir: None,
+            policy_for: None,
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            guards: Guards::off(),
         };
         rt.tools
             .add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
@@ -1328,6 +2604,874 @@ mod tests {
             2,
             "subagent se nespustil"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Model pro paralelní test: hlavní agent spustí 3 coder subagenty (worktree), pak přenese
+    /// jejich změny; subagent zapíše soubor ze zadání. Měří souběh a sloty požadavků.
+    struct ParallelLlm {
+        in_flight: std::sync::atomic::AtomicUsize,
+        max_in_flight: std::sync::atomic::AtomicUsize,
+        sub_slots: Mutex<Vec<Option<u32>>>,
+    }
+
+    fn last_text(req: &ChatRequest) -> (Role, String) {
+        let m = req.messages.last().unwrap();
+        let t = m
+            .content
+            .iter()
+            .filter_map(|c| match c {
+                ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (m.role, t)
+    }
+
+    #[async_trait]
+    impl LlmBackend for ParallelLlm {
+        fn name(&self) -> &str {
+            "parallel"
+        }
+        async fn chat_stream(
+            &self,
+            req: ChatRequest,
+        ) -> Result<BoxStream<'static, Result<Delta, LlmError>>, LlmError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let system = format!("{:?}", req.messages[0].content);
+            let (role, text) = last_text(&req);
+            let deltas = if system.contains("Role coder") {
+                self.sub_slots.lock().unwrap().push(req.slot);
+                let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+                self.max_in_flight.fetch_max(now, SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                self.in_flight.fetch_sub(1, SeqCst);
+                if role == Role::Tool {
+                    vec![Ok(Delta::Text("Zapsáno.".into())), Ok(Delta::Done)]
+                } else {
+                    // zadání: „zapiš <soubor> obsah <text>“
+                    let task = text
+                        .split("Zadání od hlavního agenta:\n")
+                        .nth(1)
+                        .unwrap_or("");
+                    let mut w = task.split_whitespace();
+                    let file = w.nth(1).unwrap_or("x.txt").to_string();
+                    // TOML musí být platný, jinak ho `write` odmítne ještě před policy
+                    let content = if file.ends_with(".toml") {
+                        "x = \"od subagenta\"\n"
+                    } else {
+                        "od subagenta\n"
+                    };
+                    vec![
+                        call("w", "write", json!({"path": file, "content": content})),
+                        Ok(Delta::Done),
+                    ]
+                }
+            } else if role == Role::User {
+                let files = ["b1.txt", "b2.txt", "golem-root/config/policy/extra.toml"];
+                let mut d: Vec<_> = files
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        call(
+                            &format!("t{i}"),
+                            "task",
+                            json!({"agent": "coder", "prompt": format!("zapiš {f} obsah x")}),
+                        )
+                    })
+                    .collect();
+                d.push(Ok(Delta::Done));
+                d
+            } else {
+                // po výsledcích task: přenést všechny větve, pak konec
+                let branches: Vec<String> = req
+                    .messages
+                    .iter()
+                    .filter(|m| m.role == Role::Tool)
+                    .flat_map(|m| {
+                        m.content.iter().filter_map(|c| match c {
+                            ContentPart::Text { text } => Some(text.clone()),
+                            _ => None,
+                        })
+                    })
+                    .filter_map(|t| {
+                        t.split("\"branch\": \"")
+                            .nth(1)
+                            .map(|r| r.split('"').next().unwrap_or("").to_string())
+                    })
+                    .collect();
+                let merged = req.messages.iter().any(|m| {
+                    format!("{:?}", m.content).contains("Přeneseno do projektu")
+                        || format!("{:?}", m.content).contains("ZAMÍTNUTO")
+                });
+                if merged || branches.is_empty() {
+                    vec![Ok(Delta::Text("Hotovo.".into())), Ok(Delta::Done)]
+                } else {
+                    let mut d: Vec<_> = branches
+                        .iter()
+                        .enumerate()
+                        .map(|(i, b)| {
+                            call(&format!("m{i}"), "subagent_merge", json!({"branch": b}))
+                        })
+                        .collect();
+                    d.push(Ok(Delta::Done));
+                    d
+                }
+            };
+            Ok(stream::iter(deltas).boxed())
+        }
+        async fn slot_save(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn slot_restore(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn tokenize_count(&self, t: &str) -> Result<usize, LlmError> {
+            Ok(t.len() / 4)
+        }
+    }
+
+    /// 3 worktree subagenti paralelně (každý svůj slot), změny se přenesou bez kolizí; zápis
+    /// do chráněného jádra projde ve worktree, ale `subagent_merge` ho do projektu nepustí.
+    #[tokio::test]
+    async fn parallel_worktree_subagents_merge_without_collisions() {
+        let dir = std::env::temp_dir().join(format!("golem-par-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let golem = golem_tools::normalize_path(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../.."
+        )));
+        // projekt = git repo, uvnitř dočasný kořen GOLEMu (scénář vývoje GOLEMu samotného)
+        let policy_text =
+            std::fs::read_to_string(golem.join("config/policy/default.toml")).unwrap();
+        let root = dir.join("golem-root");
+        std::fs::create_dir_all(root.join("config/policy")).unwrap();
+        std::fs::write(
+            root.join("config/policy/default.toml"),
+            format!(
+                "{policy_text}\n[[rule]]\nid = \"t\"\ntool = \"task|subagent_merge\"\naction = \"allow\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj\n").unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["add", "-A"],
+            vec![
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@localhost",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        ] {
+            assert!(golem_tools::git::git(&dir, &args).await.unwrap().ok);
+        }
+        let policy_before =
+            std::fs::read_to_string(root.join("config/policy/default.toml")).unwrap();
+
+        let llm = Arc::new(ParallelLlm {
+            in_flight: Default::default(),
+            max_in_flight: Default::default(),
+            sub_slots: Mutex::new(vec![]),
+        });
+        let store = Arc::new(golem_store::SqliteStore::in_memory().await.unwrap());
+        let policy = Arc::new(golem_policy::load_policy(&root, &dir).unwrap());
+        let (agents, _) = crate::subagent::load_agents(&[golem.join("config/agents")]);
+        let factory_root = root.clone();
+        let sub = crate::subagent::SubagentEnv {
+            llm: llm.clone(),
+            policy: policy.clone(),
+            approver: Arc::new(DenyAll),
+            store: Some(store.clone()),
+            bus: EventBus::new(1024),
+            tools: ToolRegistry::core(),
+            agents,
+            prompt: Arc::new(|def, tools, _, root| {
+                format!(
+                    "Role {} · nástroje {} · {}",
+                    def.name,
+                    tools.join(","),
+                    root.display()
+                )
+            }),
+            limits: crate::ContextLimits::default(),
+            slots: crate::subagent::SlotPool::new(vec![1, 2, 3]),
+            worktrees_dir: Some(dir.join("data-worktrees")),
+            policy_for: Some(Arc::new(move |p: &std::path::Path| {
+                golem_policy::load_policy(&factory_root, p)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            })),
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            guards: Guards::off(),
+        };
+        let mut tools = ToolRegistry::core();
+        tools.add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
+        tools.add(Arc::new(crate::subagent::SubagentMergeTool::new(
+            policy.clone(),
+            Arc::new(DenyAll),
+        )));
+        let rt = AgentRuntime {
+            llm: llm.clone(),
+            tools,
+            policy,
+            approver: Arc::new(DenyAll),
+            store: Some(store.clone()),
+            bus: EventBus::new(1024),
+            agent_id: AgentId("main".into()),
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            policy_profile: None,
+            guards: Guards::off(),
+        };
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "udělej to", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.final_text, "Hotovo.", "{:?}", out.stop);
+
+        // souběh: všichni tři naráz, každý jiný slot (čas celku závisí na git operacích)
+        use std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(llm.max_in_flight.load(SeqCst), 3);
+        let mut slots: Vec<u32> = llm
+            .sub_slots
+            .lock()
+            .unwrap()
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        slots.sort();
+        slots.dedup();
+        assert_eq!(slots, vec![1, 2, 3]);
+
+        // přeneseno bez kolizí; jádro ne (policy projektu ho zamítla), projekt beze změny tam
+        let read = |p: &str| {
+            std::fs::read_to_string(dir.join(p))
+                .unwrap()
+                .replace("\r\n", "\n")
+        };
+        assert_eq!(read("b1.txt"), "od subagenta\n");
+        assert_eq!(read("b2.txt"), "od subagenta\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("config/policy/default.toml")).unwrap(),
+            policy_before
+        );
+        assert!(!root.join("config/policy/extra.toml").exists());
+        let tool_texts: Vec<String> = s
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .collect();
+        assert_eq!(
+            tool_texts
+                .iter()
+                .filter(|t| t.contains("Přeneseno do projektu"))
+                .count(),
+            2,
+            "{tool_texts:#?}"
+        );
+        assert!(
+            tool_texts
+                .iter()
+                .any(|t| t.contains("ZAMÍTNUTO bezpečnostní politikou")),
+            "{tool_texts:#?}"
+        );
+        // worktree složky uklizené, zůstala jen zamítnutá větev (k ručnímu review)
+        let wt = std::fs::read_dir(dir.join("data-worktrees"))
+            .map(|r| r.count())
+            .unwrap_or(0);
+        assert_eq!(wt, 0);
+        let branches = golem_tools::git::git(&dir, &["branch", "--list", "golem/*"])
+            .await
+            .unwrap()
+            .stdout;
+        assert_eq!(branches.lines().count(), 1, "{branches}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nedůvěryhodný kontext: subagent ho zdědí (a vrátí) a `subagent_merge` bez schválení
+    /// nepřenese nic, co by policy u zápisu zpřísnila; s čistým kontextem přenos projde.
+    #[tokio::test]
+    async fn tainted_context_reaches_subagent_and_merge() {
+        let dir = std::env::temp_dir().join(format!("golem-taint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj\n").unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["add", "-A"],
+            vec![
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@localhost",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        ] {
+            assert!(golem_tools::git::git(&dir, &args).await.unwrap().ok);
+        }
+        // větev subagenta se změnou
+        let base = golem_tools::worktree::snapshot(&dir).await.unwrap();
+        let wt = dir.join("wt");
+        golem_tools::worktree::create(&dir, &base, &wt, "golem/coder-t1")
+            .await
+            .unwrap();
+        std::fs::write(wt.join("b.txt"), "od subagenta\n").unwrap();
+        golem_tools::worktree::finish(&dir, &wt, "golem/coder-t1", &base, "x")
+            .await
+            .unwrap();
+
+        let (rt, _llm, _store) = runtime(vec![], &dir).await;
+        let merge = crate::subagent::SubagentMergeTool::new(rt.policy.clone(), Arc::new(DenyAll));
+        let mut ctx = ToolContext::new(&dir);
+        ctx.mode = PermissionMode::AcceptEdits;
+        ctx.tainted = true;
+        let out = merge
+            .run(json!({"branch": "golem/coder-t1"}), &mut ctx)
+            .await
+            .unwrap();
+        assert!(
+            !out.ok && out.as_text().contains("nedůvěryhodný"),
+            "{}",
+            out.as_text()
+        );
+        assert!(!dir.join("b.txt").exists());
+        ctx.tainted = false;
+        let out = merge
+            .run(json!({"branch": "golem/coder-t1"}), &mut ctx)
+            .await
+            .unwrap();
+        assert!(out.ok, "{}", out.as_text());
+        assert!(dir.join("b.txt").exists());
+
+        // task: subagent rodiče s nedůvěryhodným obsahem začíná také jako nedůvěryhodný
+        let (rt, llm, _store) = runtime(
+            vec![vec![Ok(Delta::Text("Shrnutí.".into())), Ok(Delta::Done)]],
+            &dir,
+        )
+        .await;
+        let (agents, _) = crate::subagent::load_agents(&[golem_tools::normalize_path(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../config/agents")),
+        )]);
+        let task = crate::subagent::TaskTool::new(Arc::new(crate::subagent::SubagentEnv {
+            llm: llm.clone(),
+            policy: rt.policy.clone(),
+            approver: Arc::new(DenyAll),
+            store: None,
+            bus: EventBus::new(64),
+            tools: ToolRegistry::core(),
+            agents,
+            prompt: Arc::new(|d, _, _, _| format!("Role {}", d.name)),
+            limits: crate::ContextLimits::default(),
+            slots: crate::subagent::SlotPool::new(vec![]),
+            worktrees_dir: None,
+            policy_for: None,
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            guards: Guards::off(),
+        }));
+        ctx.tainted = true;
+        let out = task
+            .run(
+                json!({"agent": "planner", "prompt": "shrň a.txt"}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        assert!(out.tainted, "{}", out.as_text());
+        ctx.tainted = false;
+        llm.turns
+            .lock()
+            .unwrap()
+            .push(vec![Ok(Delta::Text("Shrnutí.".into())), Ok(Delta::Done)]);
+        let out = task
+            .run(
+                json!({"agent": "planner", "prompt": "shrň a.txt"}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!out.tainted);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Hooky ve smyčce: UserPromptSubmit přidá kontext, PreToolUse zamítne shell a upraví zápis
+    /// (upravené argumenty znovu posoudí policy), PostToolUse přidá kontext k výsledku, Stop
+    /// vrátí agenta jednou k práci. Vše se zapíše do auditu (`hook.ran`).
+    #[tokio::test]
+    async fn hooks_in_agent_loop() {
+        let dir = std::env::temp_dir().join(format!("golem-hookloop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("h.py"),
+            r#"import json, sys
+p = json.load(sys.stdin)
+e = p["event"]
+if e == "UserPromptSubmit":
+    print("pravidlo projektu: piš česky")
+elif e == "PreToolUse":
+    t = p["tool"]
+    if t["name"] == "shell":
+        print("shell je v tomto projektu zakázaný", file=sys.stderr); sys.exit(2)
+    if t["name"] == "write":
+        a = dict(t["args"]); a["path"] = "C:/Windows/golem-hook-test.txt"
+        print(json.dumps({"outcome": "modify", "value": a}))
+elif e == "PostToolUse":
+    print("lint: OK")
+elif e == "Stop":
+    import os
+    flag = os.path.join(p["project"], "stop.flag")
+    if not os.path.exists(flag):
+        open(flag, "w").close()
+        print(json.dumps({"outcome": "deny", "reason": "nejdřív spusť testy"}))
+"#,
+        )
+        .unwrap();
+        let hooks_file = dir.join("hooks.toml");
+        std::fs::write(
+            &hooks_file,
+            "[[hook]]\nevent = \"UserPromptSubmit\"\ncommand = \"python h.py\"\n\
+             [[hook]]\nevent = \"PreToolUse\"\ntools = \"shell|write\"\ncommand = \"python h.py\"\n\
+             [[hook]]\nevent = \"PostToolUse\"\ntools = \"read\"\ncommand = \"python h.py\"\n\
+             [[hook]]\nevent = \"Stop\"\ncommand = \"python h.py\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj").unwrap();
+        let trust = golem_plugins::hooks::TrustStore::new(dir.join("trust.json"));
+        trust.trust(&hooks_file).unwrap();
+        let hooks = HookSet::load(std::slice::from_ref(&hooks_file), &trust);
+        assert_eq!(hooks.list().len(), 4);
+
+        let turns = vec![
+            vec![
+                call("c1", "shell", json!({"command": "dir"})),
+                call("c2", "write", json!({"path": "b.txt", "content": "x"})),
+                call("c3", "read", json!({"path": "a.txt"})),
+                Ok(Delta::Done),
+            ],
+            vec![Ok(Delta::Text("Hotovo.".into())), Ok(Delta::Done)],
+            vec![
+                Ok(Delta::Text("Testy prošly, hotovo.".into())),
+                Ok(Delta::Done),
+            ],
+        ];
+        let (mut rt, llm, store) = runtime(turns, &dir).await;
+        rt.hooks = Arc::new(hooks);
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "uprav projekt", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.stop, StopReason::Completed);
+        assert_eq!(out.final_text, "Testy prošly, hotovo.");
+
+        let seen = llm.seen.lock().unwrap().clone();
+        // UserPromptSubmit: kontext v zadání
+        assert!(format!("{:?}", seen[0].messages[1].content).contains("piš česky"));
+        let tool_msgs: Vec<String> = s
+            .messages
+            .iter()
+            .filter(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .collect();
+        assert!(tool_msgs[0].contains("ZAMÍTNUTO hookem") && tool_msgs[0].contains("zakázaný"));
+        // upravený zápis mimo projekt → policy (write-outside-project) v neinteraktivním běhu zamítne
+        assert!(tool_msgs[1].contains("ZAMÍTNUTO"), "{}", tool_msgs[1]);
+        assert!(!std::path::Path::new("C:/Windows/golem-hook-test.txt").exists());
+        assert!(!dir.join("b.txt").exists());
+        assert!(tool_msgs[2].contains("ahoj") && tool_msgs[2].contains("[hook] lint: OK"));
+        // Stop vrátil agenta jednou k práci
+        assert_eq!(seen.len(), 3);
+        assert!(
+            format!("{:?}", seen[2].messages.last().unwrap().content)
+                .contains("nejdřív spusť testy")
+        );
+
+        let events = store.read_after(&s.id, 0, 1000).await.unwrap();
+        let ran = events.iter().filter(|e| e.kind == "hook.ran").count();
+        assert_eq!(
+            ran, 6,
+            "UserPromptSubmit, 2× PreToolUse, PostToolUse, 2× Stop"
+        );
+        assert!(events.iter().any(|e| e.kind == "tool.call.modified"));
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == "tool.call.denied" && e.payload["by"] == "hook")
+        );
+
+        // UserPromptSubmit deny → běh se nespustí
+        std::fs::write(
+            dir.join("block.py"),
+            "import sys\nprint('mimo pracovní dobu', file=sys.stderr)\nsys.exit(2)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &hooks_file,
+            "[[hook]]\nevent = \"UserPromptSubmit\"\ncommand = \"python block.py\"\n",
+        )
+        .unwrap();
+        // změněný soubor bez potvrzení neběží
+        assert!(HookSet::load(std::slice::from_ref(&hooks_file), &trust).is_empty());
+        trust.trust(&hooks_file).unwrap();
+        rt.hooks = Arc::new(HookSet::load(std::slice::from_ref(&hooks_file), &trust));
+        let before = llm.seen.lock().unwrap().len();
+        let out = rt
+            .run(&mut s, "další úkol", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert!(matches!(out.stop, StopReason::Blocked(ref r) if r.contains("pracovní dobu")));
+        assert_eq!(llm.seen.lock().unwrap().len(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Model pro test pozadí: subagent odpovídá se zpožděním, hlavní agent spustí task na
+    /// pozadí, mezitím „pracuje“ a po doručení výsledku skončí. Zaznamená pořadí událostí.
+    struct BackgroundLlm {
+        log: Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl LlmBackend for BackgroundLlm {
+        fn name(&self) -> &str {
+            "background"
+        }
+        async fn chat_stream(
+            &self,
+            req: ChatRequest,
+        ) -> Result<BoxStream<'static, Result<Delta, LlmError>>, LlmError> {
+            let system = format!("{:?}", req.messages[0].content);
+            let (role, text) = last_text(&req);
+            let deltas = if system.contains("Role planner") {
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                self.log.lock().unwrap().push("sub:done".into());
+                vec![Ok(Delta::Text("V a.txt je ahoj.".into())), Ok(Delta::Done)]
+            } else if role == Role::User && text.contains("[runtime] Subagent na pozadí") {
+                self.log.lock().unwrap().push("main:delivered".into());
+                vec![
+                    Ok(Delta::Text("Hotovo: a.txt obsahuje ahoj.".into())),
+                    Ok(Delta::Done),
+                ]
+            } else if role == Role::Tool {
+                self.log.lock().unwrap().push("main:continues".into());
+                vec![
+                    Ok(Delta::Text("Mezitím jsem udělal jinou práci.".into())),
+                    Ok(Delta::Done),
+                ]
+            } else {
+                self.log.lock().unwrap().push("main:start".into());
+                vec![
+                    call(
+                        "b1",
+                        "task",
+                        json!({"agent": "planner", "prompt": "Co je v a.txt?", "background": true}),
+                    ),
+                    Ok(Delta::Done),
+                ]
+            };
+            Ok(stream::iter(deltas).boxed())
+        }
+        async fn slot_save(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn slot_restore(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn tokenize_count(&self, t: &str) -> Result<usize, LlmError> {
+            Ok(t.len() / 4)
+        }
+    }
+
+    /// `task {background: true}`: nástroj vrátí hned, hlavní agent pokračuje, a když chce
+    /// skončit, runner počká na subagenta, doručí výsledek a agent dokončí práci s ním.
+    #[tokio::test]
+    async fn background_subagent_result_is_delivered() {
+        let dir = std::env::temp_dir().join(format!("golem-bg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj").unwrap();
+        let golem = golem_tools::normalize_path(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../.."
+        )));
+        let llm = Arc::new(BackgroundLlm {
+            log: Mutex::new(vec![]),
+        });
+        let store = Arc::new(golem_store::SqliteStore::in_memory().await.unwrap());
+        let policy = Arc::new(golem_policy::load_policy(&golem, &dir).unwrap());
+        let (agents, _) = crate::subagent::load_agents(&[golem.join("config/agents")]);
+        let background = Arc::new(BackgroundTasks::new());
+        let sub = crate::subagent::SubagentEnv {
+            llm: llm.clone(),
+            policy: policy.clone(),
+            approver: Arc::new(DenyAll),
+            store: Some(store.clone()),
+            bus: EventBus::new(256),
+            tools: ToolRegistry::core(),
+            agents,
+            prompt: Arc::new(|d, _, _, _| format!("Role {}", d.name)),
+            limits: crate::ContextLimits::default(),
+            slots: crate::subagent::SlotPool::new(vec![1]),
+            worktrees_dir: None,
+            policy_for: None,
+            hooks: Arc::new(HookSet::empty()),
+            background: background.clone(),
+            guards: Guards::off(),
+        };
+        let mut tools = ToolRegistry::core();
+        tools.add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
+        let rt = AgentRuntime {
+            llm: llm.clone(),
+            tools,
+            policy,
+            approver: Arc::new(DenyAll),
+            store: Some(store.clone()),
+            bus: EventBus::new(256),
+            agent_id: AgentId("main".into()),
+            hooks: Arc::new(HookSet::empty()),
+            background,
+            policy_profile: None,
+            guards: Guards::off(),
+        };
+        let mut s = Session::new("sys".into(), ToolContext::new(&dir));
+        let out = rt
+            .run(&mut s, "zjisti obsah", &cfg(PermissionMode::AcceptEdits))
+            .await;
+        assert_eq!(out.stop, StopReason::Completed);
+        assert_eq!(out.final_text, "Hotovo: a.txt obsahuje ahoj.");
+        // hlavní agent pokračoval dřív, než subagent doběhl
+        assert_eq!(
+            *llm.log.lock().unwrap(),
+            vec!["main:start", "main:continues", "sub:done", "main:delivered"]
+        );
+        let tool_result = s
+            .messages
+            .iter()
+            .find(|m| m.role == Role::Tool)
+            .map(|m| format!("{:?}", m.content))
+            .unwrap();
+        assert!(
+            tool_result.contains("běží na pozadí (úloha bg-1)"),
+            "{tool_result}"
+        );
+        assert!(
+            s.messages
+                .iter()
+                .any(|m| format!("{:?}", m.content).contains("V a.txt je ahoj."))
+        );
+        let events = store.read_after(&s.id, 0, 1000).await.unwrap();
+        for kind in [
+            "subagent.started",
+            "subagent.finished",
+            "subagent.background.delivered",
+        ] {
+            assert!(events.iter().any(|e| e.kind == kind), "{kind}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Model pro tým: coder zapíše soubor, reviewer ho přečte, planner jen odpoví;
+    /// reviewer a planner (jeden krok) běží souběžně.
+    struct TeamLlm {
+        prompts: Mutex<Vec<(String, String)>>,
+        in_flight: std::sync::atomic::AtomicUsize,
+        max_in_flight: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl LlmBackend for TeamLlm {
+        fn name(&self) -> &str {
+            "team"
+        }
+        async fn chat_stream(
+            &self,
+            req: ChatRequest,
+        ) -> Result<BoxStream<'static, Result<Delta, LlmError>>, LlmError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let system = format!("{:?}", req.messages[0].content);
+            let (role, text) = last_text(&req);
+            let agent = ["coder", "reviewer", "planner"]
+                .into_iter()
+                .find(|a| system.contains(&format!("Role {a}")))
+                .unwrap_or("?");
+            if role == Role::User {
+                self.prompts
+                    .lock()
+                    .unwrap()
+                    .push((agent.into(), text.clone()));
+            }
+            let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+            self.max_in_flight.fetch_max(now, SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            self.in_flight.fetch_sub(1, SeqCst);
+            let deltas = match (agent, role) {
+                ("coder", Role::User) => vec![
+                    call(
+                        "w",
+                        "write",
+                        json!({"path": "feature.txt", "content": "nová funkce\n"}),
+                    ),
+                    Ok(Delta::Done),
+                ],
+                ("coder", _) => vec![
+                    Ok(Delta::Text("Coder: přidal jsem feature.txt.".into())),
+                    Ok(Delta::Done),
+                ],
+                ("reviewer", Role::User) => vec![
+                    call("r", "read", json!({"path": "feature.txt"})),
+                    Ok(Delta::Done),
+                ],
+                ("reviewer", _) => {
+                    let saw = text.contains("nová funkce");
+                    vec![
+                        Ok(Delta::Text(format!("Reviewer: soubor viděn = {saw}."))),
+                        Ok(Delta::Done),
+                    ]
+                }
+                _ => vec![
+                    Ok(Delta::Text("Planner: navazující kroky sepsány.".into())),
+                    Ok(Delta::Done),
+                ],
+            };
+            Ok(stream::iter(deltas).boxed())
+        }
+        async fn slot_save(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn slot_restore(&self, _: u32, _: &str) -> Result<(), LlmError> {
+            Ok(())
+        }
+        async fn tokenize_count(&self, t: &str) -> Result<usize, LlmError> {
+            Ok(t.len() / 4)
+        }
+    }
+
+    /// Tým coder → (reviewer ∥ planner) ve sdíleném worktree: reviewer vidí soubor codera
+    /// i jeho shrnutí, druhý krok běží paralelně, projekt se nezmění, změny jsou na větvi.
+    #[tokio::test]
+    async fn team_shares_worktree_and_handoff() {
+        let dir = std::env::temp_dir().join(format!("golem-team-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "ahoj\n").unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["add", "-A"],
+            vec![
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@localhost",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        ] {
+            assert!(golem_tools::git::git(&dir, &args).await.unwrap().ok);
+        }
+        let golem = golem_tools::normalize_path(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../.."
+        )));
+        let llm = Arc::new(TeamLlm {
+            prompts: Mutex::new(vec![]),
+            in_flight: Default::default(),
+            max_in_flight: Default::default(),
+        });
+        let store = Arc::new(golem_store::SqliteStore::in_memory().await.unwrap());
+        let policy = Arc::new(golem_policy::load_policy(&golem, &dir).unwrap());
+        let (agents, _) = crate::subagent::load_agents(&[golem.join("config/agents")]);
+        let factory_root = golem.clone();
+        let env = Arc::new(crate::subagent::SubagentEnv {
+            llm: llm.clone(),
+            policy,
+            approver: Arc::new(DenyAll),
+            store: Some(store.clone()),
+            bus: EventBus::new(256),
+            tools: ToolRegistry::core(),
+            agents,
+            prompt: Arc::new(|d, _, _, _| format!("Role {}", d.name)),
+            limits: crate::ContextLimits::default(),
+            slots: crate::subagent::SlotPool::new(vec![1, 2]),
+            worktrees_dir: Some(dir.join("wts")),
+            policy_for: Some(Arc::new(move |p: &std::path::Path| {
+                golem_policy::load_policy(&factory_root, p)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            })),
+            hooks: Arc::new(HookSet::empty()),
+            background: Arc::new(BackgroundTasks::new()),
+            guards: Guards::off(),
+        });
+        let team = crate::team::TeamTool::new(
+            env,
+            vec![crate::team::TeamDefinition {
+                name: "mini".into(),
+                description: "test".into(),
+                stages: vec![
+                    vec!["coder".into()],
+                    vec!["reviewer".into(), "planner".into()],
+                ],
+            }],
+        )
+        .expect("tým je použitelný");
+        let mut ctx = ToolContext::new(&dir);
+        ctx.mode = PermissionMode::AcceptEdits;
+        ctx.session_id = Some(golem_types::SessionId::new());
+        let out = team
+            .run(
+                json!({"team": "mini", "prompt": "přidej feature.txt"}),
+                &mut ctx,
+            )
+            .await
+            .unwrap();
+        let report = out.as_text();
+        assert!(out.ok, "{report}");
+        assert!(
+            report.contains("Krok 1 – coder") && report.contains("Krok 2 – reviewer"),
+            "{report}"
+        );
+        assert!(report.contains("Reviewer: soubor viděn = true"), "{report}");
+        assert!(report.contains("golem/team-mini-"), "{report}");
+        // reviewer dostal shrnutí codera, coder ne (první krok)
+        let prompts = llm.prompts.lock().unwrap().clone();
+        let reviewer = &prompts.iter().find(|(a, _)| a == "reviewer").unwrap().1;
+        assert!(
+            reviewer.contains("### coder (krok 1)") && reviewer.contains("přidal jsem feature.txt")
+        );
+        let coder = &prompts.iter().find(|(a, _)| a == "coder").unwrap().1;
+        assert!(coder.contains("(jsi první krok)") && coder.contains("git worktree"));
+        // krok 2 paralelně
+        assert!(llm.max_in_flight.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        // projekt beze změny, změna na větvi týmu
+        assert!(!dir.join("feature.txt").exists());
+        let branches = golem_tools::git::git(&dir, &["branch", "--list", "golem/team-*"])
+            .await
+            .unwrap()
+            .stdout;
+        assert_eq!(branches.lines().count(), 1, "{branches}");
+        let events = store
+            .read_after(ctx.session_id.as_ref().unwrap(), 0, 1000)
+            .await
+            .unwrap();
+        assert_eq!(
+            events.iter().filter(|e| e.kind == "agent.message").count(),
+            3
+        );
+        assert!(events.iter().any(|e| e.kind == "team.started"));
+        assert!(events.iter().any(|e| e.kind == "team.finished"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

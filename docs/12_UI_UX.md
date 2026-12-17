@@ -9,7 +9,7 @@
 | **CLI / headless** | clap | skripty, CI, RSI, eval |
 | **Web UI** | stejný React build servírovaný démonem | přístup z jiného zařízení v LAN (token) |
 | **Hlas** | overlay okno + globální zkratka | ovládání bez klávesnice |
-| **Telegram** | konektor (bot API) | notifikace, schvalování akcí, chatbot persony na cestách |
+| **Telegram** | konektor (bot API) | chat s agentem, schvalování akcí, výsledky úloh, `/persona`, veřejný chatbot persony (F2 hotovo – [F2-telegram](../eval/reports/F2-telegram.md), [F2-persony](../eval/reports/F2-persony.md)) |
 | **OpenAI API / MCP** | golem-server | jiné aplikace (VS Code, Hermes…) mohou GOLEM používat jako model/nástroje |
 
 ## 2. Rozložení desktopu
@@ -48,8 +48,8 @@
 | Studio (Trenažér) | průvodce jobem (výběr metody, kvantizace, REAP, export – inspirace Unsloth Studio), VRAM estimátor, živé grafy loss/lr, porovnání běhů, registry modelů, Data Recipes (dataset z PDF/CSV/DOCX/repozitáře) |
 | Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač |
 | Média | galerie obrázků, audio/hudba knihovna, generování s parametry |
-| Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty) |
-| Nastavení | modely a profily, oprávnění, hlas, persony, MCP servery, pluginy, zálohy |
+| Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty). F2 ✅ panel Monitoring (dlaždice s průběhem, měřáky, tabulky Agent a Nástroje), VRAM/teplota ve stavovém řádku, `golem monitor` – [F2-monitoring](../eval/reports/F2-monitoring.md) |
+| Nastavení | modely a profily, oprávnění, hlas, persony, MCP servery, pluginy, zálohy (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
 
 ## 4. Interakční principy
 
@@ -61,6 +61,10 @@
 - **Transparentnost**: co je v kontextu (měřič po sekcích), proč agent použil vzpomínku nebo skill.
 - **Klávesnice první**, plná přístupnost (ARIA, kontrast, velikost písma), **čeština výchozí** (i18n).
 - **Světlý/tmavý motiv**, vlastní motiv přes CSS proměnné.
+- **Notifikace** (F2 ✅): upozornění vpravo dole v okně (konec úlohy, příkaz na pozadí, záloha,
+  aktualizace…; klik otevře relaci; schválení má vlastní dialog, otevřená relace s fokusem se
+  nehlásí). Okno hlásí démonu fokus (`ui_focus`); bez fokusu přijde systémová notifikace
+  Windows – [F2-notifikace](../eval/reports/F2-notifikace.md).
 
 ## 5. Typově bezpečné propojení
 

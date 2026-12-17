@@ -4,6 +4,7 @@
 //! a `/status`. Ctrl+C: zastaví LLM i bránu.
 
 mod llama;
+mod scheduler;
 mod supervisor;
 
 use std::path::{Path, PathBuf};
@@ -219,6 +220,30 @@ async fn main() -> anyhow::Result<()> {
         ))
         .await?;
 
+    // centrum notifikací ([notifications]): UI, systémová notifikace Windows, Telegram
+    let notifier = match golem_app::GolemEnv::load() {
+        Ok(env) => golem_app::notify::Notifier::from_env(&env),
+        Err(_) => golem_app::notify::Notifier::new(Default::default()),
+    };
+    // doběhlé úlohy na pozadí (příkazy shellu, subagenti)
+    {
+        let notifier = notifier.clone();
+        let mut rx = golem_app::notify::background_events();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok((parent, f)) => {
+                        if let Some(n) = golem_app::notify::from_background(&parent, &f) {
+                            notifier.notify(n);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (status_tx, status_rx) = watch::channel(status_json(&ProcState::Stopped, llm_enabled));
 
@@ -249,9 +274,32 @@ async fn main() -> anyhow::Result<()> {
         let event_store: Arc<dyn EventStore> = store.clone();
         let (sup, mut state_rx) = Supervisor::new(spec, policy, Some(event_store));
         // stav supervisoru → /status
+        let sup_notifier = notifier.clone();
         tokio::spawn(async move {
+            let mut was_ready = false;
             loop {
                 let s = state_rx.borrow().clone();
+                match &s {
+                    ProcState::Ready { .. } => was_ready = true,
+                    ProcState::Restarting { reason, .. } if was_ready => {
+                        was_ready = false;
+                        sup_notifier.notify(golem_app::notify::Notification::new(
+                            "llm.failed",
+                            "warn",
+                            "Model spadl – restartuji",
+                            golem_app::notify::clip(reason, 200),
+                        ));
+                    }
+                    ProcState::Failed { reason } => {
+                        sup_notifier.notify(golem_app::notify::Notification::new(
+                            "llm.failed",
+                            "error",
+                            "Model se nepodařilo spustit",
+                            golem_app::notify::clip(reason, 200),
+                        ));
+                    }
+                    _ => {}
+                }
                 let _ = status_tx.send(status_json(&s, true));
                 if state_rx.changed().await.is_err() {
                     break;
@@ -275,18 +323,247 @@ async fn main() -> anyhow::Result<()> {
             .and_then(Value::as_integer)
             .unwrap_or(7700)
     );
+    // plánovač úloh (`golem cron`); výsledky běhů jdou i konektorům (Telegram)
+    let (task_tx, _) = tokio::sync::broadcast::channel::<serde_json::Value>(16);
+    let sched = cfg.get("scheduler");
+    let sched_task = if sched
+        .and_then(|s| s.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+    {
+        let exe_dir = std::env::current_exe()?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let golem_exe = exe_dir.join(if cfg!(windows) { "golem.exe" } else { "golem" });
+        if golem_exe.is_file() {
+            let int = |k: &str, d: i64| sched.and_then(|s| s.get(k)).and_then(Value::as_integer).unwrap_or(d).max(1) as u64;
+            let s = scheduler::Scheduler {
+                store: store.clone(),
+                executor: golem_store::Executor {
+                    golem_exe,
+                    golem_home: root.clone(),
+                    data_dir: data_dir.clone(),
+                    timeout: Duration::from_secs(int("run_timeout_min", 60) * 60),
+                },
+                tick: Duration::from_secs(int("tick_s", 30)),
+                status: llm_enabled.then(|| status_rx.clone()),
+                notify: Some(task_tx.clone()),
+            };
+            Some(tokio::spawn(s.run(shutdown_rx.clone())))
+        } else {
+            tracing::warn!("plánovač vypnut: {} nenalezen (cargo build -p golem-cli)", golem_exe.display());
+            None
+        }
+    } else {
+        None
+    };
+
+    // hub relací pro desktop/web UI (`/ws`, token v data/auth.token)
+    let token_file = root.join(
+        server
+            .and_then(|s| s.get("auth_token_file"))
+            .and_then(Value::as_str)
+            .unwrap_or("data/auth.token"),
+    );
+    let hub = match (golem_app::GolemEnv::load(), golem_server::ensure_token(&token_file)) {
+        (Ok(env), Ok(token)) => {
+            tracing::info!("API pro UI: ws://{addr}/ws (token {})", token_file.display());
+            Some((golem_server::Hub::new_with_notifier(env, store.clone(), notifier.clone()), token))
+        }
+        (Err(e), _) => {
+            tracing::warn!("API pro UI vypnuto: {e}");
+            None
+        }
+        (_, Err(e)) => {
+            tracing::warn!("API pro UI vypnuto – token {}: {e}", token_file.display());
+            None
+        }
+    };
+
+    // konektor Telegram ([connectors.telegram]; token ve Windows Credential Manageru)
+    let tg_task = match &hub {
+        Some((h, _)) => match golem_server::telegram::TelegramConfig::from_config(h, &data_dir) {
+            Ok(Some(c)) => {
+                let bot = golem_server::telegram::TelegramBot::new(c, h.clone());
+                Some(tokio::spawn(bot.run(shutdown_rx.clone(), Some(task_tx.subscribe()))))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!("Telegram vypnut: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+
+    // zálohy data/ ([backup]): kontrola 2 min po startu a pak každých 10 min; zmeškaný termín
+    // (počítač byl vypnutý) se dožene
+    let backup_task = match golem_app::GolemEnv::load() {
+        Ok(env) if golem_app::backup::BackupConfig::from_env(&env).enabled => {
+            let cfg = golem_app::backup::BackupConfig::from_env(&env);
+            let store = store.clone();
+            let notifier = notifier.clone();
+            let mut stop = shutdown_rx.clone();
+            tracing::info!("zálohy: „{}“ do {}", cfg.cron, cfg.dir.display());
+            Some(tokio::spawn(async move {
+                let mut wait = Duration::from_secs(120);
+                // trvalá chyba se hlásí jednou (znovu až jiná chyba nebo po úspěchu)
+                let mut last_error: Option<String> = None;
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = stop.wait_for(|s| *s) => break,
+                    }
+                    wait = Duration::from_secs(600);
+                    let newest = golem_app::backup::list(&cfg.dir).first().map(|b| b.created_at);
+                    if !golem_app::backup::due(&cfg, newest, chrono::Utc::now()) {
+                        continue;
+                    }
+                    match golem_app::backup::create_recorded(&cfg, &store, "schedule").await {
+                        Ok(r) => {
+                            last_error = None;
+                            tracing::info!(
+                                "záloha {}: {} souborů, {} B za {:.1} s",
+                                r.info.id, r.info.files, r.info.bytes, r.elapsed_s
+                            )
+                        }
+                        Err(e) => {
+                            let err = e.to_string();
+                            tracing::warn!("záloha selhala: {err}");
+                            if last_error.as_deref() != Some(err.as_str()) {
+                                notifier.notify(golem_app::notify::Notification::new(
+                                    "backup.failed",
+                                    "error",
+                                    "Záloha selhala",
+                                    golem_app::notify::clip(&format!("{} – {err}", cfg.dir.display()), 300),
+                                ));
+                                last_error = Some(err);
+                            }
+                        }
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
+
+    // výsledky cron úloh → notifikace
+    {
+        let notifier = notifier.clone();
+        let mut rx = task_tx.subscribe();
+        tokio::spawn(async move {
+            loop {
+                match rx.recv().await {
+                    Ok(v) => {
+                        notifier.notify(golem_app::notify::from_task(&v));
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+    }
+
+    // kontrola aktualizací ([update]): 10 min po startu, pak každou hodinu, jestli uplynul
+    // interval; o novinkách jednou event a notifikace (nic se nestahuje)
+    let update_task = match golem_app::GolemEnv::load() {
+        Ok(env) if golem_app::update::UpdateConfig::from_env(&env).check => {
+            let cfg = golem_app::update::UpdateConfig::from_env(&env);
+            let store = store.clone();
+            let notifier = notifier.clone();
+            let mut stop = shutdown_rx.clone();
+            Some(tokio::spawn(async move {
+                let mut wait = Duration::from_secs(600);
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = stop.wait_for(|s| *s) => break,
+                    }
+                    wait = Duration::from_secs(3600);
+                    if !golem_app::update::due(&cfg, chrono::Utc::now()) {
+                        continue;
+                    }
+                    let (st, news) = golem_app::update::check_and_record(&cfg).await;
+                    for e in &st.errors {
+                        tracing::warn!("kontrola aktualizací: {e}");
+                    }
+                    if let Some(text) = news {
+                        tracing::info!("aktualizace: {text}");
+                        let _ = store
+                            .append(Event::draft("system.update.available", serde_json::to_value(&st).unwrap_or_default()))
+                            .await;
+                        notifier.notify(golem_app::notify::Notification::new(
+                            "update.available",
+                            "info",
+                            "Jsou k dispozici aktualizace",
+                            format!("{text} – podrobnosti: golem update"),
+                        ));
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
+
+    // úklid KV slotů relací ([kv_slots]): 5 min po startu a pak každou hodinu
+    let kv_task = match golem_app::GolemEnv::load() {
+        Ok(env) if golem_app::kvslots::KvSlotsConfig::from_env(&env).gc => {
+            let cfg = golem_app::kvslots::KvSlotsConfig::from_env(&env);
+            let store = store.clone();
+            let mut stop = shutdown_rx.clone();
+            Some(tokio::spawn(async move {
+                let mut wait = Duration::from_secs(300);
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(wait) => {}
+                        _ = stop.wait_for(|s| *s) => break,
+                    }
+                    wait = Duration::from_secs(3600);
+                    let r = golem_app::kvslots::gc_recorded(&cfg, &store).await;
+                    if r.deleted > 0 {
+                        tracing::info!(
+                            "KV sloty: smazáno {}, uvolněno {} MB, zůstává {} MB",
+                            r.deleted, r.freed >> 20, r.remaining >> 20
+                        );
+                    }
+                    for e in &r.errors {
+                        tracing::warn!("KV sloty: {e}");
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
+
     tracing::info!("GOLEM démon na http://{addr} (kořen {})", root.display());
     let srv = tokio::spawn({
         let addr = addr.clone();
         let rx = shutdown_rx.clone();
-        async move { golem_server::serve_with_status(&addr, status_rx, rx).await }
+        async move { golem_server::serve_with_status(&addr, status_rx, hub, rx).await }
     });
 
     let why = shutdown_signal().await;
     tracing::info!("ukončuji ({why})…");
     let _ = shutdown_tx.send(true);
+    if let Some(t) = sched_task {
+        let _ = t.await;
+    }
     if let Some(t) = sup_task {
         let _ = t.await;
+    }
+    if let Some(t) = tg_task {
+        let _ = t.await;
+    }
+    // rozběhnutou zálohu přerušit (zámek se uvolní, rozdělaná se smaže při příští)
+    if let Some(t) = backup_task {
+        t.abort();
+    }
+    if let Some(t) = kv_task {
+        t.abort();
+    }
+    if let Some(t) = update_task {
+        t.abort();
     }
     let _ = srv.await;
     store
