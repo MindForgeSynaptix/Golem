@@ -3,7 +3,7 @@
   "mcpServers": {
     "filesystem-docs": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/user/Desktop/vibe coding/Vlastní Harness/docs"],
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "${golem}/docs"],
       "enabled": false
     },
     "golem-media": {

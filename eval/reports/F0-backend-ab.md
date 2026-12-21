@@ -78,7 +78,7 @@ Syntetické prompty mají víc tokenů, než napovídá jméno případu: „4K�
 python scripts\start_llm.py --detach --ctx 32768 --parallel 1
 python scripts\ab_bench.py --label A3-llamacpp-q2 --out eval\reports\ab\A3-llamacpp-q2.json
 python scripts\start_llm.py --stop
-strata launch --family qwen4-35b-a3b --model Compact --data-dir C:\Users\user\Strata\models --context 32k --parallel 1 --vision off --tune skip --access local --port 7701 --yes --no-tui
+strata launch --family qwen4-35b-a3b --model Compact --data-dir %USERPROFILE%\Strata\models --context 32k --parallel 1 --vision off --tune skip --access local --port 7701 --yes --no-tui
 python scripts\ab_bench.py --label B4-strata-compact --out eval\reports\ab\B4-strata-compact.json
 strata launch --stop
 python scripts\ab_bench.py --summary eval\reports\ab

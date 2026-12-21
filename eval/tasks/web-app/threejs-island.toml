@@ -5,7 +5,7 @@ difficulty = 5
 timeout_s = 3600
 max_turns = 80
 profile = "think"
-prompt_file = "threejs-island.prompt.md"   # původní zadání z benchmarku (cestu výstupu runner přepíše na sandbox)
+prompt_file = "threejs-island.prompt.md"   # původní zadání z benchmarku, jen výstup jde do pracovního adresáře
 extra_instruction = "Výsledný soubor ulož jako index.html v pracovním adresáři."
 
 [verifier]

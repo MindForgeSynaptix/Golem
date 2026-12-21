@@ -74,7 +74,7 @@ Instalace vývojového prostředí (Rust, pnpm, Python 3.12 pro ML): [docs/15_IN
 ## Struktura repozitáře
 
 ```
-Vlastní Harness/
+Golem/
 ├─ README.md                ← jsi tady
 ├─ CLAUDE.md                ← instrukce pro AI asistenty, kteří GOLEM staví
 ├─ GOLEM.md                 ← instrukce projektu pro samotného GOLEMa (dogfooding)

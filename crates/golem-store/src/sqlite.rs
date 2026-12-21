@@ -336,6 +336,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Otisk migrace závisí na koncích řádků: s CRLF (klon na Windows bez `.gitattributes`)
+    /// by binárka odmítla databázi vytvořenou jiným sestavením.
+    #[test]
+    fn migrations_use_lf() {
+        for m in super::MIGRATOR.iter() {
+            assert!(!m.sql.as_str().contains('\r'), "migrace {} má CRLF", m.version);
+        }
+    }
+
     #[tokio::test]
     async fn append_links_chain_and_reads_back() {
         let store = SqliteStore::in_memory().await.unwrap();

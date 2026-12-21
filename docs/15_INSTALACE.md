@@ -41,13 +41,13 @@ Proč a co od ní čekat: [17_STRATA_A_UNSLOTH.md](17_STRATA_A_UNSLOTH.md). Bezp
 
 ```powershell
 # 1+2) skript stáhne install.ps1 v0.2.31, ověří SHA-256 proti zkontrolované verzi a spustí ho
-#      (bez admin práv; data do C:\Users\user\Strata). Nová verze = přečíst install.ps1 a změnit pin.
+#      (bez admin práv; data do %USERPROFILE%\Strata). Nová verze = přečíst install.ps1 a změnit pin.
 powershell -ExecutionPolicy Bypass -File scripts\install_strata.ps1
 # 3) nové okno terminálu, pak jen plán – nic nestahuje
 strata launch --plan --family qwen4-35b-a3b --model Compact
 ```
 
-- **Nainstalováno 14. 12. 2026:** Terminal 0.1.80 v `C:\Users\user\Strata`, engine `strata-q4-lite` 0.1.79
+- **Nainstalováno 14. 12. 2026:** Terminal 0.1.80 v `%USERPROFILE%\Strata`, engine `strata-q4-lite` 0.1.79
   (CUDA 13) v `%LOCALAPPDATA%\Strata\components`. Compact v3 = 15,3 GB + vlastní PLE tabulka (celkem ~27 GB,
   při ~1,5 MB/s několik hodin). Náš UD-Q2_K_XL Strata odmítá; naši PLE tabulku znovu použije jen
   u GGUF buildů Unsloth (UD-IQ3_XXS – stačí stáhnout 17,2 GB páteře).
@@ -62,6 +62,20 @@ winget install --id UnslothAI.Unsloth -e
 
 Používá se jako samostatná aplikace (AGPL-3.0). Pro náš trenažér stačí knihovna Unsloth Core
 v `python/` (kap. 4).
+
+## 1c. Na jiném počítači (po `git clone`)
+
+V repozitáři nejsou velké a cizí soubory. Doplň je a cesty uprav v `config/golem.toml`
+(relativní ke kořeni repozitáře, u `[llm.strata] data_dir` i `~/…`):
+
+| Co | Kam / nastavení | Bez toho |
+|---|---|---|
+| llama.cpp (Windows CUDA, build 13141+) | `[paths] llamacpp_dir` – výchozí `../ProjectHermes/…` je složka autora | nespustí se model |
+| hlavní model a mmproj (GGUF) | `model/` podle `[llm.main]` | nespustí se model |
+| embedding model (GGUF) | `model/embed/` podle `[llm.embed]` | paměť a knowledge base hledají jen fulltextem |
+| stable-diffusion.cpp, sdílené skilly, skener modelů | `[paths] sdcpp_dir`, `[skills] external_dirs`, `[paths] security_scanner` | volitelné |
+
+`python scripts\check_env.py` vypíše, co chybí.
 
 ## 2. Vývojové prostředí pro F1 (Rust jádro)
 

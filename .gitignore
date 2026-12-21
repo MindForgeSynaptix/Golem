@@ -23,3 +23,5 @@ node_modules/
 !eval/fixtures/**/.env
 # místní nastavení Claude Code (oprávnění, cesty)
 /.claude/settings.local.json
+# osobní zadání autora (jen místně)
+/prompt.txt

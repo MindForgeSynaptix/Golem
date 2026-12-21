@@ -134,7 +134,7 @@ kód, ale řídí ji: `strata launch` → přečte adresu → hlídá `/health` 
 
 ```
 strata launch --family qwen4-35b-a3b --model Compact
-  --data-dir C:\Users\user\Strata\models
+  --data-dir %USERPROFILE%\Strata\models
   --context 128k --parallel 2 --vision cpu --port 7701
   --effort high --yes --no-tui --output json
 ```

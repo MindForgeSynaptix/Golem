@@ -1,1 +1,4 @@
 eval/fixtures/crlf-edit/** -text
+# otisk migrací (sqlx) a texty promptů musí být stejné na každém počítači: vždy LF
+crates/golem-store/migrations/*.sql text eol=lf
+prompts/** text eol=lf

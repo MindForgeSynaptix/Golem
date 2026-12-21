@@ -1,5 +1,6 @@
 # GOLEM – hlavní konfigurace
-# Cesty jsou relativní ke kořeni repozitáře (složka "Vlastní Harness").
+# Cesty jsou relativní ke kořeni repozitáře; `../ProjectHermes` je složka autora vedle repozitáře
+# a na GitHubu není – na jiném PC nastav v [paths] vlastní umístění (docs/15 kap. 1c).
 # Čte: scripts/start_llm.py, scripts/check_env.py, scripts/smoke_test.py (už teď)
 #      golem-daemon (od F1). Priority přepisů: viz docs/13_DATA_A_API.md kap. 6.
 
@@ -149,7 +150,7 @@ cli = "strata"                   # na PATH po instalaci
 family = "qwen4-35b-a3b"
 model = "Compact"                # Compact (11,49 GB) | Balanced | Ultra | UD-IQ3_XXS | GSQ-RCO-IQ2_S …
 model_path = ""                  # vlastní soubory (jen buildy, které Strata zná; náš UD-Q2_K_XL ne)
-data_dir = "C:/Users/user/Strata/models"   # kam Strata stahuje modely (instalace 14. 12. 2026)
+data_dir = "~/Strata/models"    # ~ = domovská složka uživatele; kam Strata stahuje modely (instalace 14. 12. 2026)
 context = "128k"
 parallel = 2
 vision = "off"                   # Compact v3 zatím obrázky neumí (Strata 0.2.31); u buildů s vision dát "cpu"

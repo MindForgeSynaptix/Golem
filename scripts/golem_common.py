@@ -31,8 +31,8 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
 
 
 def resolve(rel: str | os.PathLike) -> Path:
-    """Cesta z configu (relativní ke kořeni repa) → absolutní."""
-    p = Path(rel)
+    """Cesta z configu (relativní ke kořeni repa, `~` = domovská složka) → absolutní."""
+    p = Path(rel).expanduser()
     return p if p.is_absolute() else (ROOT / p).resolve()
 
 

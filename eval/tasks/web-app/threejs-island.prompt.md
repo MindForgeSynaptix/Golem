@@ -1,4 +1,4 @@
-Ve složce C:\Users\user\Desktop\vibe coding\ProjectHermes\Benchmark\threejs-ostrov\vysledky
+V aktuálním pracovním adresáři
 Vytvoř kompletní interaktivní 3D scénu tropického ostrova uprostřed nekonečného oceánu pomocí **Three.js** a pojmenuj soubor ostrov_astra.html.
 
 **DŮLEŽITÉ TECHNICKÉ POŽADAVKY:**
