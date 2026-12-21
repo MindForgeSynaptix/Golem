@@ -71,6 +71,11 @@ konfigurace: **CPU, 4 vlákna** – drží limit v obou situacích (144 / 192 ms
 rychlejší, ale vezme ~1 GB VRAM, kterou `--fit` hlavního modelu drží jako rezervu (po spuštění
 zbylo 488 MiB) – ponechána jako komentovaná volba v `[llm.embed]`.
 
+> **Oprava (blok 6, 21. 12. 2026):** řádky „CPU“ v tabulce neměří čisté CPU. CUDA build
+> llama.cpp i s `--n-gpu-layers 0` přesouvá výpočty na GPU, takže čísla platí jen pro bdělou GPU;
+> po pár sekundách klidu trval embedding dotazu až 530 ms. Embedding je teď celý na GPU s malým
+> kontextem – viz [F3-blok6](F3-blok6.md).
+
 ## Odchylky od návrhu
 
 - LanceDB nahrazena SQLite FTS5 + vektory (rozhodnutí uživatele, dodatek ADR-002).

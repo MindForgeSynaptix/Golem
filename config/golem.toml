@@ -165,11 +165,13 @@ enabled = true
 # Qwen/Qwen3-Embedding-0.6B-GGUF, Q8_0, 639 MB, 1024 dimenzí, SHA-256 06507c7b…c3e439
 model = "model/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
 port = 7702
-# CPU, 4 vlákna: hlavní model má 8 vláken (experti MoE na CPU), víc vláken embeddingu při
-# souběžném generování latenci zhorší (6 vláken: p95 331 ms; 4 vlákna: 192 ms – eval/reports/F3-blok1).
-# GPU varianta: "--n-gpu-layers", "99" → p95 65 ms / 160 ms, ale sebere ~1 GB rezervy VRAM.
-args = ["--embedding", "--pooling", "last", "--n-gpu-layers", "0", "--ctx-size", "8192",
-        "--ubatch-size", "2048", "--batch-size", "2048", "--threads", "4"]
+# GPU s malým kontextem (~1 GB VRAM). Dotaz po chvíli klidu trvá ~95 ms, při generování hlavního
+# modelu ~20 ms; hlavní model se nezpomalí (eval/reports/F3-blok6). Démon ho spouští před hlavním
+# modelem, aby s ním `--fit` počítal. Bez místa ve VRAM: "--device", "none" místo "--n-gpu-layers",
+# "99" → čisté CPU, 190–290 ms. Pozor: "--n-gpu-layers", "0" u CUDA buildu GPU stejně používá
+# a po klidu čeká na její probuzení (až 530 ms).
+args = ["--embedding", "--pooling", "last", "--n-gpu-layers", "99", "--ctx-size", "2048",
+        "--ubatch-size", "512", "--batch-size", "512", "--parallel", "1", "--threads", "4"]
 # Qwen3-Embedding je asymetrický: dotaz s instrukcí, dokument bez ní.
 query_instruction = "Given a question or situation from an AI coding agent's work, retrieve memories that help with it"
 dims = 0                   # 0 = plný rozměr; menší (např. 512) = Matryoshka zkrácení, menší RAM index
@@ -311,8 +313,10 @@ spread_decay = 0.5
 spread_seeds = 20             # z kolika nejaktivnějších uzlů se v každém skoku šíří aktivace
 score_pool = 60               # kolik nejslibnějších kandidátů se plně skóruje (latence!)
 actr_decay_d = 0.5
-weights = { similarity = 1.0, importance = 0.6, scope = 0.4, valence = 0.3, base = 0.1, bm25 = 0.4, entity = 0.3 }
-dedup_threshold = 0.92        # Qwen3: parafráze 0,86–0,96, rozpor ~0,80 → pod 0,92 rozhoduje enkodér (LLM)
+# base (ACT-R aktivace, rozsah −12…3) a scope vyladěné paměťovým benchmarkem na dev (F3 blok 6):
+# s base 0,1 a scope 0,4 přebíjely podobnost a první vzpomínka byla relevantní jen ve 44 % (teď 78 %)
+weights = { similarity = 1.0, importance = 0.6, scope = 0.1, valence = 0.3, base = 0.02, bm25 = 0.4, entity = 0.3 }
+dedup_threshold = 0.92        # Qwen3: parafráze 0,86–0,96, změna 0,63–0,79 → 0,60–0,92 rozhoduje enkodér (LLM)
 min_similarity = 0.35         # Qwen3: dotaz↔relevantní ~0,70, nesouvisející 0,22–0,29
 mmr_lambda = 0.7              # relevance vs. různorodost vybraných vzpomínek
 token_budget = 1500           # blok „Vzpomínky“ v kontextu

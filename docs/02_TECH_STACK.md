@@ -69,7 +69,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Úloha | Engine | Model (výchozí → upgrade) |
 |---|---|---|
 | Chat, agent, vision | llama.cpp `llama-server` b13141+ (CUDA 12.4) **nebo Strata 0.2.31+** (`strata-q4-lite` / `strata`, MIT) – rozhodne A/B benchmark F0 ([17](17_STRATA_A_UNSLOTH.md)) | **Qwen4-35B-A3B UD-Q2_K_XL** + `mmproj-F16` (llama.cpp); Strata Compact / GSQ-RCO-IQ2_S + naše PLE tabulka (Strata) |
-| Embeddings | llama-server `--embedding --pooling last` (CPU, 4 vlákna) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
+| Embeddings | llama-server `--embedding --pooling last` (GPU, ctx 2048) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
 | Reranking | llama-server `--rerank` | bge-reranker-v2-m3 Q4_K_M |
 | Obrázky | stable-diffusion.cpp `sd-server` | SDXL Turbo (už staženo) → Z-Image Turbo / FLUX.2 klein (GGUF) |
 | STT | sherpa-onnx / whisper.cpp | Parakeet TDT 0.6B v3 (25 evropských jazyků) → Whisper large-v3-turbo jako fallback |

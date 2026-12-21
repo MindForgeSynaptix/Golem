@@ -32,7 +32,8 @@
 ```
 VRAM 8 GB:  attention + sdílený expert + část routovaných expertů (--fit, rezerva 1 GB)
             + mmproj (~0,9 GB) + KV cache q8_0 pro 128K (~1,4 GB; plná attention jen v 10/40 vrstvách)
-RAM 16 GB:  zbytek expertů přes mmap (stránkuje z NVMe), runtime, démon (<150 MB), embeddings (~0,5 GB)
+            + embeddings (~1 GB, od F3 bloku 6)
+RAM 16 GB:  zbytek expertů přes mmap (stránkuje z NVMe), runtime, démon (<150 MB)
 NVMe:       engram tabulka (mmap, čtou se jen potřebné řádky), KV sloty relací, bloby
 ```
 

@@ -103,6 +103,16 @@ pub(crate) fn parse_ts(s: &str) -> DateTime<Utc> {
 }
 
 /// Entity se porovnávají bez ohledu na velikost písmen.
+/// Text pro vektor vzpomínky: situace (`summary`, zpráva uživatele, ze které vzpomínka vznikla)
+/// a obsah. Dotaz pak najde vzpomínku i slovy, kterými uživatel problém popsal („contextual
+/// retrieval“, eval/reports/F3-blok6). Duplicity se dál porovnávají jen podle obsahu.
+pub fn embed_text(content: &str, summary: Option<&str>) -> String {
+    match summary.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => format!("{s}\n{content}"),
+        None => content.to_string(),
+    }
+}
+
 pub fn normalize_entity(e: &str) -> String {
     e.trim().to_lowercase()
 }
@@ -159,7 +169,9 @@ impl SqliteMemory {
     /// Nedostupný embedding server zápis nezastaví: vzpomínka se uloží bez vektoru (najde ji
     /// fulltext) a vektor doplní re-embedding při konsolidaci.
     pub async fn remember(&self, m: NewMemory) -> Result<RememberOutcome> {
-        let vec = self.embed_document(&m.content).await;
+        let vec = self
+            .embed_document(&embed_text(&m.content, m.summary.as_deref()))
+            .await;
         self.remember_with_vector(m, vec).await
     }
 
@@ -198,6 +210,74 @@ impl SqliteMemory {
             }
         }
         self.insert_node(m, vec).await.map(RememberOutcome::Created)
+    }
+
+    /// Zápis bez deduplikace (enkodér ji dělá sám podle obsahu); s redakcí.
+    pub(crate) async fn insert_redacted(
+        &self,
+        mut m: NewMemory,
+        vec: Option<Vec<f32>>,
+    ) -> Result<String> {
+        m.content = golem_types::redact::redact(m.content.trim());
+        m.summary = m.summary.map(|s| golem_types::redact::redact(s.trim()));
+        if m.content.is_empty() {
+            return Err("prázdná vzpomínka".into());
+        }
+        self.insert_node(m, vec).await
+    }
+
+    /// Aktivní vzpomínky podobné obsahem `content_vec`, od nejpodobnější, s podobností ≥ `lo`.
+    /// Kandidáti z indexu (vektor obsahu i vektor se situací), podobnost se pak počítá znovu
+    /// jen z obsahu – uložené vektory situaci obsahují a parafrázi by od změny nerozlišily.
+    pub async fn similar_by_content(
+        &self,
+        content_vec: &[f32],
+        stored_vec: &[f32],
+        lo: f32,
+    ) -> Result<Vec<(NodeRow, f32)>> {
+        let Some(e) = &self.embedder else {
+            return Ok(vec![]);
+        };
+        let mut ids: Vec<(String, f32)> = vec![];
+        if let Ok(ix) = self.index.read() {
+            for (id, s) in ix
+                .search(content_vec, 20)
+                .into_iter()
+                .chain(ix.search(stored_vec, 20))
+            {
+                match ids.iter_mut().find(|(i, _)| *i == id) {
+                    Some(x) => x.1 = x.1.max(s),
+                    None => ids.push((id, s)),
+                }
+            }
+        }
+        ids.retain(|(_, s)| *s >= lo - 0.1);
+        ids.sort_by(|a, b| b.1.total_cmp(&a.1));
+        ids.truncate(12);
+        let mut rows = vec![];
+        for (id, _) in &ids {
+            if let Some(r) = self.get(id).await?
+                && r.status == "active"
+            {
+                rows.push(r);
+            }
+        }
+        if rows.is_empty() {
+            return Ok(vec![]);
+        }
+        let texts: Vec<String> = rows.iter().map(|r| r.content.clone()).collect();
+        let vecs = e.embed(&texts, EmbedKind::Document).await?;
+        let mut out: Vec<(NodeRow, f32)> = rows
+            .into_iter()
+            .zip(vecs)
+            .map(|(r, v)| {
+                let s = v.iter().zip(content_vec).map(|(a, b)| a * b).sum::<f32>();
+                (r, s)
+            })
+            .filter(|(_, s)| *s >= lo)
+            .collect();
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok(out)
     }
 
     /// Zápis nového uzlu bez deduplikace (obsah už prošel redakcí).
@@ -408,12 +488,12 @@ impl SqliteMemory {
         Ok(())
     }
 
-    /// Nejpodobnější aktivní vzpomínka ve scope s podobností v `[lo, hi)` (pásmo, kde rozhoduje
-    /// enkodér: parafráze, nebo rozpor?).
+    /// Nejpodobnější vzpomínky s podobností v `[lo, hi)` od nejbližší (pásmo, kde rozhoduje
+    /// enkodér: parafráze, nebo rozpor?). Scope a stav filtruje volající, proto širší výběr.
     pub fn nearest_in_band(&self, v: &[f32], lo: f32, hi: f32) -> Vec<(String, f32)> {
         self.index
             .read()
-            .map(|i| i.search(v, 5))
+            .map(|i| i.search(v, 40))
             .unwrap_or_default()
             .into_iter()
             .filter(|(_, s)| *s >= lo && *s < hi)

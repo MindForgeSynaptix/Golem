@@ -53,8 +53,9 @@
     "candidates": {
       "description": "výstup prompts/memory/extract.md (vynucen gramatikou)",
       "type": "object",
-      "required": ["candidates"],
+      "required": ["analysis", "candidates"],
       "properties": {
+        "analysis": {"type": "string", "maxLength": 400},
         "candidates": {
           "type": "array",
           "items": {

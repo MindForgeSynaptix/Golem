@@ -26,6 +26,16 @@ pub trait Embedder: Send + Sync {
     async fn embed(&self, texts: &[String], kind: EmbedKind) -> Result<Vec<Vec<f32>>, LlmError>;
 }
 
+/// Delší text se pro vektor uřízne (server má malý kontext, aby se vešel do VRAM); u dlouhé
+/// zprávy nese téma začátek.
+const MAX_CHARS: usize = 5000;
+
+fn clip(text: &str, max: usize) -> &str {
+    text.char_indices()
+        .nth(max)
+        .map_or(text, |(i, _)| &text[..i])
+}
+
 /// Klient `llama-server --embedding`.
 #[derive(Debug, Clone)]
 pub struct HttpEmbedder {
@@ -75,10 +85,21 @@ impl HttpEmbedder {
 
     /// Text tak, jak jde do modelu.
     pub fn prepare(&self, text: &str, kind: EmbedKind) -> String {
+        let text = clip(text, MAX_CHARS);
         match (&self.query_instruction, kind) {
             (Some(i), EmbedKind::Query) => format!("Instruct: {i}\nQuery: {text}"),
             _ => text.to_string(),
         }
+    }
+
+    async fn post(&self, texts: &[String], kind: EmbedKind) -> Result<reqwest::Response, LlmError> {
+        let input: Vec<String> = texts.iter().map(|t| self.prepare(t, kind)).collect();
+        self.http
+            .post(format!("{}/v1/embeddings", self.base_url))
+            .json(&json!({"input": input, "model": self.model, "encoding_format": "float"}))
+            .send()
+            .await
+            .map_err(|e| LlmError::Connection(e.to_string()))
     }
 
     pub async fn health(&self) -> bool {
@@ -118,14 +139,15 @@ impl Embedder for HttpEmbedder {
     async fn embed(&self, texts: &[String], kind: EmbedKind) -> Result<Vec<Vec<f32>>, LlmError> {
         let mut out = Vec::with_capacity(texts.len());
         for chunk in texts.chunks(self.batch) {
-            let input: Vec<String> = chunk.iter().map(|t| self.prepare(t, kind)).collect();
-            let resp = self
-                .http
-                .post(format!("{}/v1/embeddings", self.base_url))
-                .json(&json!({"input": input, "model": self.model, "encoding_format": "float"}))
-                .send()
-                .await
-                .map_err(|e| LlmError::Connection(e.to_string()))?;
+            let mut resp = self.post(chunk, kind).await?;
+            // text s hodně tokeny na znak (čísla, base64) se do kontextu nevejde ani po uříznutí
+            if resp.status().as_u16() == 400 {
+                let short: Vec<String> = chunk
+                    .iter()
+                    .map(|t| clip(t, MAX_CHARS / 4).to_string())
+                    .collect();
+                resp = self.post(&short, kind).await?;
+            }
             let status = resp.status().as_u16();
             if status != 200 {
                 let body = resp.text().await.unwrap_or_default();
@@ -170,6 +192,17 @@ impl Embedder for HttpEmbedder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_text_is_clipped_on_char_boundary() {
+        let e = HttpEmbedder::new("http://x", "m").unwrap();
+        let long = "č".repeat(MAX_CHARS + 10);
+        assert_eq!(
+            e.prepare(&long, EmbedKind::Document).chars().count(),
+            MAX_CHARS
+        );
+        assert_eq!(e.prepare("krátké", EmbedKind::Document), "krátké");
+    }
 
     #[test]
     fn query_gets_instruction_and_vectors_are_unit_length() {

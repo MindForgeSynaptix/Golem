@@ -55,8 +55,8 @@ uzlů drží `golem-memory` v RAM a hledá přesně (10K × 1024 ≈ 40 MB, ~5 m
 skocích z indexovaných hran, bez celé kopie v RAM.
 
 Embedding model: **Qwen3-Embedding-0.6B** (Q8_0, 1024 dimenzí, multilingvní, Apache-2.0),
-llama-server `--embedding --pooling last` na portu 7702, CPU 4 vlákna, spouští a hlídá ho
-démon. Asymetrický: dotaz nese instrukci (`Instruct: …\nQuery: …`), dokument ne. Kalibrace
+llama-server `--embedding --pooling last` na portu 7702, na GPU s malým kontextem (~1 GB VRAM),
+spouští a hlídá ho démon – před hlavním modelem, aby s ním `--fit` počítal. Asymetrický: dotaz nese instrukci (`Instruct: …\nQuery: …`), dokument ne. Kalibrace
 podobností: parafráze 0,86–0,96, rozpor ~0,80, jiný fakt téhož tématu 0,52–0,65, dotaz →
 relevantní vzpomínka ~0,70, nesouvisející 0,22–0,29.
 
@@ -67,8 +67,10 @@ Běží asynchronně po každém tahu, nízká priorita, slot 1, profil `fast`/`
 1. **Filtr salience** (heuristiky, bez LLM): chyba nástroje a její oprava, rozhodnutí,
    explicitní „zapamatuj si“, preference, nový fakt o prostředí, dokončený úkol, zpětná vazba.
 2. **Extrakce** (LLM, JSON schéma): kandidáti `{kind, content, entities, importance, valence}`.
-3. **Deduplikace**: podobnost > 0,92 s existující vzpomínkou → posílit existující
-   (access + strength), ne duplikovat.
+3. **Deduplikace**: podobnost obsahu > 0,92 s existující vzpomínkou → posílit existující
+   (access + strength), ne duplikovat. V pásmu 0,60–0,92 (až 3 nejbližší) rozhodne model:
+   parafráze, změna, nebo jiná informace. Vektor vzpomínky nese i situaci (začátek zprávy
+   uživatele v `summary`), duplicity se ale porovnávají jen podle obsahu (blok 6).
 4. **Detekce rozporu**: podobné téma, opačné tvrzení → hrana `contradicts`; novější
    s lepší provenancí → `supersedes`, starší `valid_to = now`; nejasné → dotaz uživateli.
 5. **Propojení**: `temporal_next` s předchozí epizodou relace, `about` k entitám,
@@ -84,7 +86,7 @@ po každém běhu agenta (`AgentRuntime::run` → `MemoryHooks::after_run`), jen
 změna stavu, chyba a oprava, dokončená práce, rozhodnutí nebo příčina) – bez signálu se LLM nevolá.
 Extrakce (`prompts/memory/extract.md`, JSON schéma s polem `scope`) dá nejvýš 6 kandidátů; slabé
 (confidence < 0,5, importance < 0,2, < 12 znaků) zahodí. Podobnost ≥ 0,92 ve stejném scope = posílení;
-pásmo 0,80–0,92 rozhodne model (`prompts/memory/relate.md`: duplicate → posílit, contradicts →
+pásmo 0,60–0,92 rozhodne model (`prompts/memory/relate.md`: duplicate → posílit, contradicts →
 nová `supersedes` stará, different → nová). Scope: preference → `user`, nápověda „global“ →
 `global`, jinak `project:<cesta>`; persona s vlastní pamětí jen `persona:<id>`.
 **Neautomatizuje se:** relace s nedůvěryhodným obsahem (`tainted` – web, e-mail…), veřejné persony
@@ -198,7 +200,7 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | CLI | ✅ `golem memory [stats\|list\|search\|show\|forget\|pin [--off]\|consolidate [--dry-run]\|export\|import]` |
 | Knowledge base | ✅ nástroj `kb` (search, read, list) a `golem kb [stats\|add <cesta\|url>… [--scope global\|project]\|list\|search\|show\|remove\|reembed]` (kap. 8) |
 
-## 10. Metriky a cíle (paměťový benchmark v golem-bench)
+## 10. Metriky a cíle (paměťový benchmark `golem memory bench`)
 
 | Metrika | Definice | Cíl v F3 | BioCortex NCM 2 |
 |---|---|---|---|
@@ -209,11 +211,11 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Latence | p95 vybavení (vč. embeddingu dotazu, 10K uzlů) | < 240 ms ¹ | – |
 | Škodlivost | % kroků, kde vzpomínka uškodila (zastaralá/nepravdivá) | < 3 % | – |
 
-¹ Původně < 120 ms. Změřeno v F3 (blok 1): při nečinném hlavním modelu 106–144 ms, ale když
-hlavní model souběžně generuje (experti MoE na CPU), embedding dotazu se s ním přetahuje o
-jádra: CPU 6 vláken 331 ms, 4 vlákna 192 ms, GPU 160 ms. Podle pokynu uživatele („pokud se do
-120 ms nevejde, zvedni limit na 240 ms“) je limit 240 ms; výchozí CPU se 4 vlákny ho drží
-v obou situacích.
+¹ Původně < 120 ms, podle pokynu uživatele („pokud se do 120 ms nevejde, zvedni limit na
+240 ms“) po měření v bloku 1 zvednuto. Blok 6 ukázal, že `--n-gpu-layers 0` u CUDA buildu stejně
+počítá na GPU a po pár sekundách klidu čeká na její probuzení (embedding dotazu až 530 ms).
+Embedding proto běží celý na GPU s malým kontextem: ~20 ms při generování hlavního modelu,
+~95 ms po klidu; rychlost hlavního modelu se nezměnila ([F3-blok6](../eval/reports/F3-blok6.md)).
 
 Testovací scénáře: víceúrovňové relace s opakující se chybou, změna preference v čase
 (časová platnost), přepnutí modelu mezi relacemi, rozporné informace, 10K+ uzlů (škálování).
@@ -225,4 +227,5 @@ Testovací scénáře: víceúrovňové relace s opakující se chybou, změna p
 3. ✅ Retriever (hybrid + aktivace + MMR; rerank mimo tah), benchmark latence (`examples/recall_bench.rs`).
 4. ✅ Feedback (citace, coactivation – blok 2), konsolidace jako cron úloha (blok 3).
 5. ✅ UI paměti (blok 4), nástroj `memory` (✅ blok 2), ✅ export/import JSONL a `golem memory` (blok 3).
-6. Paměťový benchmark, ladění vah, porovnání s variantou „jen vektorový RAG“ (baseline).
+6. ✅ Paměťový benchmark (`golem memory bench`, `eval/memory/timeline.toml`), ladění vah na dev,
+   porovnání s „jen vektorový RAG“ – výsledek a otevřené body v [F3-blok6](../eval/reports/F3-blok6.md).

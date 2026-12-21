@@ -247,6 +247,41 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (status_tx, status_rx) = watch::channel(status_json(&ProcState::Stopped, llm_enabled));
 
+    // embedding server NCM ([llm.embed], docs/06): vlastní supervisor, bez notifikací. Startuje
+    // před hlavním modelem – ten si přes `--fit` bere volnou VRAM a musí už vidět, co je obsazené.
+    let mut embed_state = None;
+    let embed_task = if args.no_llm {
+        None
+    } else {
+        match llama::build_aux(&cfg, &root, "embed") {
+            Ok(Some(c)) => {
+                let date = chrono::Local::now().format("%Y-%m-%d");
+                tracing::info!("embedding server: {}", c.display());
+                let spec = ProcSpec {
+                    name: "llama-embed".into(),
+                    health_url: c.health_url(),
+                    program: c.program.clone(),
+                    args: c.args.clone(),
+                    cwd: root.clone(),
+                    log_path: data_dir.join("logs").join(format!("llama-embed-{date}.log")),
+                };
+                let policy = RestartPolicy {
+                    startup_timeout: Duration::from_secs(120),
+                    ..Default::default()
+                };
+                let event_store: Arc<dyn EventStore> = store.clone();
+                let (sup, state) = Supervisor::new(spec, policy, Some(event_store));
+                embed_state = Some(state);
+                Some(tokio::spawn(sup.run(shutdown_rx.clone())))
+            }
+            Ok(None) => None,
+            Err(e) => {
+                tracing::warn!("embedding server se nespustí: {e} (paměť pojede jen přes fulltext)");
+                None
+            }
+        }
+    };
+
     // supervisor hlavního LLM
     let sup_task = if let (true, Some(c)) = (llm_enabled, command) {
         let date = chrono::Local::now().format("%Y-%m-%d");
@@ -306,41 +341,18 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         });
-        Some(tokio::spawn(sup.run(shutdown_rx.clone())))
+        let shutdown = shutdown_rx.clone();
+        Some(tokio::spawn(async move {
+            if let Some(mut st) = embed_state {
+                let settled = st.wait_for(|s| {
+                    !matches!(s, ProcState::Stopped | ProcState::Starting { .. })
+                });
+                let _ = tokio::time::timeout(Duration::from_secs(30), settled).await;
+            }
+            sup.run(shutdown).await
+        }))
     } else {
         None
-    };
-
-    // embedding server NCM ([llm.embed], docs/06): vlastní supervisor, bez notifikací
-    let embed_task = if args.no_llm {
-        None
-    } else {
-        match llama::build_aux(&cfg, &root, "embed") {
-            Ok(Some(c)) => {
-                let date = chrono::Local::now().format("%Y-%m-%d");
-                tracing::info!("embedding server: {}", c.display());
-                let spec = ProcSpec {
-                    name: "llama-embed".into(),
-                    health_url: c.health_url(),
-                    program: c.program.clone(),
-                    args: c.args.clone(),
-                    cwd: root.clone(),
-                    log_path: data_dir.join("logs").join(format!("llama-embed-{date}.log")),
-                };
-                let policy = RestartPolicy {
-                    startup_timeout: Duration::from_secs(120),
-                    ..Default::default()
-                };
-                let event_store: Arc<dyn EventStore> = store.clone();
-                let (sup, _state) = Supervisor::new(spec, policy, Some(event_store));
-                Some(tokio::spawn(sup.run(shutdown_rx.clone())))
-            }
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!("embedding server se nespustí: {e} (paměť pojede jen přes fulltext)");
-                None
-            }
-        }
     };
 
     let server = cfg.get("server");

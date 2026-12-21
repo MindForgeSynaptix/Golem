@@ -66,6 +66,10 @@ start ne). Benchmark z bloku 1 (p95 106–192 ms, release, teplý server) platí
 pro první tah po pauze je potřeba ještě předehřátí (např. embedding při psaní zprávy v TUI /
 desktopu) – navrženo jako samostatný krok před akceptací F3.
 
+> **Oprava (blok 6, 21. 12. 2026):** příčinou není probouzení CPU, ale GPU: server ji používá
+> i s `--n-gpu-layers 0` a karta po pár sekundách klidu přejde do úsporného stavu. Vyřešeno
+> přesunem celého embeddingu na GPU, předehřívání není potřeba – viz [F3-blok6](F3-blok6.md).
+
 ## Co zbývá v F3
 
 Konsolidace (cron „spánek“), UI paměti, export/import, knowledge base, paměťový benchmark +

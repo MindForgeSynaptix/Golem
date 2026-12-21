@@ -12,6 +12,7 @@ mod connect;
 mod monitor;
 mod backup;
 mod kv;
+mod membench;
 mod memory;
 mod kb;
 mod update;

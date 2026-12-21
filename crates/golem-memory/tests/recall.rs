@@ -381,6 +381,11 @@ async fn encoder_extracts_and_resolves_contradiction() {
         (proc.scope.as_str(), proc.valence.as_str()),
         ("project:golem", "failure_fixed")
     );
+    // situace jde do summary a do vektoru, ne do obsahu
+    assert_eq!(
+        proc.summary.as_deref(),
+        Some("Odteď mi odpovídej anglicky. A oprav build.")
+    );
     assert_eq!(llm.1.load(std::sync::atomic::Ordering::SeqCst), 2);
 
     let mut cue = Cue::new("Jaké odpovědi chce uživatel?");

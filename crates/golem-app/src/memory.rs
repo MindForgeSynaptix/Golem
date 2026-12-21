@@ -160,7 +160,18 @@ impl MemorySettings {
         })
     }
 
-    fn embedder(&self) -> Option<Arc<dyn Embedder>> {
+    /// Dotaz na vybavení ze zprávy uživatele (agent i paměťový benchmark).
+    pub fn cue(&self, text: &str, scopes: &ScopePolicy, session_id: &str) -> Cue {
+        let mut c = Cue::new(text);
+        c.scopes = scopes.recall_scopes();
+        c.session_id = Some(session_id.to_string());
+        c.k_max = self.k_max;
+        c.token_budget = self.token_budget;
+        c.debugging = looks_like_debugging(text);
+        c
+    }
+
+    pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
         let (url, model, instruction, dims) = self.embed.clone()?;
         HttpEmbedder::new(url, model)
             .ok()
@@ -344,12 +355,7 @@ impl MemoryHooks for AppMemory {
             return None;
         }
         let mem = self.memory().await?;
-        let mut c = Cue::new(cue.text.clone());
-        c.scopes = self.scopes.recall_scopes();
-        c.session_id = Some(cue.session_id.clone());
-        c.k_max = self.settings.k_max;
-        c.token_budget = self.settings.token_budget;
-        c.debugging = looks_like_debugging(&cue.text);
+        let c = self.settings.cue(&cue.text, &self.scopes, &cue.session_id);
         let r = match mem.recall(&c).await {
             Ok(r) => r,
             Err(e) => {

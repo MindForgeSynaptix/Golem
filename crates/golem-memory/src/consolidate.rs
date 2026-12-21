@@ -241,7 +241,7 @@ impl SqliteMemory {
         };
         let model = e.model_id();
         let rows = sqlx::query(
-            "SELECT n.id, n.content FROM memory_nodes n WHERE n.status = 'active' AND NOT EXISTS
+            "SELECT n.id, n.content, n.summary FROM memory_nodes n WHERE n.status = 'active' AND NOT EXISTS
                (SELECT 1 FROM memory_vectors v WHERE v.node_id = n.id AND v.model = ?)
              ORDER BY n.rid LIMIT ?",
         )
@@ -249,7 +249,16 @@ impl SqliteMemory {
         .bind(max as i64)
         .fetch_all(&self.pool)
         .await?;
-        let rows: Vec<(String, String)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+        let rows: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| {
+                let summary: Option<String> = r.get(2);
+                (
+                    r.get(0),
+                    crate::store::embed_text(&r.get::<String, _>(1), summary.as_deref()),
+                )
+            })
+            .collect();
         let mut done = 0;
         for chunk in rows.chunks(EMBED_BATCH) {
             let texts: Vec<String> = chunk.iter().map(|(_, c)| c.clone()).collect();

@@ -110,6 +110,19 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
   v `data/eval/hermes/<čas>/`.
 - Výsledek akceptace: [F2-akceptace](../eval/reports/F2-akceptace.md).
 
+**Paměťový benchmark (F3 blok 6, 21. 12. 2026):** `golem memory bench [--split dev|test|all]
+[--arms ncm,rag,ncm-vec,none] [--noise 1000] [--set mmr_lambda=0.9 …] [--no-answers] [-v] [--out f.json]`.
+- Data: `eval/memory/timeline.toml` – 51 epizod (co uživatel řekl, co agent udělal) z 90 dní na třech
+  projektech a 40 otázek se správnou odpovědí a s tím, co dřív platilo a dnes ne. Scénáře: opakovaná
+  chyba, změna v čase, postup, rozhodnutí, preference, víc souvislostí, historie, nic v paměti.
+- Varianty: `ncm` (skutečný enkodér, konsolidace a vybavení agenta), `rag` (baseline: surové
+  epizody, jen kosinus), `ncm-vec` (vzpomínky NCM, jen kosinus – odděluje přínos zápisu od přínosu
+  řazení), `none` (bez paměti). Stejný embedding, scope, limit 7 vzpomínek / 1500 tokenů a stejný šum.
+- Judge (týž model, profil `precise`) hodnotí užitečnost každé vzpomínky 0/1/2 a správnost odpovědi
+  proti zadané odpovědi; neví, která varianta ji dala. Výsledky drží `data/eval/memory/cache.jsonl`,
+  takže ladění vah volá model jen pro nově vybavené vzpomínky.
+- Váhy se ladí **jen na dev**; test se spouští až s hotovým nastavením.
+
 ## 5. Statistika
 
 - Každá úloha ≥ 3 opakování u stochastických profilů; skóre = průměr, rozptyl, CI (bootstrap).

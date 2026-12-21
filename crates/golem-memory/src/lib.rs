@@ -6,6 +6,7 @@
 //! - [`recall`] – vybavení: hybrid (vektory ∪ BM25 ∪ entity ∪ relace) → šíření aktivace po grafu →
 //!   skóre (ACT-R + podobnost + důležitost + scope + valence) → MMR do rozpočtu tokenů.
 
+pub mod baseline;
 pub mod browse;
 pub mod consolidate;
 pub mod encoder;
@@ -198,7 +199,7 @@ pub struct ScoreWeights {
 }
 
 fn default_base() -> f64 {
-    0.1
+    0.02
 }
 fn default_bm25() -> f64 {
     0.4
@@ -212,7 +213,7 @@ impl Default for ScoreWeights {
         Self {
             similarity: 1.0,
             importance: 0.6,
-            scope: 0.4,
+            scope: 0.1,
             valence: 0.3,
             base: default_base(),
             bm25: default_bm25(),

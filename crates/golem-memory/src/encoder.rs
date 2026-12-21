@@ -3,7 +3,7 @@
 //! 1. salience bez LLM – když v epizodě není nic, co stojí za zapamatování, model se nevolá,
 //! 2. extrakce kandidátů modelem (`prompts/memory/extract.md`, JSON vynucený schématem),
 //! 3. deduplikace (≥ `dedup_threshold` = posílit existující, `SqliteMemory::remember_with_vector`),
-//! 4. pásmo 0,80–0,92 rozhodne model (`prompts/memory/relate.md`): parafráze → posílit,
+//! 4. pásmo 0,60–0,92 rozhodne model (`prompts/memory/relate.md`): parafráze → posílit,
 //!    rozpor → nová nahradí starou (`supersedes`, `valid_to`), jiný fakt → nová vzpomínka,
 //! 5. propojení: `temporal_next` v relaci, entity; redakce tajemství při zápisu.
 
@@ -17,14 +17,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::anyhow_like::Result;
-use crate::store::{NewMemory, RememberOutcome, SqliteMemory};
+use crate::store::{NewMemory, SqliteMemory, embed_text};
 use crate::{MemoryKind, Valence};
 
 const DEFAULT_EXTRACT: &str = include_str!("../../../prompts/memory/extract.md");
 const DEFAULT_RELATE: &str = include_str!("../../../prompts/memory/relate.md");
 
-/// Dolní hranice pásma, kde o vztahu k podobné vzpomínce rozhoduje model (Qwen3: rozpor ~0,80).
-pub const RELATION_BAND_LOW: f32 = 0.80;
+/// Dolní hranice pásma, kde o vztahu k podobné vzpomínce rozhoduje model. Skutečné změny
+/// („make check“ → „just test“) mají u Qwen3 podobnost 0,63–0,79 (eval/reports/F3-blok6).
+pub const RELATION_BAND_LOW: f32 = 0.60;
+/// Kolik nejpodobnějších vzpomínek se s novou porovná (volání modelu na kandidáta).
+const RELATION_MAX: usize = 3;
 /// Nejvýš kandidátů z jedné epizody.
 const MAX_CANDIDATES: usize = 6;
 /// Nejvýš znaků epizody pro model.
@@ -65,6 +68,15 @@ impl ScopePolicy {
             (Some("global"), _) => "global".into(),
             _ => self.project.clone().unwrap_or_else(|| "global".into()),
         }
+    }
+
+    /// Smí nová vzpomínka nahradit starou s jiným scope? Širší platnost nahradí i užší
+    /// (nové pravidlo uživatele staré projektové), projektová výjimka obecné pravidlo neruší.
+    pub fn may_replace(&self, new: &str, old: &str) -> bool {
+        new == old
+            || (matches!(new, "user" | "global")
+                && self.persona.is_none()
+                && self.recall_scopes().iter().any(|s| s == old))
     }
 
     /// Scope pro vybavování od nejkonkrétnějšího.
@@ -246,9 +258,11 @@ pub struct Candidate {
 pub fn candidates_schema() -> Value {
     json!({
         "type": "object",
-        "required": ["candidates"],
+        "required": ["analysis", "candidates"],
         "additionalProperties": false,
-        "properties": {"candidates": {"type": "array", "maxItems": MAX_CANDIDATES, "items": {
+        // analysis jde před candidates (klíče jsou podle abecedy): bez ní model často rovnou
+        // zavřel prázdný seznam i u epizod, které stojí za zapamatování
+        "properties": {"analysis": {"type": "string", "maxLength": 400}, "candidates": {"type": "array", "maxItems": MAX_CANDIDATES, "items": {
             "type": "object",
             "required": ["kind", "content", "importance", "valence", "confidence", "scope"],
             "additionalProperties": false,
@@ -285,6 +299,20 @@ pub(crate) fn render(template: &str, vars: &[(&str, &str)]) -> String {
         out = out.replace(&format!("{{{{ {k} }}}}"), v);
     }
     out
+}
+
+/// Situace, ze které vzpomínka vznikla (začátek zprávy uživatele), do `summary`.
+fn situation(user_text: &str) -> Option<String> {
+    let t = user_text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!t.is_empty()).then(|| clip(&t, 240))
+}
+
+/// Mluví uživatel výslovně o tomto projektu? Pak je pravidlo výjimka, ne změna obecného.
+fn names_project(user_text: &str) -> bool {
+    let t = user_text.to_lowercase();
+    ["projekt", "repozitář", "repu", "tady", "zde "]
+        .iter()
+        .any(|w| t.contains(w))
 }
 
 fn parse_valence(s: &str) -> Valence {
@@ -428,7 +456,7 @@ impl Encoder {
                 continue;
             }
             let scope = scopes.scope_for(kind, c.scope.as_deref());
-            let mut m = NewMemory::new(kind, scope.clone(), c.content.trim());
+            let mut m = NewMemory::new(kind, scope, c.content.trim());
             m.entities = c.entities.clone();
             m.importance = c.importance.clamp(0.0, 1.0);
             m.confidence = c.confidence.clamp(0.0, 1.0);
@@ -436,45 +464,72 @@ impl Encoder {
             m.session_id = ep.session_id.clone();
             m.provenance =
                 json!({"author": "agent", "source": "encoder", "session_id": ep.session_id});
-            let vec = mem.embed_document(&m.content).await;
-            // pásmo parafráze / rozporu: rozhodne model (jen stejný scope)
-            let mut replaces: Option<String> = None;
-            if let Some(v) = &vec {
-                for (old_id, _sim) in
-                    mem.nearest_in_band(v, RELATION_BAND_LOW, mem.config().dedup_threshold)
-                {
-                    let Some(old) = mem.get(&old_id).await? else {
-                        continue;
-                    };
-                    if old.scope != scope || old.status != "active" {
+            m.summary = situation(&ep.user_text);
+            let content_vec = mem.embed_document(&m.content).await;
+            let vec = match &m.summary {
+                Some(_) => {
+                    mem.embed_document(&embed_text(&m.content, m.summary.as_deref()))
+                        .await
+                }
+                None => content_vec.clone(),
+            };
+            // podobné obsahem: nad prahem duplicita, v pásmu rozhodne model
+            let mut replaces: Vec<String> = vec![];
+            let mut known: Option<String> = None;
+            if let (Some(cv), Some(v)) = (&content_vec, &vec) {
+                let mut asked = 0;
+                for (old, sim) in mem.similar_by_content(cv, v, RELATION_BAND_LOW).await? {
+                    // změna obecného pravidla uživatele, kterou model označil za projektovou
+                    let widens = kind == MemoryKind::Preference
+                        && old.kind == "preference"
+                        && old.scope == "user"
+                        && scopes.persona.is_none()
+                        && !names_project(&ep.user_text);
+                    if !(widens || scopes.may_replace(&m.scope, &old.scope)) {
                         continue;
                     }
+                    if sim >= mem.config().dedup_threshold && old.scope == m.scope {
+                        mem.reinforce(&old.id, m.importance).await?;
+                        rep.reinforced.push(old.id.clone());
+                        known = Some(old.id);
+                        break;
+                    }
+                    if asked == RELATION_MAX {
+                        break;
+                    }
+                    asked += 1;
                     rep.llm_calls += 1;
                     match self.relation(&m.content, &old.content).await {
                         Ok(Relation::Duplicate) => {
-                            mem.reinforce(&old_id, m.importance).await?;
-                            rep.reinforced.push(old_id);
-                            replaces = Some(String::new());
+                            mem.reinforce(&old.id, m.importance).await?;
+                            rep.reinforced.push(old.id.clone());
+                            known = Some(old.id);
+                            break;
                         }
-                        Ok(Relation::Contradicts) => replaces = Some(old_id),
+                        Ok(Relation::Contradicts) => {
+                            if widens {
+                                m.scope = old.scope.clone();
+                            }
+                            replaces.push(old.id);
+                        }
                         Ok(Relation::Different) | Err(_) => {}
                     }
-                    break; // jen nejpodobnější
                 }
             }
-            match replaces {
-                Some(old) if old.is_empty() => continue, // duplikát, už posílen
-                Some(old) => {
-                    let new_id = mem.remember_with_vector(m, vec).await?.id().to_string();
-                    mem.supersede(&old, &new_id).await?;
-                    rep.superseded.push((old, new_id.clone()));
-                    rep.created.push(new_id);
+            if let Some(id) = known {
+                // duplikát, už posílen; co nová vzpomínka vyvrátila, vyvrací i on
+                for old in replaces {
+                    mem.supersede(&old, &id).await?;
+                    rep.superseded.push((old, id.clone()));
                 }
-                None => match mem.remember_with_vector(m, vec).await? {
-                    RememberOutcome::Created(id) => rep.created.push(id),
-                    RememberOutcome::Reinforced(id, _) => rep.reinforced.push(id),
-                },
+                continue;
             }
+            let new_id = mem.insert_redacted(m, vec).await?;
+            for old in replaces {
+                mem.supersede(&old, &new_id).await?;
+                rep.superseded.push((old, new_id.clone()));
+            }
+            rep.created.push(new_id);
         }
         Ok(rep)
     }
@@ -523,6 +578,11 @@ mod tests {
         );
         assert_eq!(s.scope_for(MemoryKind::Semantic, Some("global")), "global");
         assert_eq!(s.recall_scopes(), ["project:golem", "user", "global"]);
+        assert!(names_project("V tomhle projektu piš komentáře anglicky."));
+        assert!(!names_project("Commity od teď anglicky."));
+        assert!(s.may_replace("user", "project:golem"));
+        assert!(!s.may_replace("project:golem", "user"));
+        assert!(!s.may_replace("user", "project:jiny"));
         let p = ScopePolicy {
             project: Some("project:golem".into()),
             persona: Some("persona:vypravec".into()),

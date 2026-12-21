@@ -62,6 +62,8 @@ pub enum MemoryAction {
     },
     /// Import JSONL (existující id se přeskočí), pak doplnění vektorů
     Import { file: PathBuf },
+    /// Benchmark paměti proti samotnému vektorovému hledání (eval/memory)
+    Bench(crate::membench::BenchArgs),
 }
 
 fn line(r: &NodeRow) -> String {
@@ -190,9 +192,13 @@ pub fn print_report(r: &ConsolidationReport) {
 
 pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
     let env = GolemEnv::load()?;
+    if let Some(MemoryAction::Bench(args)) = action {
+        return crate::membench::run(&env, args).await;
+    }
     let (settings, mem) = open(&env).await?;
     let err = |e: golem_memory::anyhow_like::Error| anyhow::anyhow!("{e}");
     match action.unwrap_or(&MemoryAction::Stats) {
+        MemoryAction::Bench(_) => unreachable!("vyřízeno výš"),
         MemoryAction::Stats => {
             let s = mem.stats().await.map_err(err)?;
             println!("Paměť: {}", settings.db.display());

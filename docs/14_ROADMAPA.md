@@ -219,7 +219,7 @@ reranking, citace), uživatelský model, UI paměti, paměťový benchmark.
 NCM poráží baseline „jen vektorový RAG“.
 
 - ✅ blok 1 – úložiště a vybavování ([F3-blok1](../eval/reports/F3-blok1.md)): embedding
-  Qwen3-Embedding-0.6B (llama-server :7702 pod démonem, CPU 4 vlákna), migrace `0006_memory.sql`
+  Qwen3-Embedding-0.6B (llama-server :7702 pod démonem, od bloku 6 na GPU), migrace `0006_memory.sql`
   (uzly, hrany, přístupy, entity, vektory, FTS5 – dodatek ADR-002 místo LanceDB), `SqliteMemory`
   (zápis s redakcí a deduplikací, `temporal_next`, nahrazení), vybavování hybrid → šíření aktivace
   → ACT-R skóre → MMR do rozpočtu, blok „Vzpomínky“ s `[m:id]`; latence na 10K uzlech p95 106–144 ms
@@ -241,8 +241,15 @@ NCM poráží baseline „jen vektorový RAG“.
   odstavce) s kontextem „Název › Nadpis“, verze podle hashe, hybridní hledání vektory + BM25 (RRF),
   citace `[kb:id]`, obsah z webu = taint, nástroj `kb` (search/read/list, pravidlo `kb-read` schválené uživatelem),
   doplnění vektorů ve spánku; živě: 287 úseků z `docs/` za 16 s, agent odpověděl s 5 platnými citacemi
-- ⏳ další: paměťový benchmark + baseline „jen vektorový RAG“, předehřátí embeddingu; KB později:
-  reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
+- ✅ blok 6 – paměťový benchmark a embedding na GPU ([F3-blok6](../eval/reports/F3-blok6.md)):
+  `golem memory bench` (51 epizod / 90 dní, 40 otázek dev/test, NCM × jen vektorový RAG × bez paměti,
+  judge užitečnosti a správnosti, párový bootstrap); opravy enkodéru (krok `analysis`, pásmo změn
+  0,60–0,92, situace u vzpomínky), váhy `base` 0,02 a `scope` 0,1; embedding celý na GPU a před
+  hlavním modelem → vybavení p95 25 / 44 ms na 10K uzlech, předehřívání není potřeba
+- ⚠ akceptace: cíle docs/06 kap. 10 splněné kromě „pomoci na krok“ (test 142 % / cíl 150 %);
+  NCM proti jen vektorovému RAG na testu nerozhodně (správně 94 % × 89 %, škodlivost 0 % × 0 %,
+  nic průkazně) – výhoda jen u změn v čase. Čeká na rozhodnutí uživatele.
+- ⏳ další: uživatelský model (profil), KB: reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)
 

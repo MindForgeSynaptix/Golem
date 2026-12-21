@@ -344,6 +344,7 @@ impl SqliteMemory {
         .ok_or("vzpomínka neexistuje nebo už není aktivní")?;
         let kind = MemoryKind::parse(&r.get::<String, _>(0)).unwrap_or(MemoryKind::Semantic);
         let mut m = NewMemory::new(kind, r.get::<String, _>(1), content.clone());
+        m.summary = r.get(2);
         m.tags = serde_json::from_str(&r.get::<String, _>(3)).unwrap_or_default();
         m.importance = r.get::<f64, _>(4) as f32;
         m.confidence = (r.get::<f64, _>(5) as f32).max(0.9);
@@ -355,7 +356,9 @@ impl SqliteMemory {
             .fetch_all(&self.pool)
             .await?;
         m.provenance = json!({"author": "user", "revised_from": id});
-        let vec = self.embed_document(&content).await;
+        let vec = self
+            .embed_document(&crate::store::embed_text(&content, m.summary.as_deref()))
+            .await;
         let new = self.insert_node(m, vec).await?;
         // hrany staré verze (kromě nahrazení) převezme nová
         let ts = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);

@@ -512,7 +512,7 @@ fn ms(t: Instant) -> f64 {
 }
 
 /// `global` vidí každý; jinak musí být scope uzlu v povolených (prázdné = všechny).
-fn scope_allowed(n: &NodeRow, scopes: &[String]) -> bool {
+pub(crate) fn scope_allowed(n: &NodeRow, scopes: &[String]) -> bool {
     scopes.is_empty() || n.scope == "global" || scopes.iter().any(|s| s == &n.scope)
 }
 

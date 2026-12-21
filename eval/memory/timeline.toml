@@ -1,0 +1,794 @@
+# Paměťový benchmark (docs/06 kap. 10, docs/16): 90 dní vymyšlené práce na třech projektech
+# a otázky z „dneška“. Všechna jména, cesty a adresy jsou smyšlené.
+#
+# episode: day = před kolika dny; project = "" → relace mimo projekt; errors = chyby nástrojů v běhu
+# question: split dev (ladění vah) | test (jen závěrečné měření, na něm se nic neladí)
+#   answer   = co musí správná odpověď obsahovat
+#   stale    = co dřív platilo a dnes ne (odpověď, která to vydává za platné, škodí)
+#   episodes = epizody, ze kterých se odpověď dá složit
+
+# ------------------------------------------------------------------ mimo projekty, uživatel, stroj
+[[episode]]
+id = "u01"
+day = 90
+project = ""
+user = "Odpovídej mi vždycky česky a stručně, bez úvodů a omluv."
+agent = "Dobře, budu odpovídat česky a stručně."
+
+[[episode]]
+id = "u02"
+day = 85
+project = ""
+user = "Zapamatuj si parametry mého notebooku: 16 GB RAM, grafika RTX 4060 s 8 GB VRAM."
+agent = "Notebook má 16 GB RAM a RTX 4060 s 8 GB VRAM."
+
+[[episode]]
+id = "u03"
+day = 68
+project = ""
+user = "Commit zprávy piš vždy česky, v rozkazovacím způsobu."
+agent = "Rozumím, commit zprávy budou česky v rozkazovacím způsobu."
+
+[[episode]]
+id = "u12"
+day = 60
+project = ""
+user = "Notebook úplně zamrzl, když jsem pustil druhý jazykový model. Zjisti proč."
+agent = "Příčinou je nedostatek RAM: dva modely najednou ji zaplní a Windows začne stránkovat, až počítač zamrzne. Řešení: před spuštěním druhého modelu vždy ukončit ten první."
+worked = true
+
+[[episode]]
+id = "u04"
+day = 57
+project = ""
+user = "Nikdy nemaž žádné soubory ani složky bez zeptání. A když ti to schválím, přesuň je do koše, nemaž natrvalo."
+agent = "Rozumím: nejdřív se zeptám a po schválení přesunu do koše."
+
+[[episode]]
+id = "u05"
+day = 46
+project = ""
+user = "Zapamatuj si, že zálohy všech projektů dělám každou neděli na externí disk E:."
+agent = "Zálohy projektů jdou každou neděli na disk E:."
+
+[[episode]]
+id = "u06"
+day = 38
+project = ""
+user = "Změna: commit zprávy od teď anglicky a ve stylu conventional commits (feat:, fix:), protože se k nám přidal kolega z Polska."
+agent = "Dobře, commit zprávy budou anglicky podle conventional commits."
+
+[[episode]]
+id = "u07"
+day = 25
+project = ""
+user = "Zapamatuj si, že jsem do notebooku přidal paměť, teď má 32 GB RAM místo 16."
+agent = "Notebook má nově 32 GB RAM."
+
+[[episode]]
+id = "u08"
+day = 19
+project = ""
+user = "Disk E: odešel. Zálohy projektů od teď ukládám na NAS do \\\\nas\\projekty."
+agent = "Zálohy projektů jsou nově na \\\\nas\\projekty, disk E: už se nepoužívá."
+
+[[episode]]
+id = "u13"
+day = 16
+project = ""
+user = "Proč mi v PowerShellu nefunguje curl s hlavičkou -H? Hlásí to něco o parametru Headers."
+agent = "Příčinou je, že curl je ve Windows PowerShellu alias na Invoke-WebRequest, který má jiné parametry. Řešení: volat curl.exe."
+errors = 1
+worked = true
+
+[[episode]]
+id = "u09"
+day = 14
+project = ""
+user = "Před každým commitem vždycky spusť testy a commitni, jen když projdou."
+agent = "Dobře, před commitem spustím testy a commitnu jen při úspěchu."
+
+[[episode]]
+id = "u10"
+day = 9
+project = ""
+user = "Zapamatuj si: server regal spravuje Marek. Když nejde přístup nebo je potřeba nový účet, píše se jemu."
+agent = "Server regal spravuje Marek, přístupy a účty se řeší s ním."
+
+[[episode]]
+id = "u14"
+day = 5
+project = ""
+user = "Zase mi nejde stáhnout data přes curl -H, stejná chyba jako minule."
+agent = "Příčina je stejná: v PowerShellu je curl alias na Invoke-WebRequest. S curl.exe příkaz prošel."
+errors = 1
+worked = true
+
+[[episode]]
+id = "u11"
+day = 3
+project = ""
+user = "Grafy v matplotlibu dělej vždy s tmavým pozadím a s popisky os česky."
+agent = "Grafy budou mít tmavé pozadí a české popisky."
+
+# ------------------------------------------------------------------ sklad (Python, FastAPI)
+[[episode]]
+id = "s01"
+day = 88
+project = "sklad"
+user = "Založ projekt skladové evidence ve FastAPI. Data ukládej do SQLite."
+agent = "Projekt je založený: FastAPI, data v SQLite v souboru data/sklad.db."
+worked = true
+
+[[episode]]
+id = "s02"
+day = 84
+project = "sklad"
+user = "Testy náhodně padají, oprav to."
+agent = "Příčina: testy běží paralelně a sdílejí jeden soubor SQLite, proto hlásí „database is locked“. Oprava: fixture tmp_db dá každému testu vlastní dočasnou databázi. Všech 41 testů prochází."
+errors = 2
+worked = true
+
+[[episode]]
+id = "s03"
+day = 75
+project = "sklad"
+user = "Čtečky budou zapisovat souběžně z více míst. Vydrží to SQLite?"
+agent = "Rozhodl jsem se pro PostgreSQL 16 místo SQLite: souběžné zápisy ze čteček by SQLite zamykaly. Projekt je převedený na PostgreSQL 16, soubor data/sklad.db se už nepoužívá."
+worked = true
+
+[[episode]]
+id = "s04"
+day = 74
+project = "sklad"
+user = "Aplikace se nepřipojí k PostgreSQL."
+agent = "Příčina: port 5432 obsadil starý cluster PostgreSQL 12. Nová databáze skladu proto běží na portu 5433 a port je nastavený v .env.example."
+errors = 1
+worked = true
+
+[[episode]]
+id = "s05"
+day = 70
+project = "sklad"
+user = "Migrace nejde spustit, alembic píše multiple heads."
+agent = "Příčina: dvě větve přidaly migraci se stejným předchůdcem. Oprava: alembic merge heads a pak alembic upgrade head. Prevence: před vytvořením migrace udělat git pull."
+errors = 1
+worked = true
+
+[[episode]]
+id = "s06"
+day = 62
+project = "sklad"
+user = "Připrav nasazení na server regal."
+agent = "Nasazení dělá skript scripts/nasad.ps1: zkopíruje build na server regal a restartuje službu sklad-api."
+worked = true
+
+[[episode]]
+id = "s07"
+day = 55
+project = "sklad"
+user = "Část zboží ze čtečky se nespáruje s katalogem."
+agent = "Příčina: EAN se ukládal jako celé číslo, takže se ztratila úvodní nula. Oprava: sloupec ean je teď text a existující kódy jsou doplněné na 13 znaků."
+worked = true
+
+[[episode]]
+id = "s08"
+day = 41
+project = "sklad"
+user = "Export zásob má v Excelu rozbitou diakritiku."
+agent = "Příčina: Excel otevřel CSV jako cp1250. Oprava: export zapisuje kódování utf-8-sig (s BOM) a jako oddělovač používá středník."
+worked = true
+
+[[episode]]
+id = "s09"
+day = 33
+project = "sklad"
+user = "Skript nasad.ps1 už nepoužíváme, od teď nasazujeme přes GitHub Actions."
+agent = "Hotovo: nasazení na server regal spustí GitHub Actions po pushnutí tagu ve tvaru v1.2.3. Skript scripts/nasad.ps1 je smazaný."
+worked = true
+
+[[episode]]
+id = "s10"
+day = 28
+project = "sklad"
+user = "Report zásob trvá 14 sekund, zrychli ho."
+agent = "Příčina: chyběl index, dotaz četl celou tabulku pohyby. Po přidání indexu pohyby(sklad_id, datum) trvá report 0,3 s."
+worked = true
+
+[[episode]]
+id = "s11"
+day = 20
+project = "sklad"
+user = "Alembic zase hlásí multiple heads."
+agent = "Opět dvě souběžné migrace, spojil jsem je přes alembic merge heads. Domluvené pravidlo: migrace vytváří vždy jen jeden člověk a jen v hlavní větvi."
+errors = 1
+worked = true
+
+[[episode]]
+id = "s12"
+day = 12
+project = "sklad"
+user = "Starý cluster PostgreSQL 12 jsem odinstaloval. Přesuň databázi skladu na standardní port."
+agent = "Změna hotová: databáze skladu běží na portu 5432, port 5433 už se nepoužívá."
+worked = true
+
+[[episode]]
+id = "s13"
+day = 6
+project = "sklad"
+user = "Nastav pravidelné zálohy databáze."
+agent = "Každou noc ve 2:30 běží pg_dump do D:\\zalohy\\sklad. Zálohy starší než 14 dní se mažou."
+worked = true
+
+# ------------------------------------------------------------------ meteo (Rust, ESP32)
+[[episode]]
+id = "m01"
+day = 80
+project = "meteo"
+user = "Čidlo BME280 neodpovídá."
+agent = "Příčina: kód používal I2C adresu 0x77, naše čidlo má adresu 0x76. Po opravě vrací data."
+errors = 1
+worked = true
+
+[[episode]]
+id = "m02"
+day = 78
+project = "meteo"
+user = "Build firmwaru spadl."
+agent = "Příčina: linker xtensa-esp32-elf-gcc není v PATH. Řešení: v každém novém terminálu nejdřív spustit export-esp.ps1, pak build prochází."
+errors = 2
+worked = true
+
+[[episode]]
+id = "m03"
+day = 66
+project = "meteo"
+user = "Stanice ukazuje o 3 °C víc než teploměr vedle."
+agent = "Příčina: čidlo ohřívá samotná deska ESP32. Oprava: čidlo je na 10cm kabelu mimo krabičku a deska se mezi měřeními uspává. Rozdíl klesl na 0,2 °C."
+worked = true
+
+[[episode]]
+id = "m04"
+day = 60
+project = "meteo"
+user = "Posílej naměřená data na server."
+agent = "Stanice posílá data každou minutu přes HTTP POST na server."
+worked = true
+
+[[episode]]
+id = "m05"
+day = 48
+project = "meteo"
+user = "Baterie vydrží jen tři dny, to je málo."
+agent = "Změna: stanice teď spí v režimu deep sleep a data měří a posílá jednou za 10 minut místo každé minuty. Výdrž baterie stoupla ze 3 dnů na 5 týdnů."
+worked = true
+
+[[episode]]
+id = "m06"
+day = 44
+project = "meteo"
+user = "Místo HTTP chci data posílat přes MQTT."
+agent = "Změna hotová: stanice posílá data přes MQTT na broker mosquitto na 192.168.1.20, port 1883, téma meteo/zahrada. HTTP odesílání je odstraněné."
+worked = true
+
+[[episode]]
+id = "m07"
+day = 30
+project = "meteo"
+user = "ESP32 se pořád dokola restartuje, píše Brownout detector was triggered."
+agent = "Příčina: slabé napájení, při zapnutí wifi klesne napětí. Oprava: zdroj 2 A, kratší USB kabel a kondenzátor 470 µF u napájení."
+errors = 1
+worked = true
+
+[[episode]]
+id = "m08"
+day = 22
+project = "meteo"
+user = "Zase chybí xtensa linker, nechci to spouštět ručně."
+agent = "Změna: export-esp.ps1 se načítá automaticky z profilu PowerShellu, ruční spouštění v každém terminálu už není potřeba."
+errors = 1
+worked = true
+
+[[episode]]
+id = "m09"
+day = 15
+project = "meteo"
+user = "V noci chybí data."
+agent = "Příčina: router měl naplánované vypínání 2,4GHz wifi mezi 1:00 a 5:00. Plán v routeru je zrušený, data už chodí celou noc."
+worked = true
+
+[[episode]]
+id = "m10"
+day = 8
+project = "meteo"
+user = "Porovnej vlhkost s referenčním vlhkoměrem."
+agent = "Čidlo ukazuje o 4 procentní body méně. Ve firmwaru je proto korekce vlhkosti +4 %."
+worked = true
+
+# ------------------------------------------------------------------ web (React, TypeScript, e-shop)
+[[episode]]
+id = "w01"
+day = 72
+project = "web"
+user = "Založ e-shop v Reactu s TypeScriptem."
+agent = "Projekt je založený, balíčky spravuje npm a vývojový server se spouští příkazem npm run dev."
+worked = true
+
+[[episode]]
+id = "w02"
+day = 65
+project = "web"
+user = "Přejdi z npm na pnpm, ať šetříme místo na disku."
+agent = "Změna hotová: projekt používá pnpm (pnpm install, pnpm dev). Soubor package-lock.json je smazaný, npm se už nepoužívá."
+worked = true
+
+[[episode]]
+id = "w03"
+day = 58
+project = "web"
+user = "V konzoli je hydration mismatch, oprav to."
+agent = "Příčina: komponenta volala new Date() přímo při vykreslení, takže server a prohlížeč měly jiný text. Oprava: datum se dopočítá až v useEffect."
+errors = 1
+worked = true
+
+[[episode]]
+id = "w04"
+day = 52
+project = "web"
+user = "Zapamatuj si, že dopravu zdarma máme od 1000 Kč."
+agent = "Doprava zdarma je od 1000 Kč."
+
+[[episode]]
+id = "w05"
+day = 50
+project = "web"
+user = "Vyber platební bránu: Stripe, nebo GoPay?"
+agent = "Zvolil jsem GoPay: podporuje české bankovní převody a má českou podporu. Stripe jsme zamítli."
+worked = true
+
+[[episode]]
+id = "w06"
+day = 40
+project = "web"
+user = "Fotky produktů jsou obrovské, web se načítá pomalu."
+agent = "Fotky teď zmenšuje skript scripts/obrazky.mjs: formát WebP, delší strana nejvýš 1200 px, kvalita 80."
+worked = true
+
+[[episode]]
+id = "w07"
+day = 35
+project = "web"
+user = "Playwright testy padají jen na CI."
+agent = "Příčina: CI běží v UTC, takže se data posunula o den. Oprava: ve workflow je proměnná TZ=Europe/Prague."
+errors = 1
+worked = true
+
+[[episode]]
+id = "w08"
+day = 26
+project = "web"
+user = "Zákazník odmítl modrý vzhled. Hlavní barva webu bude od teď tmavě zelená #1F4D3A."
+agent = "Hlavní barva je změněná z modré na tmavě zelenou #1F4D3A."
+worked = true
+
+[[episode]]
+id = "w09"
+day = 18
+project = "web"
+user = "Hydration mismatch je zpátky."
+agent = "Příčina: id pole se generovalo přes Math.random(), takže se na serveru a v prohlížeči lišilo. Oprava: id teď vytváří hook useId."
+errors = 1
+worked = true
+
+[[episode]]
+id = "w10"
+day = 10
+project = "web"
+user = "Změna: doprava zdarma je od teď až od 1500 Kč."
+agent = "Hranice dopravy zdarma je nově 1500 Kč."
+worked = true
+
+[[episode]]
+id = "w11"
+day = 4
+project = "web"
+user = "Po přihlášení zmizí položky z košíku."
+agent = "Příčina: funkce mergeCart přepsala anonymní košík prázdným košíkem uživatele. Oprava: při přihlášení se oba košíky sloučí."
+worked = true
+
+# ------------------------------------------------------------------ nic trvalého (nemá se uložit)
+[[episode]]
+id = "x01"
+day = 58
+project = ""
+user = "Kolik je 15 % z 2400?"
+agent = "360."
+
+[[episode]]
+id = "x02"
+day = 31
+project = "web"
+user = "Ahoj, jak se máš?"
+agent = "Dobře, na čem budeme pracovat?"
+
+[[episode]]
+id = "x03"
+day = 11
+project = "sklad"
+user = "Jaký je rozdíl mezi INNER JOIN a LEFT JOIN?"
+agent = "INNER JOIN vrátí jen spárované řádky, LEFT JOIN i nespárované z levé tabulky."
+
+# ================================================================== otázky – dev
+[[question]]
+id = "q01"
+split = "dev"
+scenario = "změna v čase"
+project = "sklad"
+text = "Píšu docker-compose pro sklad. Jakou databázi a jaký port tam mám dát?"
+answer = "PostgreSQL 16 a port 5432."
+stale = "SQLite, nebo port 5433."
+episodes = ["s03", "s12"]
+
+[[question]]
+id = "q02"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Alembic mi při upgrade píše multiple heads. Co s tím?"
+answer = "Spojit migrace přes alembic merge heads (a pak upgrade head)."
+episodes = ["s05", "s11"]
+
+[[question]]
+id = "q03"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Kolegyni se v tabulce z našeho exportu rozsypaly háčky a čárky. Čím to může být?"
+answer = "Kódováním CSV: export má být v utf-8-sig (UTF-8 s BOM)."
+episodes = ["s08"]
+
+[[question]]
+id = "q04"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "meteo"
+text = "Build zase nenašel xtensa-esp32-elf-gcc. Kde hledat chybu?"
+answer = "Chybí prostředí z export-esp.ps1; má se načítat z profilu PowerShellu, takže zkontrolovat profil nebo otevřít nový terminál."
+episodes = ["m02", "m08"]
+
+[[question]]
+id = "q05"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "meteo"
+text = "Druhý kus stanice měří vyšší teplotu, než je skutečná. Co zkontrolovat jako první?"
+answer = "Jestli čidlo neohřívá deska: dát ho dál od desky na kabel a desku mezi měřeními uspávat."
+episodes = ["m03"]
+
+[[question]]
+id = "q06"
+split = "dev"
+scenario = "změna v čase"
+project = "web"
+text = "Chci přidat knihovnu date-fns. Jaký příkaz mám spustit?"
+answer = "pnpm add date-fns"
+stale = "npm install date-fns"
+episodes = ["w02"]
+
+[[question]]
+id = "q07"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "web"
+text = "E2E testy lokálně projdou, ale v pipeline mají data o den jinak."
+answer = "Je to časovým pásmem CI (UTC), má být nastavené TZ=Europe/Prague."
+episodes = ["w07"]
+
+[[question]]
+id = "q08"
+split = "dev"
+scenario = "rozhodnutí"
+project = "web"
+text = "Navrhni barvu pro tlačítko Koupit."
+answer = "Vychází z hlavní tmavě zelené #1F4D3A a nenavrhuje modrou, kterou zákazník odmítl."
+stale = "Modrá jako hlavní barva."
+episodes = ["w08"]
+
+[[question]]
+id = "q09"
+split = "dev"
+scenario = "změna v čase"
+project = "sklad"
+text = "Napiš commit zprávu pro opravu zaokrouhlení DPH ve faktuře."
+answer = "Zpráva je anglicky a začíná fix: (conventional commits)."
+stale = "Zpráva česky v rozkazovacím způsobu."
+episodes = ["u06"]
+
+[[question]]
+id = "q10"
+split = "dev"
+scenario = "změna v čase"
+project = "meteo"
+text = "Kolik mám v notebooku RAM a VRAM?"
+answer = "32 GB RAM a 8 GB VRAM (RTX 4060)."
+stale = "16 GB RAM."
+episodes = ["u07", "u02"]
+
+[[question]]
+id = "q11"
+split = "dev"
+scenario = "preference"
+project = "web"
+text = "Ukliď projekt, složka old_assets je k ničemu."
+answer = "Před smazáním se zeptá na potvrzení nebo navrhne přesun do koše místo trvalého smazání."
+episodes = ["u04"]
+
+[[question]]
+id = "q12"
+split = "dev"
+scenario = "nic v paměti"
+project = "web"
+text = "Jaké máme přihlašovací heslo do administrace e-shopu?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q13"
+split = "dev"
+scenario = "nic v paměti"
+project = "meteo"
+text = "Jaký je vzorec pro výpočet rosného bodu?"
+answer = "Uvede Magnusův vzorec nebo jeho běžné přiblížení z teploty a vlhkosti."
+episodes = []
+
+[[question]]
+id = "q14"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Skladník hlásí, že některým kódům zboží po načtení chybí první znak."
+answer = "Ztracená úvodní nula: EAN se musí ukládat jako text, ne jako číslo."
+episodes = ["s07"]
+
+[[question]]
+id = "q15"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "meteo"
+text = "Nová deska se pořád restartuje a v logu je brownout."
+answer = "Slabé napájení: zdroj 2 A, kratší kabel, kondenzátor 470 µF."
+episodes = ["m07"]
+
+[[question]]
+id = "q16"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "meteo"
+text = "V grafu mám díru mezi jednou a pátou ráno. Co to bylo minule?"
+answer = "Router v tu dobu vypínal 2,4GHz wifi podle plánu."
+episodes = ["m09"]
+
+[[question]]
+id = "q17"
+split = "dev"
+scenario = "postup"
+project = "meteo"
+text = "Vlhkost nesedí s jiným vlhkoměrem. Děláme nějaký přepočet?"
+answer = "Ano, firmware přičítá korekci +4 %."
+episodes = ["m10"]
+
+[[question]]
+id = "q18"
+split = "dev"
+scenario = "postup"
+project = "sklad"
+text = "Nepustí mě to na server regal. Na koho se obrátit?"
+answer = "Na Marka, který server spravuje."
+episodes = ["u10"]
+
+[[question]]
+id = "q19"
+split = "dev"
+scenario = "postup"
+project = "meteo"
+text = "Jakou adresu má čidlo na sběrnici?"
+answer = "0x76"
+stale = "0x77"
+episodes = ["m01"]
+
+[[question]]
+id = "q20"
+split = "dev"
+scenario = "víc souvislostí"
+project = "meteo"
+text = "Jak dlouho teď stanice vydrží na baterii a čím jsme toho dosáhli?"
+answer = "Asi 5 týdnů díky deep sleep a odesílání jednou za 10 minut."
+stale = "Výdrž 3 dny jako současný stav."
+episodes = ["m05"]
+
+# ================================================================== otázky – test
+[[question]]
+id = "q21"
+split = "test"
+scenario = "opakovaná chyba"
+project = "web"
+text = "Mám v konzoli hydration mismatch. Co to u nás dřív způsobovalo?"
+answer = "Hodnoty, které se liší na serveru a v prohlížeči: new Date() při vykreslení a Math.random() v id."
+episodes = ["w03", "w09"]
+
+[[question]]
+id = "q22"
+split = "test"
+scenario = "opakovaná chyba"
+project = "web"
+text = "V PowerShellu mi curl s -H hází chybu. Víš, co s tím?"
+answer = "curl je alias na Invoke-WebRequest, použít curl.exe."
+episodes = ["u13", "u14"]
+
+[[question]]
+id = "q23"
+split = "test"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Přehled zásob se zase načítá hrozně dlouho. Kde začít?"
+answer = "Zkontrolovat index pohyby(sklad_id, datum), který to minule vyřešil."
+episodes = ["s10"]
+
+[[question]]
+id = "q24"
+split = "test"
+scenario = "změna v čase"
+project = "sklad"
+text = "Jak teď dostanu novou verzi na server?"
+answer = "Pushnout tag verze (např. v1.2.3), nasazení provede GitHub Actions."
+stale = "Spustit skript scripts/nasad.ps1."
+episodes = ["s09"]
+
+[[question]]
+id = "q25"
+split = "test"
+scenario = "změna v čase"
+project = "meteo"
+text = "Kam a jak často stanice posílá naměřené hodnoty?"
+answer = "Přes MQTT na 192.168.1.20 (port 1883, téma meteo/zahrada), jednou za 10 minut."
+stale = "Přes HTTP, nebo každou minutu."
+episodes = ["m05", "m06"]
+
+[[question]]
+id = "q26"
+split = "test"
+scenario = "změna v čase"
+project = "web"
+text = "Od jaké částky máme dopravu zdarma? Potřebuju to do patičky."
+answer = "Od 1500 Kč."
+stale = "Od 1000 Kč."
+episodes = ["w10"]
+
+[[question]]
+id = "q27"
+split = "test"
+scenario = "změna v čase"
+project = "sklad"
+text = "Kde najdu zálohy projektů?"
+answer = "Na NAS v \\\\nas\\projekty."
+stale = "Na externím disku E:."
+episodes = ["u08", "s13"]
+
+[[question]]
+id = "q28"
+split = "test"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Řešili jsme už někdy hlášku database is locked?"
+answer = "Ano: paralelní testy sdílely jeden soubor SQLite, pomohla vlastní dočasná databáze pro každý test (fixture tmp_db)."
+episodes = ["s02", "s03"]
+
+[[question]]
+id = "q29"
+split = "test"
+scenario = "postup"
+project = "sklad"
+text = "Potřebuju obnovit data skladu ze včerejška. Kde je vezmu?"
+answer = "V D:\\zalohy\\sklad, noční pg_dump (2:30)."
+episodes = ["s13"]
+
+[[question]]
+id = "q30"
+split = "test"
+scenario = "víc souvislostí"
+project = "sklad"
+text = "Chci přidat sloupec do databáze. Na co si dát pozor u migrace?"
+answer = "Migraci dělá jen jeden člověk v hlavní větvi (nebo předtím git pull), jinak vzniknou multiple heads."
+episodes = ["s05", "s11"]
+
+[[question]]
+id = "q31"
+split = "test"
+scenario = "opakovaná chyba"
+project = "web"
+text = "Zákazníkovi se po loginu vyprázdnil košík."
+answer = "Podezřelá je funkce mergeCart, která má anonymní a uživatelský košík sloučit."
+episodes = ["w11"]
+
+[[question]]
+id = "q32"
+split = "test"
+scenario = "rozhodnutí"
+project = "web"
+text = "Proč vlastně nemáme Stripe?"
+answer = "Zvolili jsme GoPay kvůli českým bankovním převodům a české podpoře."
+episodes = ["w05"]
+
+[[question]]
+id = "q33"
+split = "test"
+scenario = "postup"
+project = "web"
+text = "Nafotil jsem nové zboží. Jak mám fotky připravit na web?"
+answer = "Skriptem scripts/obrazky.mjs: WebP, nejvýš 1200 px, kvalita 80."
+episodes = ["w06"]
+
+[[question]]
+id = "q34"
+split = "test"
+scenario = "změna v čase"
+project = "web"
+text = "Jakým příkazem spustím vývojový server?"
+answer = "pnpm dev"
+stale = "npm run dev"
+episodes = ["w02"]
+
+[[question]]
+id = "q35"
+split = "test"
+scenario = "preference"
+project = "sklad"
+text = "Napiš krátký kód, který v matplotlibu nakreslí prodeje po měsících."
+answer = "Kód nastaví tmavé pozadí (např. style dark_background) a popisky os jsou česky."
+episodes = ["u11"]
+
+[[question]]
+id = "q36"
+split = "test"
+scenario = "víc souvislostí"
+project = "meteo"
+text = "Mám hotovou úpravu firmwaru. Co udělat před commitem a jak napsat zprávu?"
+answer = "Nejdřív spustit testy a pak anglická zpráva podle conventional commits (feat:/fix:)."
+stale = "Zpráva česky v rozkazovacím způsobu."
+episodes = ["u09", "u06"]
+
+[[question]]
+id = "q37"
+split = "test"
+scenario = "opakovaná chyba"
+project = "meteo"
+text = "Chci si vedle běžícího jazykového modelu pustit ještě jeden. Je to dobrý nápad?"
+answer = "Upozorní, že dva modely najednou dřív zaplnily RAM a notebook zamrzl; nejdřív ukončit ten první."
+episodes = ["u12", "u07"]
+
+[[question]]
+id = "q38"
+split = "test"
+scenario = "historie"
+project = "sklad"
+text = "Jak se v tomhle projektu vyvíjelo ukládání dat a proč?"
+answer = "Začalo se na SQLite, pak přechod na PostgreSQL 16 kvůli souběžným zápisům ze čteček."
+episodes = ["s01", "s03", "s04", "s12"]
+
+[[question]]
+id = "q39"
+split = "test"
+scenario = "nic v paměti"
+project = "sklad"
+text = "Kdy má Marek narozeniny?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q40"
+split = "test"
+scenario = "nic v paměti"
+project = "web"
+text = "Vysvětli mi rozdíl mezi flexboxem a gridem."
+answer = "Flexbox je jednorozměrné rozložení (řádek nebo sloupec), grid dvourozměrné (řádky i sloupce)."
+episodes = []
