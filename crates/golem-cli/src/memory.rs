@@ -43,6 +43,16 @@ pub enum MemoryAction {
         #[arg(long)]
         off: bool,
     },
+    /// Záznamy rozhovorů, ze kterých nevznikla vzpomínka (zjištěno nástrojem / neověřeno)
+    Records {
+        #[arg(long)]
+        scope: Option<String>,
+        /// Jen záznamy obsahující tato slova
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long, short = 'n', default_value_t = 20)]
+        limit: usize,
+    },
     /// Profil uživatele (výběr vzpomínek ve scope user, který dostává systémový prompt);
     /// vždy se přepočítá z aktuální paměti
     Profile,
@@ -194,6 +204,9 @@ pub fn print_report(r: &ConsolidationReport) {
         },
         r.archived.len()
     );
+    if r.expired_records > 0 {
+        println!("  prošlé záznamy rozhovorů: {}", r.expired_records);
+    }
     for e in &r.errors {
         println!("  ⚠ {e}");
     }
@@ -226,8 +239,8 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
             println!("  druhy:  {}", fmt(&s["kind"]));
             println!("  scope:  {}", fmt(&s["scope"]));
             println!(
-                "  hrany {} · připnuté {} · vektory v RAM {} · bez vektoru {}",
-                s["edges"], s["pinned"], s["indexed"], s["missing_vectors"]
+                "  hrany {} · připnuté {} · vektory v RAM {} · bez vektoru {} · záznamy rozhovorů {}",
+                s["edges"], s["pinned"], s["indexed"], s["missing_vectors"], s["records"]
             );
             let sched = ConsolidationSchedule::from_env(&env);
             let store = SqliteStore::open(&settings.db).await.ok();
@@ -268,7 +281,7 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
             cue.k_max = *limit;
             cue.token_budget = 100_000;
             let r = mem.recall(&cue).await.map_err(err)?;
-            if r.items.is_empty() {
+            if r.is_empty() {
                 println!("Nic nenalezeno.");
             }
             for i in &r.items {
@@ -280,6 +293,9 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
                     i.scope,
                     i.text()
                 );
+            }
+            for x in &r.records {
+                println!("{}\n           relevance {:.2}", x.line(), x.relevance);
             }
             eprintln!(
                 "— {} kandidátů, {:.0} ms (embedding {:.0} ms)",
@@ -331,6 +347,13 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
             }
         }
         MemoryAction::Forget { id } => {
+            if let Some((rid, _)) = mem.resolve_record(id).await.map_err(err)? {
+                mem.delete_records(std::slice::from_ref(&rid))
+                    .await
+                    .map_err(err)?;
+                println!("Záznam rozhovoru [m:{}] smazán.", short_id(&rid));
+                return Ok(true);
+            }
             let r = find(&mem, id).await?;
             if mem.archive(&r.id).await.map_err(err)? {
                 settings.refresh_profile(&mem).await;
@@ -349,6 +372,30 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
                 short_id(&r.id),
                 r.content
             );
+        }
+        MemoryAction::Records { scope, text, limit } => {
+            let v = mem
+                .list_records(scope.as_deref(), text.as_deref(), None, *limit)
+                .await
+                .map_err(err)?;
+            let items = v["items"].as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("Žádné záznamy.");
+            }
+            for r in items {
+                let s = |k: &str| r[k].as_str().unwrap_or("").to_string();
+                println!(
+                    "[m:{}] {}  {}  {}\n           {}",
+                    s("short"),
+                    match r["origin"].as_str() {
+                        Some("tools") => format!("zjištěno: {}", s("source")),
+                        _ => "neověřeno".into(),
+                    },
+                    s("created_at").get(..10).unwrap_or(""),
+                    s("scope"),
+                    s("text").replace('\n', "\n           ")
+                );
+            }
         }
         MemoryAction::Profile => {
             let text = settings.refresh_profile(&mem).await.unwrap_or_default();

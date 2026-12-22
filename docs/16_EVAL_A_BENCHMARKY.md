@@ -117,8 +117,8 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
 - Výsledek akceptace: [F2-akceptace](../eval/reports/F2-akceptace.md).
 
 **Paměťový benchmark (F3 blok 6, 21. 12. 2026; rozšířený v blocích 7 a 8):** `golem memory bench
-[--split dev|test|all] [--arms ncm,ncm-p,rag,ncm-vec,none] [--noise 1000] [--set mmr_lambda=0.9 …]
-[--no-answers] [--gold] [--only q01,q02] [--timeline timeline|timeline-test] [-v] [--out f.json]`.
+[--split dev|test|all] [--arms ncm,ncm-p,ncm-r0,rag,ncm-vec,none] [--noise 1000] [--set mmr_lambda=0.9 …]
+[--no-answers] [--gold] [--only q01,q02] [--timeline timeline|timeline-test|timeline-records] [-v] [--out f.json]`.
 - Data: `eval/memory/timeline.toml` – 143 epizod (co uživatel řekl, co agent udělal) z 90 dní na osmi
   projektech a 139 otázek (45 dev, 94 test) se správnou odpovědí a s tím, co dřív platilo a dnes ne.
   Scénáře: opakovaná chyba, změna v čase, postup, fakt, rozhodnutí, preference, víc souvislostí,
@@ -137,6 +137,9 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
   `--timeline timeline-test --split test`. Kdo se podle ní rozhodne něco změnit, potřebuje pak novou.
   **Spotřebovaná v bloku 8:** její chyby už se rozebraly a dvě se podle nich opravily, příští závěrečné
   měření proto potřebuje novou osu.
+- **Záznamy rozhovorů (blok 9)** mají vlastní osu `eval/memory/timeline-records.toml`: 38 epizod a 39 otázek,
+  epizody nesou i volání nástroje a jeho výstup. Projekty `kuchyn` a `posta` jsou na ladění (dev), `garaz`
+  a `kurzy` na závěrečné měření (test; blokem 9 spotřebované). Varianta `ncm-r0` = NCM bez záznamů, ukazuje jejich čistý přínos.
 - `--gold` měří vybavení bez modelu za pár sekund: vzpomínka je správná, když vznikla z epizody uvedené
   u otázky. Slouží k ladění vah a brány (zásah, vloženo, prázdný blok), judge ho nenahrazuje.
 

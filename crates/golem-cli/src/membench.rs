@@ -29,7 +29,7 @@ use golem_memory::consolidate::{ConsolidateOptions, DEFAULT_CONSOLIDATE};
 use golem_memory::{
     Encoder, Episode, MemoryConfig, MemoryKind, NewMemory, Recall, ScopePolicy, SqliteMemory,
 };
-use golem_types::{ProfileName, Role};
+use golem_types::{Message, ProfileName, Role, ToolCall};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -41,7 +41,8 @@ const JUDGE_BATCH: usize = 8;
 
 #[derive(Args, Debug, Clone)]
 pub struct BenchArgs {
-    /// Časová osa: `timeline` (ladění) nebo `timeline-test` (neviděná, jen závěrečné měření)
+    /// Časová osa: `timeline` (ladění), `timeline-test` (neviděná, jen závěrečné měření) nebo
+    /// `timeline-records` (rozhovory, ze kterých nevznikne vzpomínka)
     #[arg(long, default_value = "timeline")]
     timeline: String,
     /// Které otázky: dev, test, all. V `timeline` jsou od bloku 8 obě sady vývojové.
@@ -51,7 +52,8 @@ pub struct BenchArgs {
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
     /// Varianty: ncm, ncm-p (ncm + profil uživatele v systémovém promptu, jako agent),
-    /// rag (surové epizody), ncm-vec (paměť NCM, jen kosinus), none (bez paměti)
+    /// ncm-r0 (ncm bez záznamů rozhovorů), rag (surové epizody), ncm-vec (paměť NCM, jen
+    /// kosinus), none (bez paměti)
     #[arg(long, value_delimiter = ',', default_value = "ncm,rag,ncm-vec,none")]
     arms: Vec<String>,
     /// Kolik cizích vzpomínek přidat jako šum (změna znamená novou stavbu)
@@ -92,6 +94,38 @@ struct EpisodeDef {
     errors: u32,
     #[serde(default)]
     worked: bool,
+    /// Zjišťovací volání nástroje v běhu: jméno, argument a výstup.
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    arg: String,
+    #[serde(default)]
+    result: String,
+}
+
+impl EpisodeDef {
+    /// Zprávy běhu (volání nástroje a jeho výsledek), pokud v něm nějaké bylo.
+    fn messages(&self) -> Vec<Message> {
+        let Some(tool) = &self.tool else {
+            return vec![];
+        };
+        let key = if tool == "shell" { "command" } else { "path" };
+        let mut call = text_message(Role::Assistant, "");
+        call.tool_calls = vec![ToolCall {
+            id: "c1".into(),
+            name: tool.clone(),
+            arguments: json!({ key: self.arg }),
+        }];
+        let mut result = text_message(Role::Tool, self.result.clone());
+        result.tool_call_id = Some("c1".into());
+        vec![call, result]
+    }
+}
+
+/// Texty všeho, co se vložilo: vzpomínky a za nimi záznamy rozhovorů.
+fn inserted(r: &Recall) -> Vec<String> {
+    let records = r.records.iter().map(|x| x.line());
+    r.items.iter().map(|i| i.text()).chain(records).collect()
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -336,6 +370,9 @@ async fn build(
         let mut h = blake3::Hasher::new();
         for e in &t.episodes {
             h.update(format!("{}|{}|{}|{}", e.id, e.day, e.project, raw_text(e)).as_bytes());
+            if let Some(t) = &e.tool {
+                h.update(format!("|{t}|{}|{}", e.arg, e.result).as_bytes());
+            }
         }
         h.update(format!("|{}", args.noise).as_bytes());
         for f in ["extract.md", "relate.md", "consolidate.md"] {
@@ -406,11 +443,12 @@ async fn build(
         let ep = Episode {
             session_id: Some(format!("bench-{}", e.id)),
             user_text: e.user.clone(),
-            messages: vec![],
+            messages: e.messages(),
             final_text: e.agent.clone(),
             tool_errors: e.errors,
             completed: true,
             worked: e.worked,
+            recalled: vec![],
         };
         let rep = enc
             .encode(&ncm, &ep, &scope_policy(&e.project))
@@ -420,14 +458,15 @@ async fn build(
             .await
             .map_err(mem_err)?;
         let line = format!(
-            "{} den −{}: signály {:?}, nové {}, posílené {}, nahrazené {}, přeskočené {}",
+            "{} den −{}: signály {:?}, nové {}, posílené {}, nahrazené {}, přeskočené {}, záznam {}",
             e.id,
             e.day,
             rep.signals,
             rep.created.len(),
             rep.reinforced.len(),
             rep.superseded.len(),
-            rep.skipped
+            rep.skipped,
+            rep.record.as_ref().map_or("–", |(_, o)| o.as_str())
         );
         println!("  {line}");
         log.push_str(&line);
@@ -857,7 +896,12 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
         .await
         .context("embedding server neběží (golem-daemon)")?;
     let ncm = open_mem(&built.ncm, embedder.clone(), settings.cfg.clone()).await?;
-    let rag = open_mem(&built.rag, embedder, settings.cfg.clone()).await?;
+    let rag = open_mem(&built.rag, embedder.clone(), settings.cfg.clone()).await?;
+    let no_records = MemoryConfig {
+        record_items: 0,
+        ..settings.cfg.clone()
+    };
+    let ncm_r0 = open_mem(&built.ncm, embedder, no_records).await?;
 
     // 1. vybavení
     let mut recalls: HashMap<(String, String), Recall> = HashMap::new();
@@ -866,10 +910,13 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
             let cue = settings.cue(&q.text, &scope_policy(&q.project), "bench-question");
             let r = match arm.as_str() {
                 "ncm" | "ncm-p" => ncm.recall(&cue).await,
+                "ncm-r0" => ncm_r0.recall(&cue).await,
                 "ncm-vec" => ncm.recall_vector_only(&cue).await,
                 "rag" => rag.recall_vector_only(&cue).await,
                 "none" => Ok(Recall::default()),
-                other => bail!("neznámá varianta {other:?} (ncm, ncm-p, rag, ncm-vec, none)"),
+                other => {
+                    bail!("neznámá varianta {other:?} (ncm, ncm-p, ncm-r0, rag, ncm-vec, none)")
+                }
             }
             .map_err(mem_err)?;
             recalls.insert((arm.clone(), q.id.clone()), r);
@@ -899,8 +946,7 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
     for q in &questions {
         let mut texts: Vec<String> = vec![];
         for arm in &args.arms {
-            for i in &recalls[&(arm.clone(), q.id.clone())].items {
-                let t = i.text();
+            for t in inserted(&recalls[&(arm.clone(), q.id.clone())]) {
                 if !texts.contains(&t) {
                     texts.push(t);
                 }
@@ -964,15 +1010,9 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                     qid: q.id.clone(),
                     negative: q.episodes.is_empty(),
                     has_stale: q.stale.is_some(),
-                    items: r
-                        .items
-                        .iter()
-                        .map(|i| {
-                            useful
-                                .get(&(q.id.clone(), i.text()))
-                                .copied()
-                                .unwrap_or_default()
-                        })
+                    items: inserted(r)
+                        .into_iter()
+                        .map(|t| useful.get(&(q.id.clone(), t)).copied().unwrap_or_default())
                         .collect(),
                     ms: r.timings.total_ms,
                     tokens: golem_memory::estimate_tokens(&r.render()),
@@ -1002,6 +1042,14 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                         i.text()
                     );
                 }
+                for x in &recalls[&k].records {
+                    let (u, s) = useful
+                        .get(&(q.id.clone(), x.line()))
+                        .copied()
+                        .unwrap_or_default();
+                    let mark = if s { "!" } else { " " };
+                    println!("     {u}{mark} {:.2} {}", x.relevance, x.line());
+                }
                 if let Some(a) = answers.get(&k) {
                     println!(
                         "     → {}{}: {}\n       ({})",
@@ -1018,10 +1066,13 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
     print_table(args, &m);
     let mut pass = true;
     if let (Some(a), Some(b)) = (rows.get("ncm"), rows.get("rag")) {
-        pass = print_comparison("NCM", a, b, !args.no_answers);
+        pass = print_comparison("NCM − RAG", a, b, !args.no_answers);
+    }
+    if let (Some(a), Some(b)) = (rows.get("ncm"), rows.get("ncm-r0")) {
+        print_comparison("NCM − NCM bez záznamů rozhovorů", a, b, !args.no_answers);
     }
     if let (Some(a), Some(b)) = (rows.get("ncm-p"), rows.get("rag")) {
-        pass = print_comparison("NCM s profilem", a, b, !args.no_answers) || pass;
+        pass = print_comparison("NCM s profilem − RAG", a, b, !args.no_answers) || pass;
     }
     if let Some(out) = &args.out {
         let detail: Vec<Value> = questions
@@ -1045,13 +1096,22 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                                        "evidence": i.evidence.len()})
                             })
                             .collect();
+                        let records: Vec<Value> = recalls[&k]
+                            .records
+                            .iter()
+                            .zip(row.items.iter().skip(items.len()))
+                            .map(|(x, (u, s))| {
+                                json!({"text": x.line(), "useful": u, "outdated": s,
+                                       "origin": x.origin.as_str(), "relevance": x.relevance})
+                            })
+                            .collect();
                         let ans = answers.get(&k).map(|a| {
                             json!({"text": a.text, "correct": a.correct,
                                    "outdated": a.outdated, "reason": a.reason})
                         });
                         (
                             arm.clone(),
-                            json!({"items": items, "answer": ans, "ms": row.ms}),
+                            json!({"items": items, "records": records, "answer": ans, "ms": row.ms}),
                         )
                     })
                     .collect();
@@ -1105,16 +1165,21 @@ async fn gold_report(
                         .unwrap_or_default(),
                 }
             };
-            let flags: Vec<bool> = r
-                .items
+            // záznam má zdrojovou relaci u sebe
+            let mut sources: Vec<Vec<String>> = r.items.iter().map(of).collect();
+            sources.extend(r.records.iter().map(|x| {
+                let s = x.session_id.iter();
+                s.map(|s| s.replace("bench-", "")).collect()
+            }));
+            let flags: Vec<bool> = sources
                 .iter()
-                .map(|i| of(i).iter().any(|e| q.episodes.contains(e)))
+                .map(|s| s.iter().any(|e| q.episodes.contains(e)))
                 .collect();
-            let all: HashSet<String> = r.items.iter().flat_map(of).collect();
+            let all: HashSet<String> = sources.into_iter().flatten().collect();
             if q.episodes.is_empty() {
                 neg += 1.0;
-                neg_items += r.items.len() as f64;
-                neg_empty += r.items.is_empty() as u8 as f64;
+                neg_items += flags.len() as f64;
+                neg_empty += r.is_empty() as u8 as f64;
             } else {
                 let last = q.episodes.iter().min_by_key(|e| day[e.as_str()]);
                 n += 1.0;
@@ -1124,7 +1189,7 @@ async fn gold_report(
                     q.episodes.iter().filter(|e| all.contains(*e)).count(),
                     q.episodes.len(),
                 );
-                items += r.items.len() as f64;
+                items += flags.len() as f64;
                 good += flags.iter().filter(|f| **f).count() as f64;
                 tokens += golem_memory::estimate_tokens(&r.render()) as f64;
             }
@@ -1136,6 +1201,9 @@ async fn gold_report(
                     "sim": i.parts.similarity, "lex": i.parts.bm25, "relevance": i.parts.relevance,
                     "importance": i.parts.importance, "base": i.parts.base, "spread": i.parts.spread,
                     "via": i.via, "evidence": i.evidence.len(), "text": i.text(),
+                })).collect::<Vec<_>>(),
+                "records": r.records.iter().zip(flags.iter().skip(r.items.len())).map(|(x, f)| json!({
+                    "good": f, "origin": x.origin.as_str(), "relevance": x.relevance, "text": x.line(),
                 })).collect::<Vec<_>>(),
             }));
         }
@@ -1246,7 +1314,7 @@ fn print_comparison(label: &str, a: &[Row], b: &[Row], answers: bool) -> bool {
             }),
         );
     }
-    println!("\n{label} − RAG (párově, 95% interval bootstrapem):");
+    println!("\n{label} (párově, 95% interval bootstrapem):");
     let (mut worse, mut better) = (false, false);
     for (name, f) in list {
         let get = |v: &[Row]| -> Vec<f64> { v.iter().filter(|r| !r.negative).map(f).collect() };
@@ -1271,9 +1339,9 @@ fn print_comparison(label: &str, a: &[Row], b: &[Row], answers: bool) -> bool {
     println!(
         "  → {}",
         if ok {
-            format!("{label} poráží jen vektorový RAG (v žádné hlavní metrice není horší)")
+            format!("{label}: lepší a v žádné hlavní metrice horší")
         } else {
-            format!("{label} jen vektorový RAG jednoznačně neporáží")
+            format!("{label}: jednoznačně lepší není")
         }
     );
     ok
@@ -1306,8 +1374,41 @@ mod tests {
         assert!(test.questions.iter().all(|q| q.split == "test"));
     }
 
+    /// Osa záznamů: rozhovory s otázkou nesmí mít signál salience, jinak by z nich vznikla
+    /// vzpomínka a neměřilo by se nic; sady dev a test nesdílejí projekty.
+    #[test]
+    fn records_timeline_is_valid() {
+        let t = timeline("timeline-records.toml");
+        check(&t);
+        let projects = |split: &str| -> HashSet<&str> {
+            let q = t.questions.iter().filter(|q| q.split == split);
+            q.map(|q| q.project.as_str()).collect()
+        };
+        assert!(projects("dev").is_disjoint(&projects("test")));
+        for e in &t.episodes {
+            let ep = Episode {
+                user_text: e.user.clone(),
+                final_text: e.agent.clone(),
+                messages: e.messages(),
+                completed: true,
+                worked: e.worked,
+                ..Default::default()
+            };
+            let signals = golem_memory::encoder::salience(&ep);
+            assert_eq!(!signals.is_empty(), e.worked, "{}: {signals:?}", e.id);
+            let origin = golem_memory::records::draft(&ep, false).map(|d| d.origin);
+            if e.tool.is_some() {
+                assert_eq!(origin, Some(golem_memory::Origin::Tools), "{}", e.id);
+            } else if !e.worked && t.questions.iter().any(|q| q.episodes.contains(&e.id)) {
+                assert_eq!(origin, Some(golem_memory::Origin::Claim), "{}", e.id);
+            } else {
+                assert_eq!(origin, None, "{}", e.id);
+            }
+        }
+    }
+
     fn check(t: &Timeline) {
-        assert!(t.episodes.len() >= 40 && t.questions.len() >= 40);
+        assert!(t.episodes.len() >= 35 && t.questions.len() >= 35);
         // zastaralá informace musí mít v časové ose i novější epizodu s platnou
         let day: HashMap<&str, i64> = t.episodes.iter().map(|e| (e.id.as_str(), e.day)).collect();
         for q in t.questions.iter().filter(|q| q.stale.is_some()) {

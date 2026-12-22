@@ -21,6 +21,21 @@ export interface MemoryItem {
   uses: number;
   last_access: string | null;
 }
+/** Rozhovor, ze kterého nevznikla vzpomínka: údaj zjištěný nástrojem, nebo jen tvrzení agenta. */
+export interface MemoryRecord {
+  rid: number;
+  id: string;
+  short: string;
+  session_id: string | null;
+  text: string;
+  created_at: string;
+  scope: string | null;
+  origin: "tools" | "claim";
+  source: string | null;
+  used_at: string | null;
+  uses: number;
+  hidden: boolean;
+}
 export interface MemoryEdge {
   kind: string;
   weight: number;
@@ -56,9 +71,12 @@ export interface ConsolidationReport {
   superseded?: [string, string][];
   llm_calls: number;
   errors: string[];
+  /** Prošlé záznamy rozhovorů. */
+  expired_records?: number;
 }
 export interface MemoryOverview {
   stats: {
+    records?: number;
     status: Record<string, number>;
     kind: Record<string, number>;
     scope: Record<string, number>;
@@ -80,7 +98,10 @@ export interface MemoryFilter {
   pinned: boolean;
 }
 
-type Pending = "overview" | "browse" | "more" | "node" | "edit";
+type Pending = "overview" | "browse" | "more" | "node" | "edit" | "forget_record";
+
+/** Hodnota filtru Stav, která místo vzpomínek vypíše záznamy rozhovorů. */
+export const RECORDS = "records";
 
 interface MemoryState {
   overview: MemoryOverview | null;
@@ -90,6 +111,8 @@ interface MemoryState {
   loading: boolean;
   selected: string | null;
   detail: MemoryNode | null;
+  records: MemoryRecord[];
+  record: MemoryRecord | null;
   error: string | null;
   consolidating: "dry" | "run" | null;
   consolidation: { ok: boolean; report: ConsolidationReport | null; error?: string } | null;
@@ -99,6 +122,7 @@ interface MemoryState {
   select: (id: string | null) => void;
   pin: (pinned: boolean) => void;
   forget: () => void;
+  forgetRecord: () => void;
   restore: () => void;
   revise: (content: string) => void;
   consolidate: (dryRun: boolean) => void;
@@ -133,6 +157,12 @@ function filterArgs(f: MemoryFilter, before?: number | null) {
   };
 }
 
+function listArgs(f: MemoryFilter, before?: number | null) {
+  return f.status === RECORDS
+    ? { op: "records", text: f.text.trim() || undefined, scope: f.scope || undefined, before: before ?? undefined }
+    : { op: "browse", filter: filterArgs(f, before) };
+}
+
 export const useMemory = create<MemoryState>((set, get) => ({
   overview: null,
   filter: EMPTY,
@@ -141,6 +171,8 @@ export const useMemory = create<MemoryState>((set, get) => ({
   loading: false,
   selected: null,
   detail: null,
+  records: [],
+  record: null,
   error: null,
   consolidating: null,
   consolidation: null,
@@ -148,7 +180,7 @@ export const useMemory = create<MemoryState>((set, get) => ({
   refresh: () => {
     request("overview", { op: "overview", days: 30 });
     set({ loading: true });
-    request("browse", { op: "browse", filter: filterArgs(get().filter) });
+    request("browse", listArgs(get().filter));
     const sel = get().selected;
     if (sel) request("node", { op: "show", id: sel });
   },
@@ -157,7 +189,7 @@ export const useMemory = create<MemoryState>((set, get) => ({
     set({ filter: { ...get().filter, ...f } });
     const go = () => {
       set({ loading: true });
-      request("browse", { op: "browse", filter: filterArgs(get().filter) });
+      request("browse", listArgs(get().filter));
     };
     // psaní do hledání: dotaz až po krátké pauze
     if (textTimer) clearTimeout(textTimer);
@@ -168,11 +200,16 @@ export const useMemory = create<MemoryState>((set, get) => ({
   loadMore: () => {
     const { next, filter } = get();
     if (next == null) return;
-    request("more", { op: "browse", filter: filterArgs(filter, next) });
+    request("more", listArgs(filter, next));
   },
 
   select: (id) => {
-    set({ selected: id, detail: id && get().detail?.id === id ? get().detail : null, error: null });
+    set({
+      selected: id,
+      detail: id && get().detail?.id === id ? get().detail : null,
+      record: id && get().record?.id === id ? get().record : null,
+      error: null,
+    });
     if (id) request("node", { op: "show", id });
   },
 
@@ -183,6 +220,10 @@ export const useMemory = create<MemoryState>((set, get) => ({
   forget: () => {
     const d = get().detail;
     if (d) request("edit", { op: "forget", id: d.id });
+  },
+  forgetRecord: () => {
+    const r = get().record;
+    if (r) request("forget_record", { op: "forget_record", id: r.id });
   },
   restore: () => {
     const d = get().detail;
@@ -221,23 +262,32 @@ export const useMemory = create<MemoryState>((set, get) => ({
         break;
       case "browse":
         if (m.req !== lastBrowse || !Array.isArray(r.items)) break;
-        set({ items: r.items, next: r.next ?? null, loading: false, error: null });
+        set({ ...(get().filter.status === RECORDS ? { records: r.items } : { items: r.items }), next: r.next ?? null, loading: false, error: null });
         break;
       case "more":
-        set({ items: [...get().items, ...r.items], next: r.next ?? null });
+        if (get().filter.status === RECORDS) set({ records: [...get().records, ...r.items], next: r.next ?? null });
+        else set({ items: [...get().items, ...r.items], next: r.next ?? null });
+        break;
+      case "forget_record":
+        set({ record: null, selected: null, error: null });
+        get().refresh();
         break;
       case "node":
       case "edit": {
+        if (r.record) {
+          set({ record: r.record, detail: null, selected: r.record.id, error: null });
+          break;
+        }
         const node: MemoryNode | null = r.node;
         if (!node) {
           set({ detail: null, error: "Vzpomínka nenalezena." });
           break;
         }
-        set({ detail: node, selected: node.id, error: null });
+        set({ detail: node, record: null, selected: node.id, error: null });
         // úprava (nová verze, archiv, připnutí) → obnovit výpis a čísla
         if (kind === "edit") {
           request("overview", { op: "overview", days: 30 });
-          request("browse", { op: "browse", filter: filterArgs(get().filter) });
+          request("browse", listArgs(get().filter));
         }
         break;
       }

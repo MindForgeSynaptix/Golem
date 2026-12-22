@@ -39,7 +39,7 @@
       }
     },
     "episode": {
-      "description": "původní znění rozhovoru, ze kterého vzpomínky vznikly (po redakci tajemství)",
+      "description": "původní znění rozhovoru (po redakci tajemství): buď zdroj vzpomínek (nodes), nebo samostatný záznam bez vzpomínky (origin + scope)",
       "type": "object",
       "required": ["record", "id", "text", "created_at"],
       "properties": {
@@ -48,8 +48,12 @@
         "session_id": {"type": "string"},
         "text": {"type": "string"},
         "created_at": {"type": "string", "format": "date-time"},
-        "nodes": {"type": "array", "items": {"type": "string"}}
-      }
+        "nodes": {"type": "array", "items": {"type": "string"}},
+        "scope": {"type": "string"},
+        "origin": {"enum": ["tools", "claim"], "description": "tools = údaj je ve výstupu nástroje, claim = tvrzení agenta bez podkladu"},
+        "source": {"type": "string", "description": "zjišťovací volání, ze kterého údaj je"}
+      },
+      "dependentRequired": {"origin": ["scope"]}
     },
     "edge": {
       "type": "object",

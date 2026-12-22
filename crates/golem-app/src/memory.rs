@@ -410,11 +410,11 @@ impl MemoryHooks for AppMemory {
                 return None;
             }
         };
-        if r.items.is_empty() {
+        if r.is_empty() {
             return None;
         }
-        let ids = r.ids();
-        let _ = mem.record_access(&ids, "retrieved").await;
+        let ids = r.all_ids();
+        let _ = mem.record_access(&r.ids(), "retrieved").await;
         // profil ještě nevznikl (nová instalace, starší paměť): sestaví se pro další relace
         if self
             .settings
@@ -492,6 +492,9 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) -
         .filter(|id| cited.iter().any(|c| c.eq_ignore_ascii_case(short_id(id))))
         .cloned()
         .collect();
+    // citovaný záznam rozhovoru jen žije déle, vzpomínkou se citací nestane
+    let records = mem.use_records(&used).await.unwrap_or_default();
+    let used: Vec<String> = used.into_iter().filter(|u| !records.contains(u)).collect();
     if !used.is_empty() {
         let _ = mem.record_access(&used, "used").await;
         for id in &used {
@@ -522,10 +525,23 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) -
         tool_errors: r.tool_errors,
         completed: r.completed,
         worked: r.worked,
+        recalled: known_texts(&mem, &r).await,
     };
     match enc.encode(&mem, &ep, &t.scopes).await {
-        Ok(rep) if rep.llm_calls == 0 => false,
         Ok(rep) => {
+            if let Some((id, origin)) = &rep.record {
+                emit(
+                    &t.store,
+                    &t.bus,
+                    &r.session_id,
+                    "memory.recorded",
+                    json!({"id": id, "origin": origin.as_str()}),
+                )
+                .await;
+            }
+            if rep.llm_calls == 0 {
+                return false;
+            }
             let changed = !rep.created.is_empty() || !rep.superseded.is_empty();
             emit(
                 &t.store,
@@ -555,6 +571,30 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) -
             false
         }
     }
+}
+
+/// Co agent v běhu dostal z paměti: vložený blok a výsledky nástroje `memory`.
+async fn known_texts(mem: &SqliteMemory, r: &RunMemoryReport) -> Vec<String> {
+    let mut out = mem.texts_of(&r.recalled).await.unwrap_or_default();
+    let calls: Vec<&str> = r
+        .messages
+        .iter()
+        .flat_map(|m| &m.tool_calls)
+        .filter(|c| c.name == "memory")
+        .map(|c| c.id.as_str())
+        .collect();
+    for m in &r.messages {
+        if m.tool_call_id
+            .as_deref()
+            .is_some_and(|id| calls.contains(&id))
+        {
+            out.extend(m.content.iter().filter_map(|p| match p {
+                ContentPart::Text { text } => Some(text.clone()),
+                _ => None,
+            }));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -678,7 +718,7 @@ impl Tool for MemoryTool {
                     .recall(&cue)
                     .await
                     .map_err(|e| ToolError::Failed(e.to_string()))?;
-                if r.items.is_empty() {
+                if r.is_empty() {
                     return Ok(ToolOutput::text(true, "Nic jsem v paměti nenašel."));
                 }
                 let lines: Vec<String> = r
@@ -694,6 +734,7 @@ impl Tool for MemoryTool {
                             i.text()
                         )
                     })
+                    .chain(r.records.iter().map(|r| r.line()))
                     .collect();
                 let _ = mem.record_access(&r.ids(), "retrieved").await;
                 Ok(ToolOutput::text(true, lines.join("\n")))
@@ -743,6 +784,18 @@ impl Tool for MemoryTool {
             }
             "forget" | "pin" => {
                 let raw = a.id.unwrap_or_default();
+                if a.op == "forget"
+                    && let Ok(Some((id, scope))) = mem.resolve_record(&raw).await
+                    && (scope == "global" || scopes.contains(&scope))
+                {
+                    mem.hide_record(&id)
+                        .await
+                        .map_err(|e| ToolError::Failed(e.to_string()))?;
+                    return Ok(ToolOutput::text(
+                        true,
+                        "Záznam rozhovoru se už nebude vybavovat.",
+                    ));
+                }
                 let Some(row) = resolve_id(&mem, &scopes, &raw).await else {
                     return Ok(ToolOutput::text(
                         false,
@@ -979,6 +1032,19 @@ pub enum MemoryRequest {
     Show {
         id: String,
     },
+    /// Záznamy rozhovorů, ze kterých nevznikla vzpomínka.
+    Records {
+        #[serde(default)]
+        scope: Option<String>,
+        #[serde(default)]
+        text: Option<String>,
+        #[serde(default)]
+        before: Option<i64>,
+    },
+    /// Smaže záznam rozhovoru (natrvalo; relace sama zůstane).
+    ForgetRecord {
+        id: String,
+    },
     Pin {
         id: String,
         pinned: bool,
@@ -1042,7 +1108,11 @@ pub async fn ui_request(
     };
     let edits = !matches!(
         req,
-        MemoryRequest::Overview { .. } | MemoryRequest::Browse { .. } | MemoryRequest::Show { .. }
+        MemoryRequest::Overview { .. }
+            | MemoryRequest::Browse { .. }
+            | MemoryRequest::Show { .. }
+            | MemoryRequest::Records { .. }
+            | MemoryRequest::ForgetRecord { .. }
     );
     let out = match req {
         MemoryRequest::Overview { scope, days } => {
@@ -1079,7 +1149,29 @@ pub async fn ui_request(
             }))
         }
         MemoryRequest::Browse { filter } => mem.browse(&filter).await.map_err(err),
-        MemoryRequest::Show { id } => show(id_of(&id).await?).await,
+        MemoryRequest::Show { id } => match mem.resolve_record(&id).await.map_err(err)? {
+            // citace `[m:id]` může mířit i na záznam rozhovoru
+            Some((rec, _)) => Ok(json!({"record": mem.record(&rec).await.map_err(err)?})),
+            None => show(id_of(&id).await?).await,
+        },
+        MemoryRequest::Records {
+            scope,
+            text,
+            before,
+        } => mem
+            .list_records(scope.as_deref(), text.as_deref(), before, 50)
+            .await
+            .map_err(err),
+        MemoryRequest::ForgetRecord { id } => {
+            let Some((id, _)) = mem.resolve_record(&id).await.map_err(err)? else {
+                anyhow::bail!("Záznam {id} neexistuje.");
+            };
+            mem.delete_records(std::slice::from_ref(&id))
+                .await
+                .map_err(err)?;
+            let _ = store.append(edited("forget_record", &id, json!({}))).await;
+            Ok(json!({"deleted": id}))
+        }
         MemoryRequest::Pin { id, pinned } => {
             let id = id_of(&id).await?;
             mem.set_pinned(&id, pinned).await.map_err(err)?;
@@ -1280,6 +1372,33 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(b["items"][0]["id"], id);
+        // záznamy rozhovorů: výpis a smazání
+        let ep = Episode {
+            user_text: "Na jakém portu poslouchá galerie obrázků?".into(),
+            final_text: "Galerie poslouchá na portu 8020.".into(),
+            completed: true,
+            ..Default::default()
+        };
+        let (rec, _) = mem
+            .store_record(&ep, &ScopePolicy::default(), false)
+            .await
+            .unwrap()
+            .unwrap();
+        let l = ui_request(
+            &env,
+            &store,
+            req(json!({"op": "records", "text": "galerie"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(l["items"][0]["id"], rec);
+        let shown = ui_request(&env, &store, req(json!({"op": "show", "id": rec})))
+            .await
+            .unwrap();
+        assert_eq!(shown["record"]["origin"], "claim");
+        let forget = json!({"op": "forget_record", "id": rec});
+        ui_request(&env, &store, req(forget.clone())).await.unwrap();
+        assert!(ui_request(&env, &store, req(forget)).await.is_err());
         let short = short_id(&id).to_string();
         let p = ui_request(
             &env,
@@ -1367,7 +1486,18 @@ mod tests {
             .into_iter()
             .map(|(_, _, p)| p["op"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(ops, ["restore", "forget", "revise", "forget", "pin", "pin"]);
+        assert_eq!(
+            ops,
+            [
+                "restore",
+                "forget",
+                "revise",
+                "forget",
+                "pin",
+                "pin",
+                "forget_record"
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1461,6 +1591,115 @@ mod tests {
         });
         app.flush(Duration::from_secs(10)).await;
         assert_eq!(mem.count().await.unwrap(), 3);
+    }
+
+    /// Embedder bez serveru: otázky a záznam o galerii míří stejným směrem.
+    struct Gallery;
+
+    #[async_trait]
+    impl Embedder for Gallery {
+        fn model_id(&self) -> String {
+            "gallery@2".into()
+        }
+        async fn embed(
+            &self,
+            texts: &[String],
+            _: golem_llm::EmbedKind,
+        ) -> Result<Vec<Vec<f32>>, LlmError> {
+            let v = |t: &String| match t.contains("galerie") {
+                true => vec![1.0, 0.0],
+                false => vec![0.0, 1.0],
+            };
+            Ok(texts.iter().map(v).collect())
+        }
+    }
+
+    /// Otázka zodpovězená čtením souboru: model se nevolá, zůstane záznam, další relace ho
+    /// dostane, citace mu prodlouží život a odpověď, která ho jen opakuje, nic neuloží.
+    #[tokio::test]
+    async fn unencoded_run_is_kept_as_record() {
+        let store = golem_store::SqliteStore::in_memory().await.unwrap();
+        let mem = Arc::new(
+            SqliteMemory::open(
+                store.pool().clone(),
+                Some(Arc::new(Gallery)),
+                MemoryConfig::default(),
+            )
+            .await
+            .unwrap(),
+        );
+        let scopes = ScopePolicy {
+            project: Some("project:c:/p".into()),
+            persona: None,
+        };
+        let enc = Encoder::new(Arc::new(OneAnswer("{}".into())), "precise", Some(1));
+        let app =
+            AppMemory::with_memory(mem.clone(), scopes, Some(Arc::new(enc)), EventBus::new(64));
+        let mut call = assistant("");
+        call.tool_calls.push(golem_types::ToolCall {
+            id: "c1".into(),
+            name: "read".into(),
+            arguments: json!({"path": "app.toml"}),
+        });
+        let result = Message {
+            role: Role::Tool,
+            tool_call_id: Some("c1".into()),
+            ..assistant("port = 8020")
+        };
+        let report = |tainted: bool, answer: &str, recalled: Vec<String>| RunMemoryReport {
+            session_id: "s1".into(),
+            user_text: "Na jakém portu poslouchá galerie?".into(),
+            messages: vec![call.clone(), result.clone()],
+            final_text: answer.into(),
+            tool_errors: 0,
+            completed: true,
+            worked: false,
+            tainted,
+            recalled,
+        };
+        let records = async || {
+            let v = mem.list_records(None, None, None, 10).await.unwrap();
+            v["items"].as_array().unwrap().clone()
+        };
+        app.after_run(report(true, "Poslouchá na portu 8020.", vec![]));
+        app.flush(Duration::from_secs(10)).await;
+        assert!(records().await.is_empty(), "nedůvěryhodný běh se neukládá");
+
+        app.after_run(report(false, "Poslouchá na portu 8020.", vec![]));
+        app.flush(Duration::from_secs(10)).await;
+        let r = records().await;
+        assert_eq!((r.len(), r[0]["origin"].as_str()), (1, Some("tools")));
+        assert_eq!(mem.count().await.unwrap(), 0);
+
+        let got = app
+            .recall(&MemoryCue {
+                session_id: "s2".into(),
+                text: "Kde poslouchá galerie, na jakém portu?".into(),
+                tainted: false,
+            })
+            .await
+            .unwrap();
+        assert!(got.block.contains("záznam rozhovoru"), "{}", got.block);
+        assert_eq!(got.ids, [r[0]["id"].as_str().unwrap()]);
+        let cite = format!("Na portu 8020 [m:{}].", short_id(&got.ids[0]));
+        app.after_run(report(false, &cite, got.ids.clone()));
+        app.flush(Duration::from_secs(10)).await;
+        let after = records().await;
+        assert_eq!(after.len(), 1, "ozvěna záznam neobnoví");
+        assert_eq!(
+            (&after[0]["id"], &after[0]["uses"]),
+            (&r[0]["id"], &json!(1))
+        );
+
+        // agentovo `forget` záznam jen skryje
+        let tool = MemoryTool::new(Arc::new(app));
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let out = tool
+            .run(json!({"op": "forget", "id": got.ids[0]}), &mut ctx)
+            .await
+            .unwrap();
+        assert!(out.ok, "{}", out.as_text());
+        assert_eq!(records().await[0]["hidden"], true);
     }
 
     #[tokio::test]

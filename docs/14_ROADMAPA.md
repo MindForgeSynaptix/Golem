@@ -260,6 +260,9 @@ NCM poráží baseline „jen vektorový RAG“.
   proti 6,4 u RAG, zastaralá vzpomínka v 26 % kroků proti 95 %, ale správně 88 % × 95 % (−7 p.b.,
   interval −16…+3) a pomoc na krok 125 % (cíl 150 %). **NCM vektorový RAG neporáží**, akceptace zůstává
   částečná.
+- ✅ blok 9 – záznamy rozhovorů, ze kterých nevznikla vzpomínka ([F3-blok9](../eval/reports/F3-blok9.md)): odpověď
+  zjištěná nástrojem i neověřené tvrzení zůstanou v původním znění bez volání modelu, s přísnější branou
+  a omezenou životností; neviděný test tohoto typu otázek 38 → 81 % správně, RAG 100 % (neporáží)
 - ⏳ další: KB: reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)

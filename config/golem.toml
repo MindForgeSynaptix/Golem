@@ -314,6 +314,14 @@ lexical_weight = 0.4
 candidates_episode = 20       # hledá se i v původních epizodách (0 = vypnuto)
 evidence_items = 3            # ke kolika vzpomínkám se připojí úsek původní epizody (0 = vůbec)
 evidence_min_similarity = 0.45
+# Záznamy rozhovorů, ze kterých nevznikla vzpomínka (docs/06 kap. 5, F3 blok 9): doplní blok, jen když
+# vzpomínky odpověď nemají. Vznikají bez volání modelu; „tvrzení“ = odpověď agenta bez podkladu.
+record_items = 2              # nejvýš tolik v bloku (tvrzení nejvýš jedno); 0 = neukládat ani nehledat
+record_min_relevance = 0.8    # údaj doložený nástrojem (soubor, příkaz)
+record_claim_min_relevance = 0.85 # tvrzení bez podkladu; navíc musí nejlepší vzpomínku v bloku předčit o 0,15
+record_days = 90              # životnost od vzniku nebo poslední citace; pak je smaže konsolidace
+record_claim_days = 60
+record_max = 2000             # nejvýš tolik celkem (nejstarší se smažou)
 candidates_ann = 50
 candidates_bm25 = 50
 candidates_entity = 30

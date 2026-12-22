@@ -11,6 +11,7 @@ use sqlx::Row;
 use crate::anyhow_like::Result;
 use crate::episodes::Evidence;
 use crate::index::dot;
+use crate::records::RecordHit;
 use crate::store::{NodeRow, SqliteMemory, normalize_entity, parse_ts};
 use crate::text::{Term, coverage, terms};
 use crate::{EdgeKind, base_level_activation, estimate_tokens};
@@ -144,19 +145,32 @@ pub struct Timings {
 #[derive(Debug, Clone, Default)]
 pub struct Recall {
     pub items: Vec<Recalled>,
+    /// Záznamy rozhovorů, ze kterých nevznikla vzpomínka (`records.rs`).
+    pub records: Vec<RecordHit>,
     pub candidates: usize,
     pub timings: Timings,
 }
 
 impl Recall {
+    /// Id vložených vzpomínek (bez záznamů).
     pub fn ids(&self) -> Vec<String> {
         self.items.iter().map(|r| r.id.clone()).collect()
+    }
+
+    /// Id všeho, co je v bloku a co může agent citovat.
+    pub fn all_ids(&self) -> Vec<String> {
+        let records = self.records.iter().map(|r| r.id.clone());
+        self.ids().into_iter().chain(records).collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.records.is_empty()
     }
 
     /// Blok „Vzpomínky“ na konec kontextu; model cituje `[m:<id>]` (krátké id = posledních
     /// 6 znaků ULID, [`resolve_short`](Self::resolve_short) ho převede zpět).
     pub fn render(&self) -> String {
-        if self.items.is_empty() {
+        if self.is_empty() {
             return String::new();
         }
         let mut s = String::from(
@@ -172,6 +186,10 @@ impl Recall {
                 r.kind,
                 r.text()
             ));
+        }
+        for r in &self.records {
+            s.push_str(&r.line());
+            s.push('\n');
         }
         s.push_str("</vzpomínky>");
         s
@@ -618,10 +636,16 @@ impl SqliteMemory {
                 }
             }
         }
+        // 5. co paměť neví, může mít záznam dřívějšího rozhovoru
+        let records = match &qv {
+            Some(q) => self.recall_records(cue, q, &words, &items).await?,
+            None => vec![],
+        };
         timings.score_ms = ms(t3);
         timings.total_ms = ms(t0);
         Ok(Recall {
             items,
+            records,
             candidates,
             timings,
         })

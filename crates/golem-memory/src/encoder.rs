@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::anyhow_like::Result;
+use crate::records::Origin;
 use crate::store::{NewMemory, NodeRow, SqliteMemory, embed_text};
 use crate::text::{squash, value_tokens};
 use crate::{MemoryKind, Valence};
@@ -33,7 +34,7 @@ pub const RELATION_BAND_LOW: f32 = 0.45;
 /// Kolik nejpodobnějších vzpomínek se s novou porovná (jedním voláním modelu).
 pub(crate) const RELATION_MAX: usize = 6;
 /// Verze postupu zápisu: změna znamená, že starší stavby benchmarku neplatí.
-pub const ENCODER_VERSION: u32 = 6;
+pub const ENCODER_VERSION: u32 = 7;
 /// Nejdelší sloučené znění po změně.
 const MERGED_CHARS: usize = 600;
 /// Nejvýš kandidátů z jedné epizody.
@@ -55,6 +56,8 @@ pub struct Episode {
     pub completed: bool,
     /// Agent měnil soubory nebo plnil úkoly.
     pub worked: bool,
+    /// Texty z paměti, které agent v běhu dostal (odpověď, která je jen opakuje, se neukládá).
+    pub recalled: Vec<String>,
 }
 
 /// Podobnost, od které se vzpomínka z projektu a obecná vzpomínka o uživateli porovnají
@@ -447,6 +450,8 @@ pub struct EncodeReport {
     pub superseded: Vec<(String, String)>,
     pub skipped: usize,
     pub llm_calls: u32,
+    /// Běh bez vzpomínky uložený jako záznam rozhovoru (id, původ odpovědi).
+    pub record: Option<(String, Origin)>,
     /// Nepovedená porovnání s podobnými vzpomínkami (dožene je konsolidace).
     pub errors: Vec<String>,
 }
@@ -568,7 +573,8 @@ impl Encoder {
         Ok((out, merged))
     }
 
-    /// Celý průchod jedné epizody. Bez signálů salience nic nevolá.
+    /// Celý průchod jedné epizody. Bez signálů salience model nevolá; běh, ze kterého nevznikne
+    /// vzpomínka, může zůstat jako záznam rozhovoru (`records.rs`).
     pub async fn encode(
         &self,
         mem: &SqliteMemory,
@@ -580,10 +586,18 @@ impl Encoder {
             ..Default::default()
         };
         if rep.signals.is_empty() {
+            rep.record = mem.store_record(ep, scopes, false).await?;
             return Ok(rep);
         }
         rep.llm_calls += 1;
-        let cands = self.extract(&render_episode(ep)).await?;
+        let cands = match self.extract(&render_episode(ep)).await {
+            Ok(c) => c,
+            Err(e) => {
+                // model nedoběhl: zůstane aspoň doložený údaj z rozhovoru
+                mem.store_record(ep, scopes, true).await?;
+                return Err(e);
+            }
+        };
         rep.candidates = cands.len();
         let text = render_episode(ep);
         let mut episode: Option<String> = None;
@@ -617,6 +631,9 @@ impl Encoder {
             if let Some(e) = &episode {
                 mem.link_episode(&id, e).await?;
             }
+        }
+        if rep.created.is_empty() && rep.reinforced.is_empty() {
+            rep.record = mem.store_record(ep, scopes, true).await?;
         }
         Ok(rep)
     }

@@ -93,6 +93,8 @@ pub struct SqliteMemory {
     pub(crate) history: RwLock<VectorIndex>,
     /// Vektory úseků původních epizod, klíč `<id epizody>#<pořadí>`.
     pub(crate) chunks: RwLock<VectorIndex>,
+    /// Totéž pro záznamy bez vzpomínky (`records.rs`): hledají se zvlášť.
+    pub(crate) records: RwLock<VectorIndex>,
     pub(crate) cfg: MemoryConfig,
 }
 
@@ -132,6 +134,7 @@ impl SqliteMemory {
         let mut index = VectorIndex::new(0);
         let mut history = VectorIndex::new(0);
         let mut chunks = VectorIndex::new(0);
+        let mut records = VectorIndex::new(0);
         if let Some(e) = &embedder {
             let model = e.model_id();
             let rows = sqlx::query(
@@ -152,14 +155,20 @@ impl SqliteMemory {
                     history.upsert(&id, &from_blob(&blob));
                 }
             }
-            let rows =
-                sqlx::query("SELECT episode_id, n, vec FROM memory_episode_chunks WHERE model = ?")
-                    .bind(&model)
-                    .fetch_all(&pool)
-                    .await?;
+            let rows = sqlx::query(
+                "SELECT c.episode_id, c.n, c.vec, e.origin FROM memory_episode_chunks c
+                 JOIN memory_episodes e ON e.id = c.episode_id WHERE c.model = ?",
+            )
+            .bind(&model)
+            .fetch_all(&pool)
+            .await?;
             for r in rows {
                 let key = crate::episodes::chunk_key(&r.get::<String, _>(0), r.get(1));
-                chunks.upsert(&key, &from_blob(&r.get::<Vec<u8>, _>(2)));
+                let ix = match r.get::<Option<String>, _>(3) {
+                    Some(_) => &mut records,
+                    None => &mut chunks,
+                };
+                ix.upsert(&key, &from_blob(&r.get::<Vec<u8>, _>(2)));
             }
         }
         Ok(Self {
@@ -168,6 +177,7 @@ impl SqliteMemory {
             index: RwLock::new(index),
             history: RwLock::new(history),
             chunks: RwLock::new(chunks),
+            records: RwLock::new(records),
             cfg,
         })
     }

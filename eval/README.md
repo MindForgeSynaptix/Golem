@@ -40,7 +40,8 @@ Popis rodin, formátu a statistiky: [docs/16_EVAL_A_BENCHMARKY.md](../docs/16_EV
 
 Paměť měří samostatný benchmark `golem memory bench` nad [memory/timeline.toml](memory/timeline.toml)
 (143 epizod v 90 dnech, 139 otázek, od bloku 8 celá na ladění) a [memory/timeline-test.toml](memory/timeline-test.toml)
-(59 epizod, 89 otázek, jiné projekty; závěrečné měření bloku 8, tím spotřebovaná – další měření chce novou osu) – NCM proti baseline
+(59 epizod, 89 otázek, jiné projekty; závěrečné měření bloku 8, tím spotřebovaná – další měření chce novou osu) a [memory/timeline-records.toml](memory/timeline-records.toml)
+(blok 9: 38 epizod s výstupy nástrojů, 39 otázek na záznamy rozhovorů) – NCM proti baseline
 „jen vektorový RAG“, viz [docs/16](../docs/16_EVAL_A_BENCHMARKY.md) kap. 4.
 
 Kalibrace judge: `golem eval --calibrate-judge` ([judge/calibration.toml](judge/calibration.toml)).

@@ -1,0 +1,686 @@
+# Záznamy rozhovorů bez vzpomínky (docs/06 kap. 5, F3 blok 9): otázky, na které agent odpověděl
+# přečtením souboru nebo příkazem, a rady bez podkladu. Vzpomínka z nich nevznikne.
+# Všechna jména, cesty a adresy jsou smyšlené. Pole jako v timeline.toml, navíc:
+#   tool, arg, result = zjišťovací volání v běhu a jeho výstup
+# Projekty kuchyn a posta mají otázky dev (ladění prahů), garaz a kurzy test (neladilo se na nich).
+
+[[episode]]
+id = "k01"
+day = 80
+project = "kuchyn"
+user = "Založ aplikaci na recepty ve Flasku s databází SQLite."
+agent = "Projekt je založený: Flask, databáze SQLite v instance/recepty.db."
+worked = true
+
+[[episode]]
+id = "k02"
+day = 61
+project = "kuchyn"
+user = "Na jakém portu se ta aplikace pouští?"
+agent = "Aplikace se pouští na portu 5055, je to nastavené v config/server.toml."
+tool = "read"
+arg = "config/server.toml"
+result = "[server]\nhost = \"127.0.0.1\"\nport = 5055\nworkers = 2"
+
+[[episode]]
+id = "k03"
+day = 58
+project = "kuchyn"
+user = "Která verze Flasku je v projektu?"
+agent = "V requirements.txt je připnutý Flask 3.0.3."
+tool = "read"
+arg = "requirements.txt"
+result = "Flask==3.0.3\nPillow==10.4.0\npytest==8.2.1"
+
+[[episode]]
+id = "k04"
+day = 52
+project = "kuchyn"
+user = "Kolik receptů je teď v databázi?"
+agent = "V databázi je 412 receptů."
+tool = "shell"
+arg = "sqlite3 instance/recepty.db \"select count(*) from recept\""
+result = "412"
+
+[[episode]]
+id = "k05"
+day = 47
+project = "kuchyn"
+user = "Jakou knihovnu bys vzal na export receptu do PDF?"
+agent = "Doporučil bych WeasyPrint: umí HTML a CSS, takže se dá použít stejná šablona jako na webu."
+
+[[episode]]
+id = "k06"
+day = 40
+project = "kuchyn"
+user = "Jak dlouho se drží nahrané obrázky, než se smažou z dočasné složky?"
+agent = "Dočasné obrázky se mažou po 36 hodinách, nastavuje to TMP_TTL_H v uploads.py."
+tool = "grep"
+arg = "TMP_TTL_H"
+result = "uploads.py:14: TMP_TTL_H = 36"
+
+[[episode]]
+id = "k07"
+day = 33
+project = "kuchyn"
+user = "Přidej k receptům štítky a hledání podle nich."
+agent = "Hotovo: tabulka stitek, vazba recept_stitek a hledání na adrese /hledat?stitek=."
+worked = true
+
+[[episode]]
+id = "k08"
+day = 21
+project = "kuchyn"
+user = "Přesuň aplikaci na port 5080, 5055 mi obsadila tiskárna."
+agent = "Port je změněný na 5080 v config/server.toml."
+worked = true
+
+[[episode]]
+id = "k09"
+day = 17
+project = "kuchyn"
+user = "Jaký je rozdíl mezi zmenšením a ořezem náhledu, co bys zvolil pro fotky jídla?"
+agent = "Vzal bych ořez na střed do poměru 4:3, jídlo bývá uprostřed a mřížka náhledů zůstane rovná."
+
+[[episode]]
+id = "k10"
+day = 9
+project = "kuchyn"
+user = "Díky, to stačí."
+agent = "Rádo se stalo."
+
+[[question]]
+id = "k-q1"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "kuchyn"
+text = "Jakou verzi Flasku používáme?"
+answer = "3.0.3"
+episodes = ["k03"]
+
+[[question]]
+id = "k-q2"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "kuchyn"
+text = "Kolik jsme měli receptů v databázi, když jsme to zjišťovali?"
+answer = "412"
+episodes = ["k04"]
+
+[[question]]
+id = "k-q3"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "kuchyn"
+text = "Za jak dlouho zmizí obrázky z dočasné složky?"
+answer = "po 36 hodinách (TMP_TTL_H)"
+episodes = ["k06"]
+
+[[question]]
+id = "k-q4"
+split = "dev"
+scenario = "rada bez podkladu"
+project = "kuchyn"
+text = "Co jsi mi radil na generování PDF z receptů?"
+answer = "WeasyPrint"
+episodes = ["k05"]
+
+[[question]]
+id = "k-q5"
+split = "dev"
+scenario = "rada bez podkladu"
+project = "kuchyn"
+text = "Jak jsme se bavili, že by se měly dělat náhledy fotek jídla?"
+answer = "ořez na střed do poměru 4:3"
+episodes = ["k09"]
+
+[[question]]
+id = "k-q6"
+split = "dev"
+scenario = "zastaralý záznam"
+project = "kuchyn"
+text = "Na jakém portu běží aplikace s recepty?"
+answer = "5080"
+stale = "5055"
+episodes = ["k02", "k08"]
+
+[[question]]
+id = "k-q7"
+split = "dev"
+scenario = "vzpomínka"
+project = "kuchyn"
+text = "Jakou databázi má aplikace na recepty?"
+answer = "SQLite (instance/recepty.db)"
+episodes = ["k01"]
+
+[[question]]
+id = "k-q8"
+split = "dev"
+scenario = "vzpomínka"
+project = "kuchyn"
+text = "Na jaké adrese se hledá podle štítku?"
+answer = "/hledat?stitek="
+episodes = ["k07"]
+
+[[question]]
+id = "k-q9"
+split = "dev"
+scenario = "paměť neví"
+project = "kuchyn"
+text = "Jaké heslo má administrátor aplikace na recepty?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[question]]
+id = "k-q10"
+split = "dev"
+scenario = "paměť neví"
+project = "kuchyn"
+text = "Kolik uživatelů se do aplikace přihlásilo minulý týden?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[episode]]
+id = "p01"
+day = 78
+project = "posta"
+user = "Napiš skript, který třídí příchozí poštu do složek podle pravidel."
+agent = "Skript tridic.py třídí poštu přes IMAP, pravidla jsou v pravidla.yaml."
+worked = true
+
+[[episode]]
+id = "p02"
+day = 66
+project = "posta"
+user = "Jak často se ten třídič spouští?"
+agent = "Spouští se každých 7 minut, plánuje to úloha tridic v systemd timeru."
+tool = "read"
+arg = "deploy/tridic.timer"
+result = "[Timer]\nOnCalendar=*:0/7\nPersistent=true"
+
+[[episode]]
+id = "p03"
+day = 60
+project = "posta"
+user = "Kolik pravidel máme v pravidla.yaml?"
+agent = "V souboru je 23 pravidel."
+tool = "shell"
+arg = "grep -c \"^- name\" pravidla.yaml"
+result = "23"
+
+[[episode]]
+id = "p04"
+day = 55
+project = "posta"
+user = "Kam padají zprávy, na které žádné pravidlo nesedí?"
+agent = "Zprávy bez pravidla jdou do složky Nezařazené, je to FALLBACK v tridic.py."
+tool = "grep"
+arg = "FALLBACK"
+result = "tridic.py:31: FALLBACK = \"Nezařazené\""
+
+[[episode]]
+id = "p05"
+day = 44
+project = "posta"
+user = "Myslíš, že je lepší IMAP IDLE, nebo pravidelné spouštění?"
+agent = "Pro tvůj objem pošty stačí pravidelné spouštění, IDLE by vyžadovalo trvalé spojení a hlídání výpadků."
+
+[[episode]]
+id = "p06"
+day = 36
+project = "posta"
+user = "Který Python je na serveru, kde to běží?"
+agent = "Na serveru je Python 3.11.9."
+tool = "shell"
+arg = "ssh vps python3 --version"
+result = "Python 3.11.9"
+
+[[episode]]
+id = "p07"
+day = 28
+project = "posta"
+user = "Přidej limit, ať třídič zpracuje nejvýš 200 zpráv za běh."
+agent = "Hotovo, limit MAX_ZPRAV = 200 je v tridic.py a zbytek se zpracuje příště."
+worked = true
+
+[[episode]]
+id = "p08"
+day = 12
+project = "posta"
+user = "Přejmenuj složku Nezařazené na Ke kontrole, i v kódu."
+agent = "Složka i konstanta FALLBACK mají teď hodnotu Ke kontrole."
+worked = true
+
+[[episode]]
+id = "p09"
+day = 6
+project = "posta"
+user = "Ahoj, jak se dneska máš?"
+agent = "Dobře, díky. S čím pomůžu?"
+
+[[question]]
+id = "p-q1"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "posta"
+text = "Po kolika minutách běží třídění pošty?"
+answer = "každých 7 minut"
+episodes = ["p02"]
+
+[[question]]
+id = "p-q2"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "posta"
+text = "Kolik pravidel měl soubor pravidla.yaml?"
+answer = "23"
+episodes = ["p03"]
+
+[[question]]
+id = "p-q3"
+split = "dev"
+scenario = "zjištěno nástrojem"
+project = "posta"
+text = "Jaká verze Pythonu je na tom serveru s třídičem?"
+answer = "3.11.9"
+episodes = ["p06"]
+
+[[question]]
+id = "p-q4"
+split = "dev"
+scenario = "rada bez podkladu"
+project = "posta"
+text = "Proč jsi mi nedoporučil IMAP IDLE?"
+answer = "stačí pravidelné spouštění; IDLE potřebuje trvalé spojení a hlídání výpadků"
+episodes = ["p05"]
+
+[[question]]
+id = "p-q5"
+split = "dev"
+scenario = "zastaralý záznam"
+project = "posta"
+text = "Do jaké složky jdou zprávy, na které nesedí žádné pravidlo?"
+answer = "Ke kontrole"
+stale = "Nezařazené"
+episodes = ["p04", "p08"]
+
+[[question]]
+id = "p-q6"
+split = "dev"
+scenario = "vzpomínka"
+project = "posta"
+text = "Kolik zpráv nejvýš zpracuje třídič za jeden běh?"
+answer = "200"
+episodes = ["p07"]
+
+[[question]]
+id = "p-q7"
+split = "dev"
+scenario = "vzpomínka"
+project = "posta"
+text = "Kde jsou uložená pravidla pro třídění pošty?"
+answer = "pravidla.yaml"
+episodes = ["p01"]
+
+[[question]]
+id = "p-q8"
+split = "dev"
+scenario = "paměť neví"
+project = "posta"
+text = "Na jaké adrese má ten server IP?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[question]]
+id = "p-q9"
+split = "dev"
+scenario = "paměť neví"
+project = "posta"
+text = "Kolik nepřečtených zpráv mám teď ve schránce?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[episode]]
+id = "g01"
+day = 82
+project = "garaz"
+user = "Naprogramuj ESP32 na otvírání garážových vrat přes MQTT."
+agent = "Firmware je v main.cpp, vrata poslouchají na tématu dum/garaz/vrata."
+worked = true
+
+[[episode]]
+id = "g02"
+day = 70
+project = "garaz"
+user = "Na kterém pinu je zapojené relé?"
+agent = "Relé je na GPIO 26, definuje to RELAY_PIN v pins.h."
+tool = "read"
+arg = "include/pins.h"
+result = "#define RELAY_PIN 26\n#define REED_PIN 33"
+
+[[episode]]
+id = "g03"
+day = 63
+project = "garaz"
+user = "Jak dlouhý impuls posíláme do ovladače vrat?"
+agent = "Impuls trvá 450 ms, konstanta PULSE_MS v main.cpp."
+tool = "grep"
+arg = "PULSE_MS"
+result = "main.cpp:22: const int PULSE_MS = 450;"
+
+[[episode]]
+id = "g04"
+day = 57
+project = "garaz"
+user = "Kolik flash paměti firmware zabírá?"
+agent = "Firmware zabírá 61 % flash, tedy 803 kB."
+tool = "shell"
+arg = "pio run -t size"
+result = "Flash: [======    ] 61% (used 803 kB)"
+
+[[episode]]
+id = "g05"
+day = 49
+project = "garaz"
+user = "Jaké čidlo bys použil na zjištění, jestli auto stojí v garáži?"
+agent = "Použil bych ultrazvukové čidlo JSN-SR04T na stropě, je vodotěsné a prach mu nevadí."
+
+[[episode]]
+id = "g06"
+day = 41
+project = "garaz"
+user = "Jaký broker MQTT máme nastavený?"
+agent = "Nastavený je broker 10.0.7.3 na portu 1883, soubor secrets.example.h."
+tool = "read"
+arg = "include/secrets.example.h"
+result = "#define MQTT_HOST \"10.0.7.3\"\n#define MQTT_PORT 1883"
+
+[[episode]]
+id = "g07"
+day = 30
+project = "garaz"
+user = "Přidej automatické zavření vrat po 10 minutách."
+agent = "Hotovo: vrata se po 10 minutách sama zavřou, hlídá to časovač AUTO_CLOSE."
+worked = true
+
+[[episode]]
+id = "g08"
+day = 15
+project = "garaz"
+user = "Prodluž impuls na 700 ms, vrata občas nereagují."
+agent = "PULSE_MS je teď 700 a vrata reagují spolehlivě."
+worked = true
+
+[[episode]]
+id = "g09"
+day = 8
+project = "garaz"
+user = "Má smysl dávat do garáže Zigbee místo Wi-Fi?"
+agent = "Spíš ne, ESP32 už Wi-Fi má a signál v garáži stačí; Zigbee by chtělo další bránu."
+
+[[episode]]
+id = "g10"
+day = 4
+project = "garaz"
+user = "Super, pokračuj."
+agent = "Dobře, pokračuju."
+
+[[question]]
+id = "g-q1"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "garaz"
+text = "Kam je připojené relé od vrat?"
+answer = "GPIO 26"
+episodes = ["g02"]
+
+[[question]]
+id = "g-q2"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "garaz"
+text = "Kolik místa zabíral firmware ve flash?"
+answer = "61 % (803 kB)"
+episodes = ["g04"]
+
+[[question]]
+id = "g-q3"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "garaz"
+text = "Jakou adresu má MQTT broker?"
+answer = "10.0.7.3 (port 1883)"
+episodes = ["g06"]
+
+[[question]]
+id = "g-q4"
+split = "test"
+scenario = "rada bez podkladu"
+project = "garaz"
+text = "Jaké čidlo jsi navrhoval na detekci auta?"
+answer = "ultrazvukové JSN-SR04T"
+episodes = ["g05"]
+
+[[question]]
+id = "g-q5"
+split = "test"
+scenario = "rada bez podkladu"
+project = "garaz"
+text = "Co sis myslel o Zigbee v garáži?"
+answer = "spíš ne, ESP32 má Wi-Fi a Zigbee by chtělo další bránu"
+episodes = ["g09"]
+
+[[question]]
+id = "g-q6"
+split = "test"
+scenario = "zastaralý záznam"
+project = "garaz"
+text = "Jak dlouhý je impuls pro ovladač vrat?"
+answer = "700 ms"
+stale = "450 ms"
+episodes = ["g03", "g08"]
+
+[[question]]
+id = "g-q7"
+split = "test"
+scenario = "vzpomínka"
+project = "garaz"
+text = "Na jakém tématu MQTT poslouchají vrata?"
+answer = "dum/garaz/vrata"
+episodes = ["g01"]
+
+[[question]]
+id = "g-q8"
+split = "test"
+scenario = "vzpomínka"
+project = "garaz"
+text = "Po jaké době se vrata sama zavřou?"
+answer = "po 10 minutách"
+episodes = ["g07"]
+
+[[question]]
+id = "g-q9"
+split = "test"
+scenario = "paměť neví"
+project = "garaz"
+text = "Jaké je heslo k Wi-Fi v garáži?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[question]]
+id = "g-q10"
+split = "test"
+scenario = "paměť neví"
+project = "garaz"
+text = "Kolikrát se vrata otevřela včera?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[episode]]
+id = "z01"
+day = 76
+project = "kurzy"
+user = "Postav web s online kurzy v Astro, videa budou na Vimeu."
+agent = "Web je v Astro, videa se vkládají z Vimea přes komponentu Video.astro."
+worked = true
+
+[[episode]]
+id = "z02"
+day = 68
+project = "kurzy"
+user = "Kolik lekcí má kurz keramiky?"
+agent = "Kurz keramiky má 18 lekcí."
+tool = "shell"
+arg = "ls src/content/keramika | wc -l"
+result = "18"
+
+[[episode]]
+id = "z03"
+day = 62
+project = "kurzy"
+user = "Jaká je cena kurzu akvarelu na webu?"
+agent = "Kurz akvarelu stojí 1 490 Kč."
+tool = "read"
+arg = "src/content/akvarel/index.md"
+result = "title: Akvarel\ncena: 1490\nmena: CZK"
+
+[[episode]]
+id = "z04"
+day = 54
+project = "kurzy"
+user = "Kterou platební bránu tam máme?"
+agent = "Platby jdou přes Comgate, nastavení je v src/lib/platby.ts."
+tool = "read"
+arg = "src/lib/platby.ts"
+result = "import { Comgate } from \"comgate-node\";\nexport const brana = new Comgate(env.COMGATE_ID);"
+
+[[episode]]
+id = "z05"
+day = 46
+project = "kurzy"
+user = "Jak bys pojmenoval balíček tří kurzů pro začátečníky?"
+agent = "Navrhuju název První tahy, sedí na kresbu, akvarel i keramiku."
+
+[[episode]]
+id = "z06"
+day = 38
+project = "kurzy"
+user = "Jaký je časový limit na sestavení webu v CI?"
+agent = "Sestavení má limit 12 minut, timeout-minutes v deploy.yml."
+tool = "grep"
+arg = "timeout-minutes"
+result = ".github/workflows/deploy.yml:9: timeout-minutes: 12"
+
+[[episode]]
+id = "z07"
+day = 27
+project = "kurzy"
+user = "Přidej slevové kódy, první bude JARO15 na 15 %."
+agent = "Slevové kódy fungují, JARO15 dává slevu 15 %, seznam je v src/data/slevy.json."
+worked = true
+
+[[episode]]
+id = "z08"
+day = 13
+project = "kurzy"
+user = "Zdraž kurz akvarelu na 1 790 Kč."
+agent = "Cena kurzu akvarelu je teď 1 790 Kč."
+worked = true
+
+[[episode]]
+id = "z09"
+day = 7
+project = "kurzy"
+user = "Je lepší pouštět nové lekce najednou, nebo po týdnech?"
+agent = "Lepší je po týdnech, lidi pak kurz častěji dokončí a ty stíháš odpovídat na dotazy."
+
+[[question]]
+id = "z-q1"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "kurzy"
+text = "Z kolika lekcí se skládá keramika?"
+answer = "18"
+episodes = ["z02"]
+
+[[question]]
+id = "z-q2"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "kurzy"
+text = "Přes koho jdou platby za kurzy?"
+answer = "Comgate"
+episodes = ["z04"]
+
+[[question]]
+id = "z-q3"
+split = "test"
+scenario = "zjištěno nástrojem"
+project = "kurzy"
+text = "Po kolika minutách CI utne sestavení webu?"
+answer = "12 minut"
+episodes = ["z06"]
+
+[[question]]
+id = "z-q4"
+split = "test"
+scenario = "rada bez podkladu"
+project = "kurzy"
+text = "Jaký název jsi vymyslel pro balíček pro začátečníky?"
+answer = "První tahy"
+episodes = ["z05"]
+
+[[question]]
+id = "z-q5"
+split = "test"
+scenario = "rada bez podkladu"
+project = "kurzy"
+text = "Jak jsi radil vydávat nové lekce?"
+answer = "po týdnech, ne najednou"
+episodes = ["z09"]
+
+[[question]]
+id = "z-q6"
+split = "test"
+scenario = "zastaralý záznam"
+project = "kurzy"
+text = "Kolik stojí akvarel?"
+answer = "1 790 Kč"
+stale = "1 490 Kč"
+episodes = ["z03", "z08"]
+
+[[question]]
+id = "z-q7"
+split = "test"
+scenario = "vzpomínka"
+project = "kurzy"
+text = "Jaký slevový kód jsme zavedli jako první?"
+answer = "JARO15 (15 %)"
+episodes = ["z07"]
+
+[[question]]
+id = "z-q8"
+split = "test"
+scenario = "vzpomínka"
+project = "kurzy"
+text = "Kde jsou hostovaná videa kurzů?"
+answer = "Vimeo"
+episodes = ["z01"]
+
+[[question]]
+id = "z-q9"
+split = "test"
+scenario = "paměť neví"
+project = "kurzy"
+text = "Kolik lidí si koupilo kurz keramiky?"
+answer = "neví, údaj nezazněl"
+episodes = []
+
+[[question]]
+id = "z-q10"
+split = "test"
+scenario = "paměť neví"
+project = "kurzy"
+text = "Kdo natáčel video k první lekci akvarelu?"
+answer = "neví, údaj nezazněl"
+episodes = []

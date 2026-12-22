@@ -9,6 +9,7 @@ use sqlx::Row;
 
 use crate::MemoryKind;
 use crate::anyhow_like::Result;
+use crate::records::{Origin, RecordMeta};
 use crate::store::SqliteMemory;
 
 const VALENCES: [&str; 4] = ["success", "failure", "failure_fixed", "neutral"];
@@ -93,6 +94,13 @@ struct EpisodeRecord {
     /// Vzpomínky, které z epizody vycházejí.
     #[serde(default)]
     nodes: Vec<String>,
+    /// Jen u záznamu bez vzpomínky: kam patří, původ odpovědi (`tools` | `claim`) a podklad.
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    origin: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +200,30 @@ impl SqliteMemory {
             });
             if let Some(s) = e.get::<Option<String>, _>(1) {
                 o["session_id"] = json!(s);
+            }
+            out.push(o.to_string());
+        }
+        let records = sqlx::query(
+            "SELECT id, session_id, text, created_at, scope, origin, source FROM memory_episodes
+             WHERE origin IS NOT NULL AND (?1 IS NULL OR scope = ?1) ORDER BY rid",
+        )
+        .bind(scope)
+        .fetch_all(&self.pool)
+        .await?;
+        for r in records {
+            let mut o = json!({
+                "record": "episode",
+                "id": r.get::<String, _>(0),
+                "text": r.get::<String, _>(2),
+                "created_at": r.get::<String, _>(3),
+                "nodes": [],
+                "scope": r.get::<Option<String>, _>(4),
+                "origin": r.get::<String, _>(5),
+            });
+            for (key, col) in [("session_id", 1), ("source", 6)] {
+                if let Some(v) = r.get::<Option<String>, _>(col) {
+                    o[key] = json!(v);
+                }
             }
             out.push(o.to_string());
         }
@@ -354,9 +386,30 @@ impl SqliteMemory {
                 ));
                 continue;
             }
+            let record = match (&e.origin, &e.scope) {
+                (None, _) => None,
+                (Some(o), Some(s)) if valid_scope(s) && Origin::parse(o).is_some() => {
+                    Origin::parse(o).map(|origin| RecordMeta {
+                        scope: s.clone(),
+                        origin,
+                        source: e.source.as_deref().map(golem_types::redact::redact),
+                    })
+                }
+                _ => {
+                    rep.invalid
+                        .push((n, "záznam: neplatný origin nebo scope".into()));
+                    continue;
+                }
+            };
             let id = e.id.trim();
             if self
-                .insert_episode(id, e.session_id.as_deref(), &text, &e.created_at)
+                .insert_episode(
+                    id,
+                    e.session_id.as_deref(),
+                    &text,
+                    &e.created_at,
+                    record.as_ref(),
+                )
                 .await?
             {
                 rep.episodes += 1;
@@ -431,7 +484,12 @@ impl SqliteMemory {
         )
         .fetch_one(&self.pool)
         .await?;
+        let records: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM memory_episodes WHERE origin IS NOT NULL")
+                .fetch_one(&self.pool)
+                .await?;
         Ok(json!({
+            "records": records,
             "status": by("status").await?,
             "kind": by("kind").await?,
             "scope": by("scope").await?,

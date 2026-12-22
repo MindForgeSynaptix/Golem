@@ -15,6 +15,7 @@ pub mod index;
 pub mod kb;
 pub mod profile;
 pub mod recall;
+pub mod records;
 pub mod store;
 pub mod text;
 pub mod transfer;
@@ -29,6 +30,7 @@ pub use episodes::Evidence;
 pub use kb::{AddOutcome, KbConfig, KbHit, KbSearch, KnowledgeBase, NewDocument};
 pub use profile::{ProfileItem, render_profile};
 pub use recall::{Cue, Recall, Recalled, ScoreParts, Timings, cited_short_ids, short_id};
+pub use records::{Origin, RecordHit};
 pub use store::{NewMemory, RememberOutcome, SqliteMemory};
 pub use transfer::ImportReport;
 
@@ -179,6 +181,17 @@ pub struct MemoryConfig {
     pub evidence_items: usize,
     /// Nejmenší podobnost dotazu s úsekem epizody, aby se přidal.
     pub evidence_min_similarity: f32,
+    /// Kolik záznamů rozhovorů bez vzpomínky smí doplnit blok (0 = neukládat ani nehledat).
+    pub record_items: usize,
+    /// Nejmenší relevance záznamu, jehož údaj je doložený nástrojem…
+    pub record_min_relevance: f64,
+    /// …a tvrzení agenta bez podkladu.
+    pub record_claim_min_relevance: f64,
+    /// Kolik dní od vzniku nebo poslední citace záznam zůstane (doložený / tvrzení).
+    pub record_days: i64,
+    pub record_claim_days: i64,
+    /// Nejvýš tolik záznamů celkem; nejstarší se smažou při konsolidaci.
+    pub record_max: usize,
     /// Brána vložení do kontextu: relevance = podobnost + `lexical_weight` × pokrytí slov dotazu.
     /// Pod `inject_min_relevance` se vzpomínka nevloží, i kdyby v bloku nebylo nic…
     pub inject_min_relevance: f64,
@@ -216,6 +229,12 @@ impl Default for MemoryConfig {
             candidates_episode: 20,
             evidence_items: 3,
             evidence_min_similarity: 0.45,
+            record_items: 2,
+            record_min_relevance: 0.8,
+            record_claim_min_relevance: 0.85,
+            record_days: 90,
+            record_claim_days: 60,
+            record_max: 2000,
             inject_min_relevance: 0.42,
             inject_max_drop: 0.25,
             inject_strong_relevance: 0.6,

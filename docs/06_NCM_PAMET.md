@@ -53,7 +53,9 @@ MemoryEdge {
 `memory_fts` (SQLite FTS5, bez diakritiky, BM25); migrace `0006_memory.sql`. Původní epizody
 (blok 8, migrace `0008_memory_episodes.sql`): `memory_episodes` (znění rozhovoru po redakci tajemství),
 `memory_sources` (ze kterých epizod vzpomínka vychází), `memory_episode_chunks` (úseky do 600 znaků,
-nejvýš 10 na epizodu, každý s vektorem) a `memory_episode_fts`. Vektory aktivních
+nejvýš 10 na epizodu, každý s vektorem) a `memory_episode_fts`. Rozhovor, ze kterého vzpomínka nevznikla,
+může zůstat jako **záznam rozhovoru** (blok 9, migrace `0009_memory_records.sql`): řádek v `memory_episodes`
+s původem `origin` (`tools` / `claim`), `source`, `scope` a použitím; má vlastní vektorový index. Vektory aktivních
 uzlů drží `golem-memory` v RAM a hledá přesně (10K × 1024 ≈ 40 MB, ~5 ms); graf se čte po
 skocích z indexovaných hran, bez celé kopie v RAM.
 
@@ -175,6 +177,25 @@ nejlepší (ta se počítá nejvýš jako 0,95, aby dotaz na dvě věci dostal o
 ani stáří rozhodují jen o pořadí, ne o vložení. Když neprojde nic, blok se nevloží.
 Bez embedding serveru rozhodují jen slova a platí samostatný nízký práh.
 
+**Záznamy rozhovorů (blok 9, `golem-memory/src/records.rs`).** Enkodér zapisuje jen to, co má signál
+salience. Otázka „kterou verzi Flasku máme?“ žádný nemá, takže se dřív ztratila i odpověď, kterou agent
+vyčetl ze souboru. Teď zůstane v původním znění, bez volání modelu (jen vektor), a rozlišuje se původ:
+
+| Původ | Kdy | V bloku | Práh | Životnost |
+|---|---|---|---|---|
+| `tools` (zjištěno) | hodnota z odpovědi je ve výstupu zjišťovacího nástroje (read, grep, shell, lsp…) | „agent to tehdy zjistil přes read requirements.txt“ | `record_min_relevance` | `record_days` |
+| `claim` (neověřeno) | odpověď na otázku bez práce nástrojů | „tohle jsi tehdy odpověděl; NEOVĚŘENO, bez podkladu“; nejvýš jeden a sám | `record_claim_min_relevance` | `record_claim_days` |
+
+- **Přednost mají vzpomínky:** záznam se vloží, jen když na dotaz sedí líp než nejlepší vzpomínka v bloku,
+  tvrzení o 0,15 líp. Když je nejlepší vzpomínka v bloku novější, záznam nese „při rozporu platí ony“. Hodnota,
+  kterou mezitím něco nahradilo, je označená `[dříve]`; tvrzení s takovou hodnotou se nevloží vůbec.
+- **Agent si vlastní dohad nepotvrdí:** neukládá se odpověď, která jen opakuje vybavenou paměť, ani běh
+  s nedůvěryhodným obsahem (web, MCP). Opakovaná otázka záznam přepíše novějším, ale tvrzení nikdy
+  nepřepíše údaj zjištěný nástrojem.
+- Záznam není vzpomínka: nejde do profilu ani do reflexí a nic nenahrazuje. Životnost běží od vzniku nebo
+  poslední citace, prošlé (a nad `record_max`) maže konsolidace. Agentovo `memory forget` ho jen
+  skryje, smazat ho může uživatel (UI, `golem memory forget`).
+
 ## 6. Zpětná vazba (učení paměti)
 
 - **Použití**: model cituje `[m:id]` (instrukce v systémovém promptu) nebo judge/heuristika
@@ -214,7 +235,7 @@ skoro stejná jako jiná z téhož shluku (podobnost ≥ 0,75) se zahodí; zdroj
 jednou; (4) rozpory → hrany `contradicts` a seznam v reportu (rozhodne uživatel); od bloku 8 navíc doplnění
 vektorů epizod a porovnání dosud neporovnaných vzpomínek se staršími (rozpor → náhrada); (5) rozklad:
 starší než `decay_min_age_days` 30, důležitost < 0,35, ACT-R aktivace (bez `retrieved`) < −7 →
-`archived`; nikdy připnuté, preference ani reflexe. Replay pro Trace2Skill zatím ne (F4/F5).
+`archived`; nikdy připnuté, preference ani reflexe; od bloku 9 i smazání prošlých záznamů rozhovorů. Replay pro Trace2Skill zatím ne (F4/F5).
 
 ## 8. Knowledge base (dokumenty) vs. NCM
 
@@ -251,10 +272,10 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Kanál | Operace |
 |---|---|
 | Nástroj `memory` | `search(query, scope, k)`, `remember(content, kind)`, `forget(id)` (potvrzení), `pin(id)` |
-| UI „Paměť“ | ✅ blok 4 (`apps/desktop/src/components/MemoryPanel.tsx`): metriky (aktivní podle druhu, podíl citovaných z vybavených za 7 dní, vazby, poslední konsolidace), časová osa nových vzpomínek po dnech, výpis s filtry (fulltext bez diakritiky, scope, druh, stav, připnuté) a stránkováním, detail (původ, důležitost/jistota/síla, entity, přístupy) s grafem sousedů (1 krok, vlastní SVG místo Sigma.js – bez nové závislosti; celý graf později), oprava (nová verze nahradí starou a převezme hrany), připnutí, archivace/obnovení, konsolidace teď i náhled; citace `[m:id]` v chatu otevřou detail. Trvalé mazání a export z UI zatím ne (export: `golem memory export`) |
-| API | ✅ WebSocket `memory` (`op`: overview, browse, show, pin, forget, restore, revise) a `memory_consolidate` (docs/13); ruční úpravy → event `memory.edited` |
-| Export/import | JSONL (uzly + hrany + původní epizody), kompatibilní mezi verzemi – ✅ `golem memory export [--all] [--scope] [-o]` / `import` (id se zachová, opakovaný import nic nezdvojí, vektory se neexportují a po importu se doplní) |
-| CLI | ✅ `golem memory [stats\|list\|search\|show\|forget\|pin [--off]\|profile\|consolidate [--dry-run]\|export\|import\|bench]` |
+| UI „Paměť“ | ✅ blok 4 (`apps/desktop/src/components/MemoryPanel.tsx`): metriky (aktivní podle druhu, podíl citovaných z vybavených za 7 dní, vazby, poslední konsolidace), časová osa nových vzpomínek po dnech, výpis s filtry (fulltext bez diakritiky, scope, druh, stav, připnuté) a stránkováním, detail (původ, důležitost/jistota/síla, entity, přístupy) s grafem sousedů (1 krok, vlastní SVG místo Sigma.js – bez nové závislosti; celý graf později), oprava (nová verze nahradí starou a převezme hrany), připnutí, archivace/obnovení, konsolidace teď i náhled; citace `[m:id]` v chatu otevřou detail; filtr Stav „rozhovory bez vzpomínky“ (blok 9) vypíše záznamy rozhovorů s původem a umí je smazat. Trvalé mazání a export z UI zatím ne (export: `golem memory export`) |
+| API | ✅ WebSocket `memory` (`op`: overview, browse, show, pin, forget, restore, revise, records, forget_record) a `memory_consolidate` (docs/13); ruční úpravy → event `memory.edited` |
+| Export/import | JSONL (uzly + hrany + původní epizody a záznamy rozhovorů), kompatibilní mezi verzemi – ✅ `golem memory export [--all] [--scope] [-o]` / `import` (id se zachová, opakovaný import nic nezdvojí, vektory se neexportují a po importu se doplní) |
+| CLI | ✅ `golem memory [stats\|list\|search\|show\|forget\|pin [--off]\|profile\|records\|consolidate [--dry-run]\|export\|import\|bench]` |
 | Knowledge base | ✅ nástroj `kb` (search, read, list) a `golem kb [stats\|add <cesta\|url>… [--scope global\|project]\|list\|search\|show\|remove\|reembed]` (kap. 8) |
 
 ## 10. Metriky a cíle (paměťový benchmark `golem memory bench`)
@@ -291,6 +312,8 @@ Testovací scénáře: víceúrovňové relace s opakující se chybou, změna p
 8. ✅ Blok 8 ([F3-blok8](../eval/reports/F3-blok8.md)): původní epizody u vzpomínek (kap. 3 a 5), náhrady se
    sloučením (kap. 4), brána relevance (kap. 5), nová neviděná osa `timeline-test`. Neviděný test:
    NCM správně 88 %, vektorový RAG 95 % (rozdíl neprůkazný) – RAG neporáží.
+9. ✅ Blok 9 ([F3-blok9](../eval/reports/F3-blok9.md)): záznamy rozhovorů bez vzpomínky (kap. 5). Neviděný test
+   otázek tohoto typu: správně 81 % (bez záznamů 38 %, vektorový RAG 100 %).
 
 ## 12. Profil uživatele („uživatelský model“, blok 7)
 

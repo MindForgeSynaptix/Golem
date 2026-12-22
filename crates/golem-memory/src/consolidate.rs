@@ -116,6 +116,8 @@ pub struct ConsolidationReport {
     pub skipped: usize,
     pub contradictions: Vec<Contradiction>,
     pub archived: Vec<String>,
+    /// Prošlé záznamy rozhovorů bez vzpomínky (smazané; při dry-run ke smazání).
+    pub expired_records: usize,
     /// (stará, nová) – změny, které se našly až při porovnání ve spánku.
     pub superseded: Vec<(String, String)>,
     pub llm_calls: usize,
@@ -440,6 +442,15 @@ pub async fn consolidate(
             }
         }
         Err(e) => rep.errors.push(format!("rozklad: {e}")),
+    }
+    // 6. prošlé záznamy rozhovorů
+    match mem.expired_records(now).await {
+        Ok(ids) if opts.dry_run => rep.expired_records = ids.len(),
+        Ok(ids) => match mem.delete_records(&ids).await {
+            Ok(n) => rep.expired_records = n,
+            Err(e) => rep.errors.push(format!("prošlé záznamy: {e}")),
+        },
+        Err(e) => rep.errors.push(format!("prošlé záznamy: {e}")),
     }
     rep
 }

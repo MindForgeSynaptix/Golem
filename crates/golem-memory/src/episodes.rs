@@ -8,8 +8,9 @@
 //! - **vybavení**: k nejlepším vzpomínkám se přidá úsek, který sedí na dotaz; hodnoty, které
 //!   mezitím nahradila novější vzpomínka, jsou v něm označené `[dříve]`.
 //!
-//! Ukládá se jen epizoda, ze které nějaká vzpomínka vznikla nebo se posílila; tajemství se
-//! odstraní při zápisu a běhy s nedůvěryhodným obsahem enkodér nezpracovává vůbec.
+//! Epizoda tady patří ke vzpomínce, která z ní vznikla nebo se posílila; běh bez vzpomínky drží
+//! [`crate::records`]. Tajemství se odstraní při zápisu a běhy s nedůvěryhodným obsahem enkodér
+//! nezpracovává vůbec.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -20,13 +21,14 @@ use sqlx::Row;
 
 use crate::anyhow_like::Result;
 use crate::index::{dot, to_blob};
+use crate::records::RecordMeta;
 use crate::store::{SqliteMemory, parse_ts};
 use crate::text::{contained, squash, value_tokens};
 
 /// Délka úseku ve znacích (úsek = jednotka hledání i vložení do kontextu).
 const CHUNK_CHARS: usize = 600;
 /// Nejvýš úseků na epizodu (vektor 1024 složek ≈ 4 KB na disku i v RAM).
-const MAX_CHUNKS: usize = 10;
+pub(crate) const MAX_CHUNKS: usize = 10;
 /// Kolik znaků zadání se přidá před vektor dalších úseků, aby úsek nesl i téma.
 const LEAD_CHARS: usize = 160;
 /// Úsek, jehož slova už skoro celá jsou ve vzpomínce, nic nepřidává.
@@ -111,7 +113,7 @@ pub(crate) fn chunk_key(episode: &str, n: i64) -> String {
 }
 
 /// Označí v úseku hodnoty, které už neplatí (`8020` → `8020 [dříve]`).
-fn mark_stale(text: &str, stale: &BTreeSet<String>) -> String {
+pub(crate) fn mark_stale(text: &str, stale: &BTreeSet<String>) -> String {
     if stale.is_empty() {
         return text.to_string();
     }
@@ -146,27 +148,34 @@ impl SqliteMemory {
         }
         let id = golem_types::MemoryId::new().0;
         let at = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        self.insert_episode(&id, session_id, &text, &at).await?;
+        self.insert_episode(&id, session_id, &text, &at, None)
+            .await?;
         self.embed_episodes(MAX_CHUNKS).await?;
         Ok(id)
     }
 
-    /// Vloží epizodu a její úseky bez vektorů (i pro import). `false` = id už existuje.
+    /// Vloží epizodu a její úseky bez vektorů (i pro import); `record` = samostatný záznam bez
+    /// vzpomínky. `false` = id už existuje.
     pub(crate) async fn insert_episode(
         &self,
         id: &str,
         session_id: Option<&str>,
         text: &str,
         at: &str,
+        record: Option<&RecordMeta>,
     ) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let n = sqlx::query(
-            "INSERT OR IGNORE INTO memory_episodes (id, session_id, text, created_at) VALUES (?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO memory_episodes (id, session_id, text, created_at, scope, origin, source)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(id)
         .bind(session_id)
         .bind(text)
         .bind(at)
+        .bind(record.map(|r| r.scope.as_str()))
+        .bind(record.map(|r| r.origin.as_str()))
+        .bind(record.and_then(|r| r.source.as_deref()))
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -202,8 +211,9 @@ impl SqliteMemory {
         };
         let model = e.model_id();
         let rows = sqlx::query(
-            "SELECT c.episode_id, c.n, c.text, f.text FROM memory_episode_chunks c
+            "SELECT c.episode_id, c.n, c.text, f.text, e.origin FROM memory_episode_chunks c
              JOIN memory_episode_chunks f ON f.episode_id = c.episode_id AND f.n = 0
+             JOIN memory_episodes e ON e.id = c.episode_id
              WHERE c.model IS NULL OR c.model != ?
              ORDER BY c.rowid DESC LIMIT ?",
         )
@@ -240,7 +250,11 @@ impl SqliteMemory {
                 .bind(n)
                 .execute(&self.pool)
                 .await?;
-                if let Ok(mut ix) = self.chunks.write() {
+                let index = match r.get::<Option<String>, _>(4) {
+                    Some(_) => &self.records,
+                    None => &self.chunks,
+                };
+                if let Ok(mut ix) = index.write() {
                     ix.upsert(&chunk_key(&id, n), &v);
                 }
                 done += 1;
@@ -326,7 +340,8 @@ impl SqliteMemory {
         if let Some(f) = fts {
             let ids: Vec<String> = sqlx::query_scalar(
                 "SELECT e.id FROM memory_episode_fts JOIN memory_episodes e ON e.rid = memory_episode_fts.rowid
-                 WHERE memory_episode_fts MATCH ? ORDER BY memory_episode_fts.rank LIMIT ?",
+                 WHERE memory_episode_fts MATCH ? AND e.origin IS NULL
+                 ORDER BY memory_episode_fts.rank LIMIT ?",
             )
             .bind(f)
             .bind(k as i64)

@@ -1046,3 +1046,290 @@ async fn sleep_compares_pending_memories() {
     let rep = consolidate(&mem, Some(&enc), prompt, &opts).await;
     assert_eq!(rep.llm_calls, 0, "každá vzpomínka se porovná jednou");
 }
+
+mod records {
+    use super::*;
+    use golem_memory::records::draft;
+    use golem_memory::{Episode, Origin, ScopePolicy};
+    use golem_types::{ContentPart, Message, Role, ToolCall};
+
+    fn policy() -> ScopePolicy {
+        ScopePolicy {
+            project: Some("project:web".into()),
+            persona: None,
+        }
+    }
+
+    fn message(role: Role, text: &str) -> Message {
+        Message {
+            role,
+            content: vec![ContentPart::Text { text: text.into() }],
+            tool_calls: vec![],
+            tool_call_id: None,
+            reasoning: None,
+        }
+    }
+
+    /// Běh: otázka, volitelně jedno volání nástroje s výstupem, odpověď.
+    fn run(question: &str, tool: Option<(&str, &str, &str)>, answer: &str) -> Episode {
+        let mut messages = vec![];
+        if let Some((name, path, result)) = tool {
+            let mut call = message(Role::Assistant, "");
+            call.tool_calls.push(ToolCall {
+                id: "c1".into(),
+                name: name.into(),
+                arguments: serde_json::json!({ "path": path }),
+            });
+            let mut out = message(Role::Tool, result);
+            out.tool_call_id = Some("c1".into());
+            messages = vec![call, out];
+        }
+        Episode {
+            session_id: Some("s1".into()),
+            user_text: question.into(),
+            messages,
+            final_text: answer.into(),
+            completed: true,
+            ..Default::default()
+        }
+    }
+
+    const PORT: &str = "Na jakém portu poslouchá galerie obrázků?";
+
+    fn port_from_file() -> Episode {
+        run(
+            PORT,
+            Some(("read", "config/app.toml", "[server]\nport = 8020")),
+            "Galerie obrázků poslouchá na portu 8020.",
+        )
+    }
+
+    /// Původ podle toho, jestli je údaj ve výstupu nástroje; ozvěna paměti, neúspěch
+    /// a drobnosti se neukládají.
+    #[test]
+    fn origin_is_decided_by_tool_output() {
+        let d = draft(&port_from_file(), false).unwrap();
+        assert_eq!(d.origin, Origin::Tools);
+        assert_eq!(d.source.as_deref(), Some("read config/app.toml"));
+        let origin = |e: &Episode, asked| draft(e, asked).map(|d| d.origin);
+
+        // nástroj běžel, ale údaj v jeho výstupu není → jen tvrzení
+        let mut e = run(
+            PORT,
+            Some(("read", "config/app.toml", "[server]\nworkers = 2")),
+            "Galerie obrázků poslouchá na portu 8020.",
+        );
+        assert_eq!(origin(&e, false), Some(Origin::Claim));
+        assert_eq!(
+            origin(&e, true),
+            None,
+            "model už rozhodl, že to za nic nestojí"
+        );
+        // chyba nástroje ani paměť nejsou podklad
+        e = run(
+            PORT,
+            Some(("read", "x", "CHYBA: 8020")),
+            "Port je asi 8020.",
+        );
+        assert_eq!(origin(&e, false), Some(Origin::Claim));
+        e = run(PORT, Some(("memory", "x", "port 8020")), "Port je 8020.");
+        assert_eq!(origin(&e, false), Some(Origin::Claim));
+
+        // odpověď jen opakuje vybavenou paměť
+        e.recalled = vec!["Galerie obrázků má port 8020.".into()];
+        assert_eq!(origin(&e, false), None);
+        // totéž doložené nástrojem taky nic nepřidává, nová hodnota ano
+        e = port_from_file();
+        e.recalled = vec!["Galerie obrázků má port 8020.".into()];
+        assert_eq!(origin(&e, false), None);
+        e.recalled = vec!["Galerie obrázků má port 7000.".into()];
+        assert_eq!(origin(&e, false), Some(Origin::Tools));
+
+        for (q, a) in [
+            ("Ahoj, jak se máš?", "Dobře, díky za optání."),
+            ("Kolik je 15 % z 2400?", "Je to přesně 360."),
+            (PORT, "To nevím, v projektu to nikde není."),
+            ("Pokračuj.", "Dobře, pokračuju v práci."),
+        ] {
+            assert_eq!(origin(&run(q, None, a), false), None, "{q}");
+        }
+        e = port_from_file();
+        e.completed = false;
+        assert_eq!(origin(&e, false), None, "přerušený běh");
+    }
+
+    /// Záznam doplní blok, jen když paměť odpověď nemá, a je v něm poznat, odkud je.
+    #[tokio::test]
+    async fn record_fills_gap_and_yields_to_memory() {
+        let (_s, mem) = memory().await;
+        let (id, origin) = mem
+            .store_record(&port_from_file(), &policy(), false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(origin, Origin::Tools);
+        assert_eq!(mem.count().await.unwrap(), 0, "vzpomínka nevznikla");
+        let mut cue = Cue::new("Na jakém portu poslouchá galerie?");
+        cue.scopes = vec!["project:web".into(), "user".into(), "global".into()];
+        let r = mem.recall(&cue).await.unwrap();
+        assert!(r.items.is_empty() && r.records.len() == 1, "{r:#?}");
+        let block = r.render();
+        assert!(
+            block.contains("zjistil přes read config/app.toml"),
+            "{block}"
+        );
+        assert_eq!((r.ids().len(), r.all_ids()), (0, vec![id.clone()]));
+
+        // jiný projekt ho nevidí, nesouvisející otázka taky ne
+        cue.scopes = vec!["project:jiny".into(), "user".into()];
+        assert!(mem.recall(&cue).await.unwrap().is_empty());
+        cue.scopes = vec!["project:web".into()];
+        cue.text = "Kdy jede vlak do Brna?".into();
+        assert!(mem.recall(&cue).await.unwrap().is_empty());
+
+        // novější jistá vzpomínka s jinou hodnotou má přednost
+        cue.text = "Na jakém portu poslouchá galerie?".into();
+        mem.remember(NewMemory::new(
+            MemoryKind::Semantic,
+            "project:web",
+            "Na portu 8035 poslouchá galerie.",
+        ))
+        .await
+        .unwrap();
+        let r = mem.recall(&cue).await.unwrap();
+        assert_eq!(r.items.len(), 1);
+        assert!(
+            r.records
+                .iter()
+                .all(|x| x.older && x.line().contains("při rozporu platí ony")),
+            "{r:#?}"
+        );
+    }
+
+    /// Hodnota, kterou od té doby nahradila novější vzpomínka: zjištěný údaj se označí,
+    /// dohad se nevybaví vůbec.
+    #[tokio::test]
+    async fn replaced_values_are_not_presented_as_valid() {
+        for claim in [false, true] {
+            let (_s, mem) = memory().await;
+            let mut e = port_from_file();
+            if claim {
+                e.messages.clear();
+            }
+            mem.store_record(&e, &policy(), false)
+                .await
+                .unwrap()
+                .unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            let old = mem.remember(fact("Backend má 8020.")).await.unwrap();
+            let new = mem.remember(fact("Backend má 8035.")).await.unwrap();
+            mem.supersede(old.id(), new.id()).await.unwrap();
+            let r = mem.recall(&Cue::new(PORT)).await.unwrap();
+            if claim {
+                assert!(r.records.is_empty(), "{r:#?}");
+            } else {
+                assert!(r.records[0].text.contains("8020 [dříve]"), "{r:#?}");
+            }
+        }
+    }
+
+    /// Stejná otázka znovu: jeden záznam. Dohad nenahradí zjištěné, zjištěné nahradí dohad.
+    #[tokio::test]
+    async fn repeated_question_keeps_the_best_record() {
+        let (_s, mem) = memory().await;
+        let claim = run(PORT, None, "Myslím, že galerie jede na 9999.");
+        let list = async || {
+            let v = mem.list_records(None, None, None, 10).await.unwrap();
+            v["items"].as_array().unwrap().clone()
+        };
+        assert!(
+            mem.store_record(&claim, &policy(), false)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            mem.store_record(&port_from_file(), &policy(), false)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let l = list().await;
+        assert_eq!((l.len(), l[0]["origin"].as_str()), (1, Some("tools")));
+        assert!(
+            mem.store_record(&claim, &policy(), false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(list().await.len(), 1);
+    }
+
+    /// Životnost, prodloužení citací, `forget`, export a import; epizod vzpomínek se to netýká.
+    #[tokio::test]
+    async fn lifetime_hide_and_transfer() {
+        let (_s, mem) = memory().await;
+        let store = async |q: &str, tool: bool| {
+            let mut e = run(q, None, "Odpověď zní 8020.");
+            if tool {
+                e.messages = port_from_file().messages;
+            }
+            mem.store_record(&e, &policy(), false)
+                .await
+                .unwrap()
+                .unwrap()
+                .0
+        };
+        let tools = store(PORT, true).await;
+        let claim = store("Jaký port bys dal galerii obrázků?", false).await;
+        let ep = mem
+            .store_episode(None, "Uživatel: port?\nAgent: 8020")
+            .await
+            .unwrap();
+        let day = |d| chrono::Utc::now() + chrono::Duration::days(d);
+        assert!(mem.expired_records(day(59)).await.unwrap().is_empty());
+        assert_eq!(
+            mem.expired_records(day(61)).await.unwrap(),
+            vec![claim.clone()]
+        );
+        assert_eq!(mem.expired_records(day(91)).await.unwrap().len(), 2);
+        assert_eq!(
+            mem.use_records(&[tools.clone(), ep.clone(), "x".into()])
+                .await
+                .unwrap(),
+            vec![tools.clone()]
+        );
+
+        let lines = mem.export_jsonl(None, true).await.unwrap().join("\n");
+        let (_s2, other) = memory().await;
+        let rep = other.import_jsonl(&lines).await.unwrap();
+        assert!(rep.invalid.is_empty(), "{:?}", rep.invalid);
+        assert_eq!(rep.episodes, 2, "epizoda bez vzpomínky se nepřenáší");
+        other.embed_episodes(100).await.unwrap();
+        assert_eq!(
+            other.recall(&Cue::new(PORT)).await.unwrap().records.len(),
+            1
+        );
+        let bad = lines.replace("\"origin\":\"claim\"", "\"origin\":\"jiny\"");
+        assert_eq!(
+            memory()
+                .await
+                .1
+                .import_jsonl(&bad)
+                .await
+                .unwrap()
+                .invalid
+                .len(),
+            1
+        );
+
+        assert!(mem.hide_record(&tools).await.unwrap());
+        let r = mem.recall(&Cue::new(PORT)).await.unwrap();
+        assert!(r.records.iter().all(|x| x.id != tools), "{r:#?}");
+        assert_eq!(
+            mem.delete_records(&[claim, ep]).await.unwrap(),
+            1,
+            "epizodu nechá"
+        );
+    }
+}

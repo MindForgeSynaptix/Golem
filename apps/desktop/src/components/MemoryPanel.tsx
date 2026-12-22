@@ -9,6 +9,7 @@ import {
   KIND_PLURAL,
   plural,
   STATUS_LABEL,
+  RECORDS,
   scopeLabel,
   useMemory,
   type ConsolidationReport,
@@ -16,6 +17,7 @@ import {
   type MemoryItem,
   type MemoryNode,
   type MemoryOverview,
+  type MemoryRecord,
 } from "../memory";
 
 const nf = (v: number, d = 0) => v.toLocaleString("cs-CZ", { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -183,6 +185,7 @@ function ConsolidationResult({ r }: { r: ConsolidationReport }) {
         {!r.dry_run &&
           `, ${plural(r.reflections.length, ["nová reflexe", "nové reflexe", "nových reflexí"])}, ${plural(r.skipped, ["zahozená", "zahozené", "zahozených"])}`}
         , {r.archived.length} do archivu
+        {!!r.expired_records && `, ${plural(r.expired_records, ["prošlý záznam", "prošlé záznamy", "prošlých záznamů"])} rozhovorů`}
         {r.reembedded > 0 && `, doplněno ${plural(r.reembedded, ["vektor", "vektory", "vektorů"])}`}
         {r.dry_run && r.missing_vectors > 0 && `, ${r.missing_vectors} bez vektoru`}.
       </p>
@@ -214,6 +217,7 @@ function Filters({ o }: { o: MemoryOverview | null }) {
   const { filter, setFilter } = useMemory();
   const scopes = Object.keys(o?.stats.scope ?? {});
   const kinds = Object.keys(KIND_LABEL);
+  const records = filter.status === RECORDS;
   const sel = "rounded border border-clay-700 bg-clay-900 px-1.5 py-1 text-[13px] text-parchment";
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-clay-700 px-3 py-2">
@@ -233,24 +237,25 @@ function Filters({ o }: { o: MemoryOverview | null }) {
           </option>
         ))}
       </select>
-      <select value={filter.kind} onChange={(e) => setFilter({ kind: e.target.value })} aria-label="Druh" className={sel}>
+      {!records && <select value={filter.kind} onChange={(e) => setFilter({ kind: e.target.value })} aria-label="Druh" className={sel}>
         <option value="">všechny druhy</option>
         {kinds.map((k) => (
           <option key={k} value={k}>
             {KIND_PLURAL[k]}
           </option>
         ))}
-      </select>
+      </select>}
       <select value={filter.status} onChange={(e) => setFilter({ status: e.target.value })} aria-label="Stav" className={sel}>
         <option value="active">aktivní</option>
         <option value="archived">archiv</option>
         <option value="superseded">nahrazené</option>
         <option value="all">všechny</option>
+        <option value={RECORDS}>rozhovory bez vzpomínky{o?.stats.records ? ` (${nf(o.stats.records)})` : ""}</option>
       </select>
-      <label className="flex items-center gap-1.5 text-[13px] text-parchment-dim">
+      {!records && <label className="flex items-center gap-1.5 text-[13px] text-parchment-dim">
         <input type="checkbox" checked={filter.pinned} onChange={(e) => setFilter({ pinned: e.target.checked })} className="accent-verdigris" />
         připnuté
-      </label>
+      </label>}
     </div>
   );
 }
@@ -279,6 +284,70 @@ function Row({ m, active, onPick }: { m: MemoryItem; active: boolean; onPick: ()
         </div>
       </button>
     </li>
+  );
+}
+
+// ——— rozhovory bez vzpomínky ———
+
+function Trust({ r }: { r: MemoryRecord }) {
+  return r.origin === "tools" ? <span className="text-verdigris">zjištěno nástrojem</span> : <span className="text-brass">▲ neověřeno</span>;
+}
+
+function RecordRow({ r, active, onPick }: { r: MemoryRecord; active: boolean; onPick: () => void }) {
+  const [question, ...answer] = r.text.split("\n");
+  return (
+    <li>
+      <button
+        onClick={onPick}
+        aria-current={active || undefined}
+        className={`block w-full border-l-2 px-3 py-2 text-left ${active ? "border-verdigris bg-clay-800" : "border-transparent hover:bg-clay-850"}`}
+      >
+        <div className="flex items-baseline gap-2 text-[12.5px] text-clay-400">
+          <Trust r={r} />
+          {r.scope && <span className="truncate" title={r.scope}>{scopeLabel(r.scope)}</span>}
+          <span className="ml-auto shrink-0 tabular-nums">{date(r.created_at)}</span>
+        </div>
+        <div className={`mt-0.5 line-clamp-1 text-[13.5px] ${r.hidden ? "text-parchment-dim line-through decoration-clay-500" : ""}`}>
+          {question.replace(/^Uživatel: /, "")}
+        </div>
+        <div className="line-clamp-2 text-[13px] text-parchment-dim">{answer.join(" ").replace(/^Agent \(závěr\): /, "")}</div>
+        <div className="mt-0.5 flex gap-3 text-[12px] text-clay-400">
+          <span className="font-mono">m:{r.short}</span>
+          {r.hidden && <span>agent ho nepoužívá</span>}
+          {r.uses > 0 && <span>použit {r.uses}×</span>}
+        </div>
+      </button>
+    </li>
+  );
+}
+
+function RecordDetail({ r }: { r: MemoryRecord }) {
+  const forgetRecord = useMemory((s) => s.forgetRecord);
+  return (
+    <article className="max-w-[70ch] space-y-4">
+      <div className="flex items-baseline gap-3 text-[13px]">
+        <Trust r={r} />
+        <span className="font-mono text-clay-400">m:{r.short}</span>
+        <span className="ml-auto text-clay-400">{dateTime(r.created_at)}</span>
+      </div>
+      <p className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">{r.text}</p>
+      <p className="text-[13px] text-parchment-dim">
+        {r.origin === "tools" ? (
+          <>Údaj z odpovědi stál ve výstupu nástroje{r.source && <>: <code className="font-mono text-[12.5px] break-all text-parchment">{r.source}</code></>}.</>
+        ) : (
+          "Agent odpověděl bez podkladu. Dostane ji jen s upozorněním, že je neověřená."
+        )}{" "}
+        {r.hidden && "Agent záznam označil za chybný a už ho nepoužívá. "}
+        Do kontextu jde, jen když na dotaz sedí líp než vzpomínky.
+      </p>
+      <button
+        onClick={forgetRecord}
+        className="rounded border border-clay-700 px-2 py-1 text-[13px] hover:bg-clay-800"
+        title="Smaže jen záznam v paměti, relace zůstane"
+      >
+        Smazat záznam
+      </button>
+    </article>
   );
 }
 
@@ -558,11 +627,13 @@ function Detail({ d }: { d: MemoryNode }) {
 export function MemoryPanel() {
   const setMemoryOpen = useGolem((s) => s.setMemoryOpen);
   const link = useGolem((s) => s.link);
-  const { overview, items, next, loading, selected, detail, error, consolidating, consolidation, select, loadMore, consolidate, dismissConsolidation } = useMemory();
+  const { overview, filter, records, record, items, next, loading, selected, detail, error, consolidating, consolidation, select, loadMore, consolidate, dismissConsolidation } = useMemory();
   const listRef = useRef<HTMLUListElement>(null);
   const [narrowDetail, setNarrowDetail] = useState(false);
   useEffect(() => setNarrowDetail(!!selected), [selected]);
-  const empty = useMemo(() => !loading && items.length === 0, [loading, items.length]);
+  const showRecords = filter.status === RECORDS;
+  const count = showRecords ? records.length : items.length;
+  const empty = useMemo(() => !loading && count === 0, [loading, count]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -610,18 +681,18 @@ export function MemoryPanel() {
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {overview ? <Overview o={overview} /> : !error && <p className="px-6 py-4 text-parchment-dim">Načítám…</p>}
-        {error && !detail && <p className="px-6 py-3 text-[13.5px] text-cinnabar">{error}</p>}
+        {error && !detail && !record && <p className="px-6 py-3 text-[13.5px] text-cinnabar">{error}</p>}
 
         <div className="grid grid-cols-1 min-[900px]:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
           <section aria-label="Vzpomínky" className={`border-clay-700 min-[900px]:border-r ${narrowDetail ? "hidden min-[900px]:block" : ""}`}>
             <Filters o={overview} />
             {empty ? (
-              <p className="px-3 py-4 text-[13.5px] text-parchment-dim">Žádná vzpomínka neodpovídá filtru.</p>
+              <p className="px-3 py-4 text-[13.5px] text-parchment-dim">{showRecords ? "Žádný takový rozhovor. Přibývají samy, když se na něco zeptáš a nic z toho nestojí za vzpomínku." : "Žádná vzpomínka neodpovídá filtru."}</p>
             ) : (
               <ul ref={listRef} className={loading ? "opacity-60" : ""}>
-                {items.map((m) => (
-                  <Row key={m.id} m={m} active={m.id === selected} onPick={() => select(m.id)} />
-                ))}
+                {showRecords
+                  ? records.map((r) => <RecordRow key={r.id} r={r} active={r.id === selected} onPick={() => select(r.id)} />)
+                  : items.map((m) => <Row key={m.id} m={m} active={m.id === selected} onPick={() => select(m.id)} />)}
               </ul>
             )}
             {next != null && (
@@ -637,12 +708,14 @@ export function MemoryPanel() {
             <button onClick={() => select(null)} className="mb-3 rounded px-2 py-1 text-[13px] text-parchment-dim hover:bg-clay-800 min-[900px]:hidden">
               Zpět na seznam
             </button>
-            {error && detail && <p className="mb-3 text-[13.5px] text-cinnabar">{error}</p>}
+            {error && (detail || record) && <p className="mb-3 text-[13.5px] text-cinnabar">{error}</p>}
             {detail ? (
               <Detail d={detail} />
+            ) : record ? (
+              <RecordDetail r={record} />
             ) : (
               <p className="max-w-[52ch] text-[13.5px] text-parchment-dim">
-                {selected ? "Načítám…" : "Vyber vzpomínku vlevo: uvidíš, odkud pochází, jak často ji agent použil a s čím souvisí. Opravit ji můžeš přímo tady."}
+                {selected ? "Načítám…" : showRecords ? "Vyber rozhovor vlevo: uvidíš celé znění a z čeho agent vycházel." : "Vyber vzpomínku vlevo: uvidíš, odkud pochází, jak často ji agent použil a s čím souvisí. Opravit ji můžeš přímo tady."}
               </p>
             )}
           </section>
