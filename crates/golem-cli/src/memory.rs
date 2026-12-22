@@ -43,6 +43,9 @@ pub enum MemoryAction {
         #[arg(long)]
         off: bool,
     },
+    /// Profil uživatele (výběr vzpomínek ve scope user, který dostává systémový prompt);
+    /// vždy se přepočítá z aktuální paměti
+    Profile,
     /// Konsolidace („spánek“): vektory, reflexe ze shluků, rozpory, archivace starých
     Consolidate {
         /// Jen ukázat plán (bez modelu a bez zápisu)
@@ -162,6 +165,12 @@ pub fn print_report(r: &ConsolidationReport) {
             r.llm_calls
         );
     }
+    if !r.superseded.is_empty() {
+        println!("  změny nalezené při porovnání: {}", r.superseded.len());
+        for (old, new) in &r.superseded {
+            println!("    [m:{}] nahradila [m:{}]", short_id(new), short_id(old));
+        }
+    }
     if !r.contradictions.is_empty() {
         println!("  rozpory k rozhodnutí ({}):", r.contradictions.len());
         for k in &r.contradictions {
@@ -269,7 +278,7 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
                     i.kind,
                     i.score,
                     i.scope,
-                    i.content.replace('\n', " ")
+                    i.text()
                 );
             }
             eprintln!(
@@ -307,10 +316,24 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
                     .unwrap_or_default();
                 println!("  {dir} {kind:<13} {w:.2} [m:{}] {text}", short_id(&other));
             }
+            for e in mem.episodes_of(&r.id).await.map_err(err)? {
+                println!(
+                    "  původní záznam {}:",
+                    e["created_at"]
+                        .as_str()
+                        .unwrap_or("")
+                        .get(..10)
+                        .unwrap_or("")
+                );
+                for l in e["text"].as_str().unwrap_or("").lines() {
+                    println!("    {l}");
+                }
+            }
         }
         MemoryAction::Forget { id } => {
             let r = find(&mem, id).await?;
             if mem.archive(&r.id).await.map_err(err)? {
+                settings.refresh_profile(&mem).await;
                 println!("Archivováno: [m:{}] {}", short_id(&r.id), r.content);
             } else {
                 println!("[m:{}] už není aktivní ({}).", short_id(&r.id), r.status);
@@ -319,12 +342,27 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
         MemoryAction::Pin { id, off } => {
             let r = find(&mem, id).await?;
             mem.set_pinned(&r.id, !off).await.map_err(err)?;
+            settings.refresh_profile(&mem).await;
             println!(
                 "{} [m:{}] {}",
                 if *off { "Odepnuto:" } else { "Připnuto:" },
                 short_id(&r.id),
                 r.content
             );
+        }
+        MemoryAction::Profile => {
+            let text = settings.refresh_profile(&mem).await.unwrap_or_default();
+            if text.is_empty() {
+                println!("Profil uživatele je prázdný (žádná aktivní vzpomínka ve scope user).");
+            } else {
+                print!("{text}");
+                if let Some(p) = settings.profile_path() {
+                    println!(
+                        "\n(uloženo do {}; dostává ho systémový prompt)",
+                        p.display()
+                    );
+                }
+            }
         }
         MemoryAction::Consolidate { dry_run } => {
             let store = SqliteStore::open(&settings.db).await.ok();
@@ -351,8 +389,9 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
             let text = std::fs::read_to_string(file)?;
             let rep = mem.import_jsonl(&text).await.map_err(err)?;
             println!(
-                "Import: {} vzpomínek, {} hran, {} už existovalo, {} neplatných řádků",
+                "Import: {} vzpomínek, {} epizod, {} hran, {} už existovalo, {} neplatných řádků",
                 rep.nodes,
+                rep.episodes,
                 rep.edges,
                 rep.existing,
                 rep.invalid.len()
@@ -360,7 +399,8 @@ pub async fn cmd(action: Option<&MemoryAction>) -> anyhow::Result<bool> {
             for (n, why) in rep.invalid.iter().take(20) {
                 println!("  řádek {n}: {why}");
             }
-            match mem.reembed_missing(100_000).await {
+            let episodes = mem.embed_episodes(100_000).await.unwrap_or(0);
+            match mem.reembed_missing(100_000).await.map(|n| n + episodes) {
                 Ok(n) if n > 0 => println!("Doplněné vektory: {n}"),
                 Ok(_) => {}
                 Err(e) => println!("⚠ vektory se nedoplnily ({e}) – doplní je konsolidace"),

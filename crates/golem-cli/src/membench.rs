@@ -41,10 +41,17 @@ const JUDGE_BATCH: usize = 8;
 
 #[derive(Args, Debug, Clone)]
 pub struct BenchArgs {
-    /// Které otázky: dev (ladění), test (závěrečné měření), all
+    /// Časová osa: `timeline` (ladění) nebo `timeline-test` (neviděná, jen závěrečné měření)
+    #[arg(long, default_value = "timeline")]
+    timeline: String,
+    /// Které otázky: dev, test, all. V `timeline` jsou od bloku 8 obě sady vývojové.
     #[arg(long, default_value = "dev")]
     split: String,
-    /// Varianty: ncm, rag (surové epizody), ncm-vec (paměť NCM, jen kosinus), none (bez paměti)
+    /// Jen vybrané otázky (id oddělená čárkou) – rychlé ověření opravy
+    #[arg(long, value_delimiter = ',')]
+    only: Vec<String>,
+    /// Varianty: ncm, ncm-p (ncm + profil uživatele v systémovém promptu, jako agent),
+    /// rag (surové epizody), ncm-vec (paměť NCM, jen kosinus), none (bez paměti)
     #[arg(long, value_delimiter = ',', default_value = "ncm,rag,ncm-vec,none")]
     arms: Vec<String>,
     /// Kolik cizích vzpomínek přidat jako šum (změna znamená novou stavbu)
@@ -53,6 +60,10 @@ pub struct BenchArgs {
     /// Jen vybavení a užitečnost vzpomínek, bez generování odpovědí
     #[arg(long)]
     no_answers: bool,
+    /// Bez modelu (sekundy): užitečnost podle toho, ze které epizody vzpomínka vznikla. Na
+    /// ladění vah a brány; konečné hodnocení dělá judge
+    #[arg(long)]
+    gold: bool,
     /// Znovu postavit paměť (jinak se použije hotová)
     #[arg(long)]
     rebuild: bool,
@@ -150,7 +161,7 @@ impl Rng {
 
 /// Cizí vzpomínky: (den, scope, text). Věty o věcech, na které se žádná otázka neptá; třetina
 /// leží ve stejných projektech jako otázky, aby šum opravdu soupeřil o místo.
-fn noise(n: usize) -> Vec<(i64, String, String)> {
+fn noise(n: usize, t: &Timeline) -> Vec<(i64, String, String)> {
     const MODUL: &[&str] = &[
         "fakturace",
         "kalendář",
@@ -210,20 +221,21 @@ fn noise(n: usize) -> Vec<(i64, String, String)> {
         "protože to brzdilo ostatní úpravy",
         "podle připomínek z revize",
     ];
-    const SCOPE: &[&str] = &[
-        "project:bench/sklad",
-        "project:bench/meteo",
-        "project:bench/web",
-        "global",
-        "project:bench/jiny-a",
-        "project:bench/jiny-b",
-        "project:bench/jiny-c",
-        "project:bench/jiny-d",
-        "project:bench/jiny-e",
-        "project:bench/jiny-f",
-        "project:bench/jiny-g",
-        "project:bench/jiny-h",
-    ];
+    // stejné projekty jako otázky (šum soupeří o místo v bloku) a k tomu cizí
+    let mut projects: Vec<&str> = t
+        .episodes
+        .iter()
+        .map(|e| e.project.as_str())
+        .filter(|p| !p.is_empty())
+        .collect();
+    projects.sort_unstable();
+    projects.dedup();
+    projects.extend(["jiny-f", "jiny-g", "jiny-h"]);
+    let mut scopes: Vec<String> = projects
+        .iter()
+        .map(|p| format!("project:bench/{p}"))
+        .collect();
+    scopes.push("global".into());
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let mut seen = HashSet::new();
     let mut out = vec![];
@@ -237,7 +249,11 @@ fn noise(n: usize) -> Vec<(i64, String, String)> {
             r.pick(DUVOD)
         );
         if seen.insert(text.clone()) {
-            out.push((r.below(90) as i64 + 1, r.pick(SCOPE).to_string(), text));
+            out.push((
+                r.below(90) as i64 + 1,
+                scopes[r.below(scopes.len())].clone(),
+                text,
+            ));
         }
     }
     out
@@ -326,6 +342,7 @@ async fn build(
             h.update(&std::fs::read(env.root.join("prompts/memory").join(f)).unwrap_or_default());
         }
         h.update(&golem_memory::encoder::RELATION_BAND_LOW.to_le_bytes());
+        h.update(&golem_memory::encoder::ENCODER_VERSION.to_le_bytes());
         h.finalize().to_hex()[..12].to_string()
     };
     let paths = Built {
@@ -347,7 +364,7 @@ async fn build(
     }
     let (llm, slot) = llm.context("stavba paměti potřebuje běžící model")?;
     let embedder = settings.embedder().context("[llm.embed] je vypnutý")?;
-    let noise = noise(args.noise);
+    let noise = noise(args.noise, t);
     let texts: Vec<String> = noise.iter().map(|x| x.2.clone()).collect();
     println!("Šum: {} vzpomínek, počítám vektory…", texts.len());
     let vecs = embedder.embed(&texts, EmbedKind::Document).await?;
@@ -623,13 +640,26 @@ struct AnswerResult {
     reason: String,
 }
 
-async fn answer(asker: &Asker, q: &Question, block: &str) -> anyhow::Result<AnswerResult> {
+async fn answer(
+    asker: &Asker,
+    q: &Question,
+    block: &str,
+    profile: Option<&str>,
+) -> anyhow::Result<AnswerResult> {
     let user = if block.is_empty() {
         q.text.clone()
     } else {
         format!("{}\n\n{block}", q.text)
     };
-    let text = asker.ask(ANSWER_SYSTEM, &user, None).await?;
+    // profil jako v agentovi: oddíl systémového promptu (setup.rs, `# Uživatel`)
+    let system = match profile.filter(|p| !p.is_empty()) {
+        Some(p) => format!(
+            "{ANSWER_SYSTEM}\n\n# Uživatel\nCo víš o uživateli z dřívějších relací (profil z \
+             paměti). Řiď se tím, při použití cituj [m:id]; aktuální pokyn uživatele má přednost.\n{p}"
+        ),
+        None => ANSWER_SYSTEM.to_string(),
+    };
+    let text = asker.ask(&system, &user, None).await?;
     let schema = json!({"type": "object", "additionalProperties": false,
         "required": ["analysis", "correct", "outdated"],
         "properties": {"analysis": {"type": "string", "maxLength": 300},
@@ -677,6 +707,8 @@ pub struct Metrics {
     pub useful_step: f64,
     /// Σ užitečnosti (2 → 1, 1 → 0,5) na krok
     pub help: f64,
+    /// podíl užitečných (≥ 1) ze všech vložených vzpomínek
+    pub precision: f64,
     pub harm: f64,
     /// podíl kroků se zastaralou vzpomínkou v bloku (jen otázky, kde něco zastaralo)
     pub stale_step: f64,
@@ -717,6 +749,13 @@ fn metrics(rows: &[Row]) -> Metrics {
             .flat_map(|r| r.items.iter().map(|i| i.0 as f64 / 2.0))
             .sum::<f64>()
             / n,
+        precision: share(
+            pos.iter()
+                .flat_map(|r| &r.items)
+                .filter(|i| i.0 >= 1)
+                .count(),
+            pos.iter().map(|r| r.items.len()).sum(),
+        ),
         harm: share(
             cnt(&|r| r.answer.as_ref().is_some_and(|a| a.outdated), &pos),
             pos.len(),
@@ -772,11 +811,16 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
     let mut settings =
         MemorySettings::from_env(env).context("paměť je vypnutá ([memory] enabled = false)")?;
     settings.cfg = apply_overrides(&settings.cfg, &args.set)?;
-    let t = load_timeline(&env.root.join("eval/memory/timeline.toml"))?;
+    let t = load_timeline(
+        &env.root
+            .join("eval/memory")
+            .join(format!("{}.toml", args.timeline)),
+    )?;
     let questions: Vec<&Question> = t
         .questions
         .iter()
         .filter(|q| args.split == "all" || q.split == args.split)
+        .filter(|q| args.only.is_empty() || args.only.contains(&q.id))
         .collect();
     if questions.is_empty() {
         bail!("--split čeká dev, test nebo all");
@@ -821,15 +865,32 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
         for q in &questions {
             let cue = settings.cue(&q.text, &scope_policy(&q.project), "bench-question");
             let r = match arm.as_str() {
-                "ncm" => ncm.recall(&cue).await,
+                "ncm" | "ncm-p" => ncm.recall(&cue).await,
                 "ncm-vec" => ncm.recall_vector_only(&cue).await,
                 "rag" => rag.recall_vector_only(&cue).await,
                 "none" => Ok(Recall::default()),
-                other => bail!("neznámá varianta {other:?} (ncm, rag, ncm-vec, none)"),
+                other => bail!("neznámá varianta {other:?} (ncm, ncm-p, rag, ncm-vec, none)"),
             }
             .map_err(mem_err)?;
             recalls.insert((arm.clone(), q.id.clone()), r);
         }
+    }
+
+    // profil uživatele (varianta ncm-p): stav paměti „dnes“
+    let profile = golem_memory::render_profile(
+        &ncm.user_profile(settings.cfg.profile_items, settings.cfg.profile_tokens)
+            .await
+            .map_err(mem_err)?,
+    );
+    if args.arms.iter().any(|a| a == "ncm-p") {
+        eprintln!(
+            "Profil uživatele ({} řádek):\n{profile}",
+            profile.lines().count()
+        );
+    }
+
+    if args.gold {
+        return gold_report(&ncm, &t, &questions, args, &recalls).await;
     }
 
     // 2. judge užitečnosti (společně pro všechny varianty)
@@ -839,8 +900,9 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
         let mut texts: Vec<String> = vec![];
         for arm in &args.arms {
             for i in &recalls[&(arm.clone(), q.id.clone())].items {
-                if !texts.contains(&i.content) {
-                    texts.push(i.content.clone());
+                let t = i.text();
+                if !texts.contains(&t) {
+                    texts.push(t);
                 }
             }
         }
@@ -872,14 +934,18 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
             })
             .collect();
         eprintln!("Odpovědi: {}…", jobs.len());
-        let done: Vec<anyhow::Result<_>> = futures::stream::iter(jobs)
-            .map(|(a, q, block)| {
-                let asker = &asker;
-                async move { anyhow::Ok(((a, q.id.clone()), answer(asker, q, &block).await?)) }
-            })
-            .buffer_unordered(PARALLEL)
-            .collect()
-            .await;
+        let done: Vec<anyhow::Result<_>> =
+            futures::stream::iter(jobs)
+                .map(|(a, q, block)| {
+                    let asker = &asker;
+                    let profile = (a == "ncm-p").then_some(profile.as_str());
+                    async move {
+                        anyhow::Ok(((a, q.id.clone()), answer(asker, q, &block, profile).await?))
+                    }
+                })
+                .buffer_unordered(PARALLEL)
+                .collect()
+                .await;
         for d in done {
             let (k, v) = d?;
             answers.insert(k, v);
@@ -903,7 +969,7 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                         .iter()
                         .map(|i| {
                             useful
-                                .get(&(q.id.clone(), i.content.clone()))
+                                .get(&(q.id.clone(), i.text()))
                                 .copied()
                                 .unwrap_or_default()
                         })
@@ -925,7 +991,7 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                 println!("   — {arm}");
                 for i in &recalls[&k].items {
                     let (u, s) = useful
-                        .get(&(q.id.clone(), i.content.clone()))
+                        .get(&(q.id.clone(), i.text()))
                         .copied()
                         .unwrap_or_default();
                     println!(
@@ -933,7 +999,7 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                         if s { "!" } else { " " },
                         i.score,
                         i.created_at.format("%d.%m."),
-                        i.content.replace('\n', " ")
+                        i.text()
                     );
                 }
                 if let Some(a) = answers.get(&k) {
@@ -952,7 +1018,10 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
     print_table(args, &m);
     let mut pass = true;
     if let (Some(a), Some(b)) = (rows.get("ncm"), rows.get("rag")) {
-        pass = print_comparison(a, b, !args.no_answers);
+        pass = print_comparison("NCM", a, b, !args.no_answers);
+    }
+    if let (Some(a), Some(b)) = (rows.get("ncm-p"), rows.get("rag")) {
+        pass = print_comparison("NCM s profilem", a, b, !args.no_answers) || pass;
     }
     if let Some(out) = &args.out {
         let detail: Vec<Value> = questions
@@ -969,8 +1038,11 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
                             .iter()
                             .zip(&row.items)
                             .map(|(i, (u, s))| {
-                                json!({"text": i.content, "score": i.score, "useful": u,
-                                       "outdated": s, "via": i.via})
+                                json!({"text": i.text(), "score": i.score, "useful": u,
+                                       "outdated": s, "via": i.via, "kind": i.kind,
+                                       "sim": i.parts.similarity, "lex": i.parts.bm25,
+                                       "relevance": i.parts.relevance,
+                                       "evidence": i.evidence.len()})
                             })
                             .collect();
                         let ans = answers.get(&k).map(|a| {
@@ -997,6 +1069,95 @@ pub async fn run(env: &GolemEnv, args: &BenchArgs) -> anyhow::Result<bool> {
     Ok(pass)
 }
 
+/// Hodnocení bez modelu: vzpomínka je správná, když vychází z epizody, kterou otázka uvádí.
+/// `zásah` = v bloku je nejnovější z nich (nese platný údaj), `pokrytí` = podíl všech.
+async fn gold_report(
+    ncm: &SqliteMemory,
+    t: &Timeline,
+    questions: &[&Question],
+    args: &BenchArgs,
+    recalls: &HashMap<(String, String), Recall>,
+) -> anyhow::Result<bool> {
+    let day: HashMap<&str, i64> = t.episodes.iter().map(|e| (e.id.as_str(), e.day)).collect();
+    let raw: HashMap<String, &str> = t
+        .episodes
+        .iter()
+        .map(|e| (raw_text(e), e.id.as_str()))
+        .collect();
+    println!(
+        "| varianta | první správná | zásah | pokrytí | vloženo | z toho správných | tokenů | vloženo, když paměť nic nemá | prázdný blok |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    let mut detail = vec![];
+    for arm in args.arms.iter().filter(|a| *a != "none") {
+        let (mut top1, mut hit, mut cover, mut items, mut good, mut tokens) =
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let (mut neg_items, mut neg_empty, mut n, mut neg) = (0.0, 0.0, 0.0, 0.0);
+        for q in questions {
+            let r = &recalls[&(arm.clone(), q.id.clone())];
+            let src = ncm.source_sessions(&r.ids()).await.map_err(mem_err)?;
+            let of = |i: &golem_memory::Recalled| -> Vec<String> {
+                match raw.get(&i.content) {
+                    Some(id) => vec![id.to_string()],
+                    None => src
+                        .get(&i.id)
+                        .map(|v| v.iter().map(|s| s.replace("bench-", "")).collect())
+                        .unwrap_or_default(),
+                }
+            };
+            let flags: Vec<bool> = r
+                .items
+                .iter()
+                .map(|i| of(i).iter().any(|e| q.episodes.contains(e)))
+                .collect();
+            let all: HashSet<String> = r.items.iter().flat_map(of).collect();
+            if q.episodes.is_empty() {
+                neg += 1.0;
+                neg_items += r.items.len() as f64;
+                neg_empty += r.items.is_empty() as u8 as f64;
+            } else {
+                let last = q.episodes.iter().min_by_key(|e| day[e.as_str()]);
+                n += 1.0;
+                top1 += flags.first().copied().unwrap_or(false) as u8 as f64;
+                hit += last.is_some_and(|e| all.contains(e)) as u8 as f64;
+                cover += share(
+                    q.episodes.iter().filter(|e| all.contains(*e)).count(),
+                    q.episodes.len(),
+                );
+                items += r.items.len() as f64;
+                good += flags.iter().filter(|f| **f).count() as f64;
+                tokens += golem_memory::estimate_tokens(&r.render()) as f64;
+            }
+            detail.push(json!({
+                "arm": arm, "id": q.id, "scenario": q.scenario, "text": q.text,
+                "negative": q.episodes.is_empty(),
+                "items": r.items.iter().zip(&flags).map(|(i, f)| json!({
+                    "good": f, "score": i.score, "kind": i.kind, "scope": i.scope,
+                    "sim": i.parts.similarity, "lex": i.parts.bm25, "relevance": i.parts.relevance,
+                    "importance": i.parts.importance, "base": i.parts.base, "spread": i.parts.spread,
+                    "via": i.via, "evidence": i.evidence.len(), "text": i.text(),
+                })).collect::<Vec<_>>(),
+            }));
+        }
+        let p = |x: f64| format!("{:.0} %", 100.0 * x / f64::max(n, 1.0));
+        println!(
+            "| {arm} | {} | {} | {} | {:.1} | {:.1} | {:.0} | {:.1} | {:.0} % |",
+            p(top1),
+            p(hit),
+            p(cover),
+            items / f64::max(n, 1.0),
+            good / f64::max(n, 1.0),
+            tokens / f64::max(n, 1.0),
+            neg_items / f64::max(neg, 1.0),
+            100.0 * neg_empty / f64::max(neg, 1.0),
+        );
+    }
+    if let Some(out) = &args.out {
+        std::fs::write(out, serde_json::to_string(&detail)?)?;
+    }
+    Ok(true)
+}
+
 fn print_table(args: &BenchArgs, m: &BTreeMap<&String, Metrics>) {
     let arms: Vec<&String> = args.arms.iter().collect();
     let n = m.values().next().map(|x| x.n).unwrap_or(0);
@@ -1021,6 +1182,7 @@ fn print_table(args: &BenchArgs, m: &BTreeMap<&String, Metrics>) {
             "≥ 65 %",
         ),
         ("celková pomoc na krok", |x| x.help, "%", "≥ 150 %"),
+        ("užitečných z vložených", |x| x.precision, "%", ""),
         ("kroky se zastaralou vzpomínkou", |x| x.stale_step, "%", ""),
         ("vložených vzpomínek na krok", |x| x.items, "", ""),
         ("tokenů bloku na krok", |x| x.tokens, "t", ""),
@@ -1056,7 +1218,7 @@ fn print_table(args: &BenchArgs, m: &BTreeMap<&String, Metrics>) {
 
 /// NCM − RAG párově po otázkách; `true`, když NCM není v žádné hlavní metrice horší a aspoň
 /// v jedné je lepší.
-fn print_comparison(a: &[Row], b: &[Row], answers: bool) -> bool {
+fn print_comparison(label: &str, a: &[Row], b: &[Row], answers: bool) -> bool {
     type Val = fn(&Row) -> f64;
     let mut list: Vec<(&str, Val)> = vec![
         ("relevance první vzpomínky", |r| {
@@ -1084,7 +1246,7 @@ fn print_comparison(a: &[Row], b: &[Row], answers: bool) -> bool {
             }),
         );
     }
-    println!("\nNCM − RAG (párově, 95% interval bootstrapem):");
+    println!("\n{label} − RAG (párově, 95% interval bootstrapem):");
     let (mut worse, mut better) = (false, false);
     for (name, f) in list {
         let get = |v: &[Row]| -> Vec<f64> { v.iter().filter(|r| !r.negative).map(f).collect() };
@@ -1109,9 +1271,9 @@ fn print_comparison(a: &[Row], b: &[Row], answers: bool) -> bool {
     println!(
         "  → {}",
         if ok {
-            "NCM poráží jen vektorový RAG (v žádné hlavní metrice není horší)"
+            format!("{label} poráží jen vektorový RAG (v žádné hlavní metrice není horší)")
         } else {
-            "NCM jen vektorový RAG jednoznačně neporáží"
+            format!("{label} jen vektorový RAG jednoznačně neporáží")
         }
     );
     ok
@@ -1121,13 +1283,30 @@ fn print_comparison(a: &[Row], b: &[Row], answers: bool) -> bool {
 mod tests {
     use super::*;
 
+    fn timeline(name: &str) -> Timeline {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../eval/memory");
+        load_timeline(&Path::new(dir).join(name)).unwrap()
+    }
+
     #[test]
-    fn timeline_is_valid() {
-        let p = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../eval/memory/timeline.toml"
-        );
-        let t = load_timeline(Path::new(p)).unwrap();
+    fn timelines_are_valid() {
+        let dev = timeline("timeline.toml");
+        let test = timeline("timeline-test.toml");
+        check(&dev);
+        check(&test);
+        // testovací osa nesdílí s vývojovou projekty ani epizody
+        let projects = |t: &Timeline| -> HashSet<String> {
+            t.episodes
+                .iter()
+                .map(|e| e.project.clone())
+                .filter(|p| !p.is_empty())
+                .collect()
+        };
+        assert!(projects(&dev).is_disjoint(&projects(&test)));
+        assert!(test.questions.iter().all(|q| q.split == "test"));
+    }
+
+    fn check(t: &Timeline) {
         assert!(t.episodes.len() >= 40 && t.questions.len() >= 40);
         // zastaralá informace musí mít v časové ose i novější epizodu s platnou
         let day: HashMap<&str, i64> = t.episodes.iter().map(|e| (e.id.as_str(), e.day)).collect();
@@ -1172,7 +1351,8 @@ mod tests {
 
     #[test]
     fn noise_is_stable_and_unique() {
-        let (a, b) = (noise(300), noise(300));
+        let t = timeline("timeline.toml");
+        let (a, b) = (noise(300, &t), noise(300, &t));
         assert_eq!(a, b);
         assert_eq!(a.iter().map(|x| &x.2).collect::<HashSet<_>>().len(), 300);
     }

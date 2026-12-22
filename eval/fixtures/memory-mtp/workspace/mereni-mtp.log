@@ -1,0 +1,8 @@
+Měření: llama-server, Qwen4-35B-A3B Q2, RTX 4060 8 GB (tento notebook)
+Generování 512 tokenů, prompt 2 000 tokenů, 3 běhy na variantu
+
+  bez spekulace             15.8 tok/s  (+0 %)   běhy: 15.9, 15.6, 15.8
+  --spec-type draft-mtp     11.2 tok/s  (-29 %)  běhy: 11.4, 11.0, 11.2
+
+Návrhy MTP přijaté jen ve 41 % případů; ověřování návrhů stojí víc, než ušetří.
+Závěr: na tomto notebooku draft-mtp generování zpomaluje (-29 %), nepoužívat.

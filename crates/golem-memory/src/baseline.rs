@@ -52,6 +52,8 @@ impl SqliteMemory {
                 }
                 used += cost;
                 out.items.push(Recalled {
+                    previous: vec![],
+                    evidence: vec![],
                     id: n.id.clone(),
                     kind: n.kind.clone(),
                     scope: n.scope.clone(),
@@ -81,6 +83,7 @@ impl SqliteMemory {
             "UPDATE memory_nodes SET valid_to = ?1 WHERE valid_to >= ?2",
             "UPDATE memory_nodes SET updated_at = ?1 WHERE updated_at >= ?2",
             "UPDATE memory_nodes SET created_at = ?1, valid_from = ?1 WHERE created_at >= ?2",
+            "UPDATE memory_episodes SET created_at = ?1 WHERE created_at >= ?2",
             "UPDATE memory_access SET at = ?1 WHERE at >= ?2",
             "UPDATE memory_edges SET created_at = ?1 WHERE created_at >= ?2",
         ] {

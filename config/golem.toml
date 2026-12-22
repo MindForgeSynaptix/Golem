@@ -303,22 +303,37 @@ request_timeout_s = 30
 
 [memory]
 enabled = true
-inject_k_min = 3
-inject_k_max = 7
+inject_k_max = 7              # nejvýš tolik vzpomínek v bloku
+# Brána vložení (docs/06 kap. 5, F3 blok 8): relevance = podobnost + lexical_weight × pokrytí slov dotazu.
+# Vyladěno na eval/memory/timeline.toml: 6,9 → 2,6 vložené vzpomínky na dotaz, zásah 97 % (vektorový RAG 6,8 a 93 %).
+inject_min_relevance = 0.42   # slabší se nevloží nikdy (paměť odpověď nemá → prázdný blok)
+inject_max_drop = 0.25        # ani ta, která je o tolik horší než nejlepší (ta se počítá nejvýš jako 0,95)
+inject_strong_relevance = 0.6 # od téhle hodnoty jistá; slabší jen doplní blok do inject_k_min
+inject_k_min = 4
+lexical_weight = 0.4
+candidates_episode = 20       # hledá se i v původních epizodách (0 = vypnuto)
+evidence_items = 3            # ke kolika vzpomínkám se připojí úsek původní epizody (0 = vůbec)
+evidence_min_similarity = 0.45
 candidates_ann = 50
 candidates_bm25 = 50
 candidates_entity = 30
 spread_hops = 2
-spread_decay = 0.5
+spread_decay = 0.2
 spread_seeds = 20             # z kolika nejaktivnějších uzlů se v každém skoku šíří aktivace
 score_pool = 60               # kolik nejslibnějších kandidátů se plně skóruje (latence!)
 actr_decay_d = 0.5
 # base (ACT-R aktivace, rozsah −12…3) a scope vyladěné paměťovým benchmarkem na dev (F3 blok 6):
-# s base 0,1 a scope 0,4 přebíjely podobnost a první vzpomínka byla relevantní jen ve 44 % (teď 78 %)
-weights = { similarity = 1.0, importance = 0.6, scope = 0.1, valence = 0.3, base = 0.02, bm25 = 0.4, entity = 0.3 }
-dedup_threshold = 0.92        # Qwen3: parafráze 0,86–0,96, změna 0,63–0,79 → 0,60–0,92 rozhoduje enkodér (LLM)
+# s base 0,1 a scope 0,4 přebíjely podobnost a první vzpomínka byla relevantní jen ve 44 % (teď 78 %);
+# importance 0,3 a spread_decay 0,2 od bloku 8 (důležitá, ale nesouvisející vzpomínka přebíjela odpověď)
+weights = { similarity = 1.0, importance = 0.3, scope = 0.1, valence = 0.3, base = 0.02, bm25 = 0.4, entity = 0.3 }
+dedup_threshold = 0.92        # Qwen3: parafráze 0,86–0,96, změna 0,48–0,79 → od 0,45 rozhoduje enkodér (LLM)
 min_similarity = 0.35         # Qwen3: dotaz↔relevantní ~0,70, nesouvisející 0,22–0,29
 mmr_lambda = 0.7              # relevance vs. různorodost vybraných vzpomínek
+history = true                # nahrazené vzpomínky zůstanou hledatelné a přivedou k aktuální verzi s řádkem „dříve platilo“ (docs/06 kap. 5)
+candidates_history = 10       # kolik nejbližších nahrazených se při vybavení prohledá
+history_min_similarity = 0.5  # podobnost dotazu se starou verzí, aby přivedla aktuální (0,35 přivádělo hlavně šum)
+profile_items = 15            # profil uživatele v systémovém promptu (docs/06 kap. 12); 0 = vypnuto
+profile_tokens = 600
 token_budget = 1500           # blok „Vzpomínky“ v kontextu
 encode = true                 # po běhu zapisovat nové vzpomínky (enkodér, pomocný slot 1)
 encode_profile = "precise"    # profil modelu pro extrakci a porovnání vzpomínek (bez přemýšlení)

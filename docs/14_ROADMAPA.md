@@ -246,10 +246,21 @@ NCM poráží baseline „jen vektorový RAG“.
   judge užitečnosti a správnosti, párový bootstrap); opravy enkodéru (krok `analysis`, pásmo změn
   0,60–0,92, situace u vzpomínky), váhy `base` 0,02 a `scope` 0,1; embedding celý na GPU a před
   hlavním modelem → vybavení p95 25 / 44 ms na 10K uzlech, předehřívání není potřeba
-- ⚠ akceptace: cíle docs/06 kap. 10 splněné kromě „pomoci na krok“ (test 142 % / cíl 150 %);
-  NCM proti jen vektorovému RAG na testu nerozhodně (správně 94 % × 89 %, škodlivost 0 % × 0 %,
-  nic průkazně) – výhoda jen u změn v čase. Čeká na rozhodnutí uživatele.
-- ⏳ další: uživatelský model (profil), KB: reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
+- ✅ blok 7 – průkazný benchmark, historie, profil, vícerelační eval ([F3-blok7](../eval/reports/F3-blok7.md)):
+  časová osa 143 epizod / 139 otázek (8 projektů); nahrazené vzpomínky zůstanou hledatelné
+  a aktuální verze nese „dříve platilo“ (dev správně 98 % × 93 % bez historie); salience pozná
+  pokyny bez spouštěcích slov; profil uživatele (`data/user-profile.md`, oddíl `# Uživatel`,
+  `golem memory profile`); `golem eval` umí `sessions` a `memory_cited` – `memory/repeated-error` 3/3
+- ⚠ akceptace (test bloku 7, 87 otázek): cíle docs/06 kap. 10 splněné kromě „pomoci na krok“
+  (128 % / cíl 150 %); NCM samotný vektorový RAG **neporáží**: správně 86 % × 87 % (interval
+  −8…+6 p.b.), s profilem 90 %; pomoc na krok průkazně nižší (−14 p.b.), zastaralé vzpomínky
+  v bloku průkazně méně (28 % × 84 %). Čeká na rozhodnutí uživatele.
+- ✅ blok 8 – původní epizody u vzpomínek, náhrady se sloučením, brána relevance
+  ([F3-blok8](../eval/reports/F3-blok8.md)); 73 + 16 neviděných otázek, jiné projekty: vloží 2,2 vzpomínky
+  proti 6,4 u RAG, zastaralá vzpomínka v 26 % kroků proti 95 %, ale správně 88 % × 95 % (−7 p.b.,
+  interval −16…+3) a pomoc na krok 125 % (cíl 150 %). **NCM vektorový RAG neporáží**, akceptace zůstává
+  částečná.
+- ⏳ další: KB: reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)
 

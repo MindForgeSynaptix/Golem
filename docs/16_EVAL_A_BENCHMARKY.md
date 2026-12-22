@@ -86,8 +86,14 @@ vrací JSON `{reasoning, score}` vynucený gramatikou, profil `precise`, pomocn�
 skóre (gramatika nevynutí rozsah) se jednou zopakuje. Kalibrace: `golem eval --calibrate-judge
 [--repeat N]` nad `eval/judge/calibration.toml` (12 případů s autorskými štítky, cíl ≥ 80 %).
 F1 omezení: stejný model jako agent (jiný prompt), jeden judge; vision judge, dva nezávislí judge
-a kalibrace na 20 lidsky ohodnocených příkladech zbývají. Úlohy s judge se screenshotem,
-prohlížečem, `memory_cited` nebo `sessions` runner **přeskočí s důvodem** (status `skipped`).
+a kalibrace na 20 lidsky ohodnocených příkladech zbývají. Úlohy s judge se screenshotem nebo
+prohlížečem runner **přeskočí s důvodem** (status `skipped`). Vícerelační úlohy (`sessions`, F3
+blok 7) běží: relace za sebou v jedné pracovní složce nad čistou pamětí pokusu
+(`<pokus>/memory.db`, bez paměti a KB uživatele), po každé relaci runner počká na zápis vzpomínek;
+relace může mít `setup` (např. smazat soubor, aby odpověď šla získat jen z paměti). Část
+`memory_cited` projde, když ověřovaná relace cituje `[m:id]` vzpomínky vzniklé v některé dřívější;
+`session = N` u části určí relaci, jinak se ověřuje poslední. Potřebuje běžící embedding server.
+`fresh_model` model nerestartuje (na 8 GB VRAM běží jeden) – relace sdílí jen paměť.
 Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
 coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).
 
@@ -110,18 +116,29 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
   v `data/eval/hermes/<čas>/`.
 - Výsledek akceptace: [F2-akceptace](../eval/reports/F2-akceptace.md).
 
-**Paměťový benchmark (F3 blok 6, 21. 12. 2026):** `golem memory bench [--split dev|test|all]
-[--arms ncm,rag,ncm-vec,none] [--noise 1000] [--set mmr_lambda=0.9 …] [--no-answers] [-v] [--out f.json]`.
-- Data: `eval/memory/timeline.toml` – 51 epizod (co uživatel řekl, co agent udělal) z 90 dní na třech
-  projektech a 40 otázek se správnou odpovědí a s tím, co dřív platilo a dnes ne. Scénáře: opakovaná
-  chyba, změna v čase, postup, rozhodnutí, preference, víc souvislostí, historie, nic v paměti.
-- Varianty: `ncm` (skutečný enkodér, konsolidace a vybavení agenta), `rag` (baseline: surové
+**Paměťový benchmark (F3 blok 6, 21. 12. 2026; rozšířený v blocích 7 a 8):** `golem memory bench
+[--split dev|test|all] [--arms ncm,ncm-p,rag,ncm-vec,none] [--noise 1000] [--set mmr_lambda=0.9 …]
+[--no-answers] [--gold] [--only q01,q02] [--timeline timeline|timeline-test] [-v] [--out f.json]`.
+- Data: `eval/memory/timeline.toml` – 143 epizod (co uživatel řekl, co agent udělal) z 90 dní na osmi
+  projektech a 139 otázek (45 dev, 94 test) se správnou odpovědí a s tím, co dřív platilo a dnes ne.
+  Scénáře: opakovaná chyba, změna v čase, postup, fakt, rozhodnutí, preference, víc souvislostí,
+  historie, nic v paměti.
+- Varianty: `ncm` (skutečný enkodér, konsolidace a vybavení agenta), `ncm-p` (`ncm` + profil
+  uživatele v systémovém promptu jako u agenta, docs/06 kap. 12), `rag` (baseline: surové
   epizody, jen kosinus), `ncm-vec` (vzpomínky NCM, jen kosinus – odděluje přínos zápisu od přínosu
   řazení), `none` (bez paměti). Stejný embedding, scope, limit 7 vzpomínek / 1500 tokenů a stejný šum.
 - Judge (týž model, profil `precise`) hodnotí užitečnost každé vzpomínky 0/1/2 a správnost odpovědi
   proti zadané odpovědi; neví, která varianta ji dala. Výsledky drží `data/eval/memory/cache.jsonl`,
   takže ladění vah volá model jen pro nově vybavené vzpomínky.
-- Váhy se ladí **jen na dev**; test se spouští až s hotovým nastavením.
+- **Ladění a test jsou od bloku 8 dvě samostatné osy.** `timeline.toml` (obě její sady) je vývojová,
+  protože její test už byl v bloku 7 změřený a rozebraný. Závěrečné číslo dává
+  `eval/memory/timeline-test.toml`: 59 epizod a 89 otázek (16 bez odpovědi v paměti) s jinými projekty
+  a jiným uživatelem, napsané před laděním a pak neměněné. Spouští se jednou s hotovým nastavením:
+  `--timeline timeline-test --split test`. Kdo se podle ní rozhodne něco změnit, potřebuje pak novou.
+  **Spotřebovaná v bloku 8:** její chyby už se rozebraly a dvě se podle nich opravily, příští závěrečné
+  měření proto potřebuje novou osu.
+- `--gold` měří vybavení bez modelu za pár sekund: vzpomínka je správná, když vznikla z epizody uvedené
+  u otázky. Slouží k ladění vah a brány (zásah, vloženo, prázdný blok), judge ho nenahrazuje.
 
 ## 5. Statistika
 

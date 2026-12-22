@@ -172,6 +172,7 @@ impl SqliteMemory {
         .fetch_all(&self.pool)
         .await?;
         node["entities"] = json!(entities);
+        node["episodes"] = json!(self.episodes_of(id).await?);
         node["has_vector"] = json!(
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM memory_vectors WHERE node_id = ?")
                 .bind(id)
@@ -371,6 +372,14 @@ impl SqliteMemory {
         .bind(id)
         .bind(&new)
         .bind(&ts)
+        .execute(&self.pool)
+        .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO memory_sources (node_id, episode_id)
+             SELECT ?, episode_id FROM memory_sources WHERE node_id = ?",
+        )
+        .bind(&new)
+        .bind(id)
         .execute(&self.pool)
         .await?;
         self.supersede(id, &new).await?;

@@ -191,6 +191,11 @@ function ConsolidationResult({ r }: { r: ConsolidationReport }) {
           Reflexe: {r.reflections.map((id) => <Id key={id} id={id} />)}
         </p>
       )}
+      {r.superseded?.map(([old, now]) => (
+        <p key={old}>
+          Změna: <Id id={now} /> nahradila <Id id={old} />
+        </p>
+      ))}
       {r.contradictions.map((k, i) => (
         <p key={i} className="text-brass">
           ▲ Rozpor {k.ids.map((id) => <Id key={id} id={id} />)}: <span className="text-parchment">{k.description}</span>
@@ -514,6 +519,18 @@ function Detail({ d }: { d: MemoryNode }) {
           </>
         )}
       </dl>
+
+      {!!d.episodes?.length && (
+        <section>
+          <h3 className="mb-2 font-display text-[14px] font-semibold">Původní záznam</h3>
+          {d.episodes.map((e, i) => (
+            <details key={e.id} open={i === 0} className="mb-2 text-[13px]">
+              <summary className="cursor-pointer text-parchment-dim">{dateTime(e.created_at)}</summary>
+              <p className="mt-1 max-h-72 max-w-[70ch] overflow-y-auto border-l border-clay-700 pl-3 leading-relaxed break-words whitespace-pre-wrap">{e.text}</p>
+            </details>
+          ))}
+        </section>
+      )}
 
       <section>
         <h3 className="mb-2 font-display text-[14px] font-semibold">Vazby</h3>

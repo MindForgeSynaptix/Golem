@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -143,7 +144,12 @@ impl MemorySettings {
         };
         let embed = embed_settings(env);
         Some(Self {
-            db: env.data_dir().join("golem.db"),
+            // `db` jen pro eval (čistá paměť pokusu, `GolemEnv::with_memory_db`)
+            db: m
+                .and_then(|m| m.get("db"))
+                .and_then(|v| v.as_str())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| env.data_dir().join("golem.db")),
             cfg,
             embed,
             k_max: int("inject_k_max", 7),
@@ -169,6 +175,43 @@ impl MemorySettings {
         c.token_budget = self.token_budget;
         c.debugging = looks_like_debugging(text);
         c
+    }
+
+    /// Soubor s profilem uživatele vedle databáze (systémový prompt ho čte synchronně);
+    /// `None` u paměti bez souboru (testy).
+    pub fn profile_path(&self) -> Option<PathBuf> {
+        (!self.db.as_os_str().is_empty()).then(|| self.db.with_file_name("user-profile.md"))
+    }
+
+    /// Přepočítá profil uživatele z paměti a zapíše ho (prázdný = soubor zmizí). Vrací text.
+    pub async fn refresh_profile(&self, mem: &SqliteMemory) -> Option<String> {
+        let items = match mem
+            .user_profile(self.cfg.profile_items, self.cfg.profile_tokens)
+            .await
+        {
+            Ok(i) => i,
+            Err(e) => {
+                tracing::warn!("profil uživatele: {e}");
+                return None;
+            }
+        };
+        let text = golem_memory::render_profile(&items);
+        if let Some(path) = self.profile_path() {
+            let res = if text.is_empty() {
+                match std::fs::remove_file(&path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                }
+            } else {
+                // nejdřív dočasný soubor: systémový prompt nesmí načíst rozepsaný
+                let tmp = path.with_extension("md.tmp");
+                std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &path))
+            };
+            if let Err(e) = res {
+                tracing::warn!("profil uživatele {}: {e}", path.display());
+            }
+        }
+        Some(text)
     }
 
     pub fn embedder(&self) -> Option<Arc<dyn Embedder>> {
@@ -215,6 +258,8 @@ pub struct AppMemory {
     pending: Mutex<Vec<JoinHandle<()>>>,
     /// Hotová paměť (testy); jinak sdílená podle `settings.db`.
     fixed: Option<Arc<SqliteMemory>>,
+    /// Chybějící profil uživatele už se v tomhle procesu zkusil sestavit.
+    profile_checked: AtomicBool,
 }
 
 impl AppMemory {
@@ -259,6 +304,7 @@ impl AppMemory {
             bus,
             pending: Mutex::new(vec![]),
             fixed: None,
+            profile_checked: AtomicBool::new(false),
         })
     }
 
@@ -286,6 +332,7 @@ impl AppMemory {
             bus,
             pending: Mutex::new(vec![]),
             fixed: Some(mem),
+            profile_checked: AtomicBool::new(false),
         }
     }
 
@@ -368,6 +415,14 @@ impl MemoryHooks for AppMemory {
         }
         let ids = r.ids();
         let _ = mem.record_access(&ids, "retrieved").await;
+        // profil ještě nevznikl (nová instalace, starší paměť): sestaví se pro další relace
+        if self
+            .settings
+            .profile_path()
+            .is_some_and(|p| !p.exists() && !self.profile_checked.swap(true, Ordering::Relaxed))
+        {
+            self.settings.refresh_profile(&mem).await;
+        }
         Some(RecalledMemories {
             block: r.render(),
             ids,
@@ -385,8 +440,10 @@ impl MemoryHooks for AppMemory {
                 Some(m) => Some(m),
                 None => settings.open().await,
             };
-            if let Some(mem) = mem {
-                process_run(mem, parts, report).await;
+            if let Some(mem) = mem
+                && process_run(mem.clone(), parts, report).await
+            {
+                settings.refresh_profile(&mem).await;
             }
         });
         self.track(h);
@@ -425,7 +482,8 @@ impl AppMemory {
     }
 }
 
-async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) {
+/// Vrací true, když se paměť změnila tak, že se má přepočítat profil uživatele.
+async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) -> bool {
     // 1. zpětná vazba: citované vzpomínky z těch, které byly vloženy
     let cited = cited_short_ids(&assistant_text(&r));
     let used: Vec<String> = r
@@ -453,9 +511,9 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) {
     }
     // 2. zápis nových vzpomínek
     if !t.auto_encode || r.tainted {
-        return;
+        return false;
     }
-    let Some(enc) = &t.encoder else { return };
+    let Some(enc) = &t.encoder else { return false };
     let ep = Episode {
         session_id: Some(r.session_id.clone()),
         user_text: r.user_text.clone(),
@@ -466,8 +524,9 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) {
         worked: r.worked,
     };
     match enc.encode(&mem, &ep, &t.scopes).await {
-        Ok(rep) if rep.llm_calls == 0 => {}
+        Ok(rep) if rep.llm_calls == 0 => false,
         Ok(rep) => {
+            let changed = !rep.created.is_empty() || !rep.superseded.is_empty();
             emit(
                 &t.store,
                 &t.bus,
@@ -477,9 +536,11 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) {
                     "signals": rep.signals, "candidates": rep.candidates, "created": rep.created,
                     "reinforced": rep.reinforced, "superseded": rep.superseded,
                     "skipped": rep.skipped, "llm_calls": rep.llm_calls,
+                    "errors": rep.errors,
                 }),
             )
-            .await
+            .await;
+            changed
         }
         Err(e) => {
             tracing::warn!("paměť: zápis epizody selhal: {e}");
@@ -490,7 +551,8 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) {
                 "memory.written",
                 json!({"error": e.to_string()}),
             )
-            .await
+            .await;
+            false
         }
     }
 }
@@ -629,7 +691,7 @@ impl Tool for MemoryTool {
                             i.kind,
                             i.scope,
                             i.created_at.format("%-d. %-m. %Y"),
-                            i.content
+                            i.text()
                         )
                     })
                     .collect();
@@ -665,6 +727,7 @@ impl Tool for MemoryTool {
                     .remember(m)
                     .await
                     .map_err(|e| ToolError::Failed(e.to_string()))?;
+                self.hooks.settings.refresh_profile(&mem).await;
                 Ok(ToolOutput::text(
                     true,
                     match out {
@@ -690,6 +753,7 @@ impl Tool for MemoryTool {
                     mem.archive(&row.id)
                         .await
                         .map_err(|e| ToolError::Failed(e.to_string()))?;
+                    self.hooks.settings.refresh_profile(&mem).await;
                     Ok(ToolOutput::text(
                         true,
                         format!(
@@ -701,6 +765,7 @@ impl Tool for MemoryTool {
                     mem.set_pinned(&row.id, true)
                         .await
                         .map_err(|e| ToolError::Failed(e.to_string()))?;
+                    self.hooks.settings.refresh_profile(&mem).await;
                     Ok(ToolOutput::text(true, format!("Připnuto: {}", line(&row))))
                 }
             }
@@ -850,11 +915,13 @@ pub async fn run_consolidation(
             .await
         {
             Ok(llm) => match env.context_limits(&llm).await.summary_slot {
-                Some(slot) => Some(Encoder::new(
-                    Arc::new(llm),
-                    settings.encode_profile.clone(),
-                    Some(slot),
-                )),
+                Some(slot) => {
+                    let relate = env.root.join("prompts/memory/relate.md");
+                    Some(
+                        Encoder::new(Arc::new(llm), settings.encode_profile.clone(), Some(slot))
+                            .with_prompts(None, std::fs::read_to_string(relate).ok()),
+                    )
+                }
                 None => {
                     notes.push("model nemá pomocný slot – reflexe vynechány".to_string());
                     None
@@ -879,6 +946,9 @@ pub async fn run_consolidation(
             Ok(n) => rep.reembedded += n,
             Err(e) => rep.errors.push(format!("re-embedding kb: {e}")),
         }
+    }
+    if !dry_run {
+        settings.refresh_profile(&mem).await;
     }
     if !dry_run && let Some(st) = store {
         let _ = st
@@ -970,7 +1040,11 @@ pub async fn ui_request(
             }))
         }
     };
-    match req {
+    let edits = !matches!(
+        req,
+        MemoryRequest::Overview { .. } | MemoryRequest::Browse { .. } | MemoryRequest::Show { .. }
+    );
+    let out = match req {
         MemoryRequest::Overview { scope, days } => {
             let sched = ConsolidationSchedule::from_env(env);
             let last = last_consolidation(store).await;
@@ -1017,7 +1091,7 @@ pub async fn ui_request(
         MemoryRequest::Forget { id } => {
             let id = id_of(&id).await?;
             if !mem.archive(&id).await.map_err(err)? {
-                anyhow::bail!("Archivovat jde jen aktivní vzpomínku.");
+                anyhow::bail!("Archivovat jde jen aktivní nebo nahrazenou vzpomínku.");
             }
             let _ = store.append(edited("forget", &id, json!({}))).await;
             show(id).await
@@ -1038,7 +1112,11 @@ pub async fn ui_request(
                 .await;
             show(new).await
         }
+    };
+    if edits && out.is_ok() {
+        settings.refresh_profile(&mem).await;
     }
+    out
 }
 
 #[cfg(test)]
@@ -1211,6 +1289,51 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(p["node"]["pinned"], true);
+        // profil uživatele: úprava v UI ho přepočítá, systémový prompt ho přečte
+        assert!(
+            env.user_profile_text().is_none(),
+            "zatím žádná vzpomínka uživatele"
+        );
+        let pref = mem
+            .remember(NewMemory::new(
+                MemoryKind::Preference,
+                "user",
+                "Uživatel chce odpovědi česky a stručně.",
+            ))
+            .await
+            .unwrap()
+            .id()
+            .to_string();
+        ui_request(
+            &env,
+            &store,
+            req(json!({"op": "pin", "id": pref, "pinned": true})),
+        )
+        .await
+        .unwrap();
+        let profile = env.user_profile_text().expect("profil po úpravě");
+        assert!(profile.contains(&format!("[m:{}] Uživatel chce", short_id(&pref))));
+        assert!(
+            !profile.contains("7700"),
+            "globální fakt do profilu nepatří"
+        );
+        let project = dir.join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let prompt = env.system_prompt(&project, "ask").unwrap();
+        assert!(prompt.contains("# Uživatel\n") && prompt.contains("česky a stručně"));
+        assert!(
+            !env.without_memory()
+                .system_prompt(&project, "ask")
+                .unwrap()
+                .contains("# Uživatel")
+        );
+        ui_request(&env, &store, req(json!({"op": "forget", "id": pref})))
+            .await
+            .unwrap();
+        assert!(
+            env.user_profile_text().is_none(),
+            "zapomenutá zmizí i z profilu"
+        );
         let r = ui_request(
             &env,
             &store,
@@ -1244,7 +1367,7 @@ mod tests {
             .into_iter()
             .map(|(_, _, p)| p["op"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(ops, ["restore", "forget", "revise", "pin"]);
+        assert_eq!(ops, ["restore", "forget", "revise", "forget", "pin", "pin"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

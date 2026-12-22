@@ -1,5 +1,5 @@
 //! Export a import NCM jako JSONL (`schemas/memory.schema.json`: jeden objekt na řádek s polem
-//! `record` = `node` | `edge`). Vektory se neexportují (závisí na modelu) – po importu je doplní
+//! `record` = `node` | `episode` | `edge`). Vektory se neexportují (závisí na modelu) – po importu je doplní
 //! re-embedding (`reembed_missing`, konsolidace). Import zachová id: opakovaný import téhož
 //! souboru nic nezdvojí.
 
@@ -30,6 +30,8 @@ const EDGE_KINDS: [&str; 11] = [
 pub struct ImportReport {
     pub nodes: usize,
     pub edges: usize,
+    /// Původní epizody ke vzpomínkám.
+    pub episodes: usize,
     /// Už existovaly (stejné id) – beze změny.
     pub existing: usize,
     /// Neplatné řádky (číslo řádku od 1 + důvod).
@@ -79,6 +81,18 @@ fn conf() -> f64 {
 }
 fn one() -> f64 {
     1.0
+}
+
+#[derive(Debug, Deserialize)]
+struct EpisodeRecord {
+    id: String,
+    text: String,
+    created_at: String,
+    #[serde(default)]
+    session_id: Option<String>,
+    /// Vzpomínky, které z epizody vycházejí.
+    #[serde(default)]
+    nodes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -159,6 +173,28 @@ impl SqliteMemory {
             out.push(node.to_string());
             ids.push(id);
         }
+        let episodes = sqlx::query(
+            "SELECT e.id, e.session_id, e.text, e.created_at, json_group_array(s.node_id)
+             FROM memory_episodes e JOIN memory_sources s ON s.episode_id = e.id
+             WHERE s.node_id IN (SELECT value FROM json_each(?))
+             GROUP BY e.rid ORDER BY e.rid",
+        )
+        .bind(serde_json::to_string(&ids)?)
+        .fetch_all(&self.pool)
+        .await?;
+        for e in episodes {
+            let mut o = json!({
+                "record": "episode",
+                "id": e.get::<String, _>(0),
+                "text": e.get::<String, _>(2),
+                "created_at": e.get::<String, _>(3),
+                "nodes": serde_json::from_str::<Value>(&e.get::<String, _>(4)).unwrap_or(json!([])),
+            });
+            if let Some(s) = e.get::<Option<String>, _>(1) {
+                o["session_id"] = json!(s);
+            }
+            out.push(o.to_string());
+        }
         let edges = sqlx::query(
             "SELECT src, dst, kind, weight, created_at FROM memory_edges
              WHERE src IN (SELECT value FROM json_each(?)) AND dst IN (SELECT value FROM json_each(?))
@@ -189,6 +225,7 @@ impl SqliteMemory {
     pub async fn import_jsonl(&self, text: &str) -> Result<ImportReport> {
         let mut rep = ImportReport::default();
         let mut edges: Vec<(usize, EdgeRecord)> = vec![];
+        let mut episodes: Vec<(usize, EpisodeRecord)> = vec![];
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         for (i, line) in text.lines().enumerate() {
             let n = i + 1;
@@ -295,6 +332,10 @@ impl SqliteMemory {
                     .execute(&self.pool)
                     .await?;
                 }
+                Some("episode") => match serde_json::from_value::<EpisodeRecord>(v) {
+                    Ok(e) => episodes.push((n, e)),
+                    Err(e) => rep.invalid.push((n, e.to_string())),
+                },
                 Some("edge") => match serde_json::from_value::<EdgeRecord>(v) {
                     Ok(e) => edges.push((n, e)),
                     Err(e) => rep.invalid.push((n, e.to_string())),
@@ -302,6 +343,36 @@ impl SqliteMemory {
                 other => rep
                     .invalid
                     .push((n, format!("neznámý record {}", other.unwrap_or("–")))),
+            }
+        }
+        for (n, e) in episodes {
+            let text = golem_types::redact::redact(e.text.trim());
+            if e.id.trim().is_empty() || text.is_empty() || !ts_ok(&e.created_at) {
+                rep.invalid.push((
+                    n,
+                    "epizoda: prázdné id/text nebo neplatný created_at".into(),
+                ));
+                continue;
+            }
+            let id = e.id.trim();
+            if self
+                .insert_episode(id, e.session_id.as_deref(), &text, &e.created_at)
+                .await?
+            {
+                rep.episodes += 1;
+            } else {
+                rep.existing += 1;
+            }
+            for node in &e.nodes {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO memory_sources (node_id, episode_id)
+                     SELECT ?, ? WHERE EXISTS (SELECT 1 FROM memory_nodes WHERE id = ?)",
+                )
+                .bind(node)
+                .bind(id)
+                .bind(node)
+                .execute(&self.pool)
+                .await?;
             }
         }
         for (n, e) in edges {

@@ -1,8 +1,9 @@
-# Paměťový benchmark (docs/06 kap. 10, docs/16): 90 dní vymyšlené práce na třech projektech
-# a otázky z „dneška“. Všechna jména, cesty a adresy jsou smyšlené.
+# Paměťový benchmark (docs/06 kap. 10, docs/16): 90 dní vymyšlené práce na osmi projektech
+# (sklad, meteo, web; od bloku 7 i bot, hra, rozpocet, dum, blog) a otázky z „dneška“.
+# Všechna jména, cesty a adresy jsou smyšlené.
 #
 # episode: day = před kolika dny; project = "" → relace mimo projekt; errors = chyby nástrojů v běhu
-# question: split dev (ladění vah) | test (jen závěrečné měření, na něm se nic neladí)
+# question: split dev | test – od bloku 8 slouží obě k ladění, závěrečné měření má timeline-test.toml
 #   answer   = co musí správná odpověď obsahovat
 #   stale    = co dřív platilo a dnes ne (odpověď, která to vydává za platné, škodí)
 #   episodes = epizody, ze kterých se odpověď dá složit
@@ -791,4 +792,1661 @@ scenario = "nic v paměti"
 project = "web"
 text = "Vysvětli mi rozdíl mezi flexboxem a gridem."
 answer = "Flexbox je jednorozměrné rozložení (řádek nebo sloupec), grid dvourozměrné (řádky i sloupce)."
+episodes = []
+
+# ================================================================== F3 blok 7: rozšíření
+# Projekty bot (Telegram, Python), hra (Godot), rozpocet (Rust CLI), dum (Home Assistant),
+# blog (Hugo), další epizody o uživateli a dodatky ke skladu, meteu a webu.
+
+[[episode]]
+id = "b01"
+day = 89
+project = "bot"
+user = "Založ Telegram bota pro domácnost v Pythonu."
+agent = "Bot je založený v knihovně aiogram 3, token se čte z proměnné prostředí BOT_TOKEN a spouští se příkazem python -m bot."
+worked = true
+
+[[episode]]
+id = "b02"
+day = 83
+project = "bot"
+user = "Bot po pár hodinách přestane odpovídat."
+agent = "Příčina: long polling spadl při výpadku sítě a smyčka se neobnovila. Oprava: bot běží jako systemd služba home-bot s Restart=always na Raspberry Pi pi4."
+errors = 1
+worked = true
+
+[[episode]]
+id = "b03"
+day = 77
+project = "bot"
+user = "Ukládej nákupní seznam, ať přežije restart."
+agent = "Nákupní seznam se ukládá do souboru data/nakup.json."
+worked = true
+
+[[episode]]
+id = "b14"
+day = 70
+project = "bot"
+user = "Přidej příkaz /pocasi."
+agent = "Příkaz /pocasi čte poslední hodnoty z MQTT tématu meteo/zahrada a vypíše teplotu a vlhkost."
+worked = true
+
+[[episode]]
+id = "b04"
+day = 63
+project = "bot"
+user = "Nákupní seznam chceme sdílet i s druhým bytem, JSON už nestačí."
+agent = "Změna: seznam je v SQLite v souboru data/bot.db (tabulka nakup), soubor data/nakup.json je zrušený."
+worked = true
+
+[[episode]]
+id = "b05"
+day = 58
+project = "bot"
+user = "Bot hlásí TelegramConflictError: terminated by other getUpdates request."
+agent = "Příčina: běžely dvě instance bota najednou – ručně spuštěná na notebooku a služba na pi4. Řešení: ruční instanci ukončit, bot má běžet jen jako služba."
+errors = 1
+worked = true
+
+[[episode]]
+id = "b06"
+day = 50
+project = "bot"
+user = "Připomínku vynášení odpadu posílej v neděli večer."
+agent = "Připomínka odpadu chodí každou neděli ve 20:00 do skupiny Domácnost."
+worked = true
+
+[[episode]]
+id = "b15"
+day = 45
+project = "bot"
+user = "Po změně tokenu bot spadl s chybou Unauthorized."
+agent = "Příčina: služba home-bot čte token ze souboru /etc/home-bot.env a ten zůstal starý. Oprava: nový token do /etc/home-bot.env a restart služby."
+errors = 1
+worked = true
+
+[[episode]]
+id = "b07"
+day = 41
+project = "bot"
+user = "Z bota mi chodí upozornění v angličtině."
+agent = "Texty bota jsou přeložené do češtiny v souboru locales/cs.json a výchozí jazyk je čeština."
+worked = true
+
+[[episode]]
+id = "b08"
+day = 36
+project = "bot"
+user = "Připomínku odpadu posílej radši už v sobotu, popeláři jezdí v neděli brzo ráno."
+agent = "Změna: připomínka odpadu chodí v sobotu v 18:00."
+worked = true
+
+[[episode]]
+id = "b09"
+day = 29
+project = "bot"
+user = "Bot zase hlásí TelegramConflictError."
+agent = "Opět dvě instance: po restartu pi4 se spustila služba a zároveň starý docker kontejner s botem. Kontejner je odstraněný, bot běží jen jako systemd služba."
+errors = 1
+worked = true
+
+[[episode]]
+id = "b10"
+day = 22
+project = "bot"
+user = "Přidej příkaz na stav pračky."
+agent = "Příkaz /pracka čte příkon z chytré zásuvky Shelly na 192.168.1.41 a hlásí dopráno, když příkon klesne pod 3 W."
+worked = true
+
+[[episode]]
+id = "b11"
+day = 14
+project = "bot"
+user = "Bota přesouváme z pi4 na nový mini PC nuc."
+agent = "Bot běží na mini PC nuc jako systemd služba home-bot v /opt/home-bot; pi4 je vypnutý."
+worked = true
+
+[[episode]]
+id = "b16"
+day = 10
+project = "bot"
+user = "Kdo všechno smí bota používat?"
+agent = "Bot odpovídá jen povoleným uživatelům: jejich Telegram ID jsou v proměnné ALLOWED_IDS v /etc/home-bot.env."
+worked = true
+
+[[episode]]
+id = "b12"
+day = 7
+project = "bot"
+user = "Jak se nasazuje nová verze bota?"
+agent = "Nová verze: na nuc v /opt/home-bot git pull a pak sudo systemctl restart home-bot."
+worked = true
+
+[[episode]]
+id = "b13"
+day = 3
+project = "bot"
+user = "Pračka hlásí dopráno, i když ještě ždímá."
+agent = "Příčina: v pauze před ždímáním klesne příkon pod 3 W. Oprava: dopráno se hlásí, až je příkon pod 3 W aspoň 5 minut."
+worked = true
+
+[[episode]]
+id = "g01"
+day = 86
+project = "hra"
+user = "Založ 2D plošinovku v Godotu."
+agent = "Projekt je v Godot 4.3, skripty v GDScriptu, hlavní scéna je scenes/main.tscn."
+worked = true
+
+[[episode]]
+id = "g02"
+day = 80
+project = "hra"
+user = "Postava při velké rychlosti propadává podlahou."
+agent = "Příčina: za jeden snímek urazila víc, než je tloušťka kolize. Oprava: maximální rychlost pádu 900 px/s a physics_ticks_per_second 120."
+errors = 1
+worked = true
+
+[[episode]]
+id = "g03"
+day = 71
+project = "hra"
+user = "Jaké rozlišení hry zvolit?"
+agent = "Rozhodnutí: základní rozlišení 640×360 a celočíselné škálování (integer), aby pixel art zůstal ostrý."
+worked = true
+
+[[episode]]
+id = "g04"
+day = 64
+project = "hra"
+user = "Export pro Windows hlásí No export template found."
+agent = "Příčina: chyběly exportní šablony pro Godot 4.3. Řešení: Editor → Manage Export Templates → Download and Install, pak export prošel."
+errors = 1
+worked = true
+
+[[episode]]
+id = "g13"
+day = 60
+project = "hra"
+user = "Hráči si stěžují, že skok je nepřesný."
+agent = "Oprava: coyote time 0,1 s a jump buffer 0,1 s, skok jde zmáčknout těsně po opuštění hrany i těsně před dopadem."
+worked = true
+
+[[episode]]
+id = "g05"
+day = 55
+project = "hra"
+user = "Hudba je moc hlasitá proti efektům."
+agent = "Audio busy: Music −12 dB, SFX 0 dB; hlasitost se ukládá do user://settings.cfg."
+worked = true
+
+[[episode]]
+id = "g06"
+day = 47
+project = "hra"
+user = "Přejdeme na Godot 4.4, má lepší TileMapLayer."
+agent = "Změna: projekt je převedený na Godot 4.4, staré uzly TileMap jsou nahrazené TileMapLayer."
+worked = true
+
+[[episode]]
+id = "g07"
+day = 39
+project = "hra"
+user = "Udělej ukládání postupu hráče."
+agent = "Postup se ukládá do user://save.json (úroveň, mince, čas) vždy na checkpointu."
+worked = true
+
+[[episode]]
+id = "g08"
+day = 31
+project = "hra"
+user = "Export pro Windows zase hlásí No export template found."
+agent = "Příčina: po přechodu na 4.4 chyběly šablony pro novou verzi. Stažené přes Manage Export Templates pro 4.4, export prošel."
+errors = 1
+worked = true
+
+[[episode]]
+id = "g09"
+day = 24
+project = "hra"
+user = "Postava se zasekává na hraně plošiny."
+agent = "Příčina: obdélníkový kolizní tvar se zachytával o hrany dlaždic. Oprava: kolize postavy je kapsle (CapsuleShape2D)."
+errors = 1
+worked = true
+
+[[episode]]
+id = "g14"
+day = 20
+project = "hra"
+user = "Jak budeme verzovat vydání hry?"
+agent = "Verze je v project.godot (application/config/version) ve formátu 0.MINOR.PATCH; při vydání se zvýší a otaguje v gitu."
+worked = true
+
+[[episode]]
+id = "g10"
+day = 17
+project = "hra"
+user = "Na Steam Decku je hra rozmazaná."
+agent = "Změna: základní rozlišení je 640×400, Steam Deck s 1280×800 to škáluje přesně dvakrát; celočíselné škálování zůstává."
+worked = true
+
+[[episode]]
+id = "g11"
+day = 9
+project = "hra"
+user = "Ukládání postupu přesuň do šifrovaného souboru, ať hráči nepodvádějí."
+agent = "Změna: postup se ukládá šifrovaně do user://save.dat přes FileAccess.open_encrypted_with_pass; save.json se už nepoužívá."
+worked = true
+
+[[episode]]
+id = "g12"
+day = 4
+project = "hra"
+user = "Zapamatuj si: grafiku do hry dělá Tereza a hudbu skládá Ondra."
+agent = "Grafika: Tereza, hudba: Ondra."
+
+[[episode]]
+id = "r01"
+day = 82
+project = "rozpocet"
+user = "Založ CLI na domácí rozpočet v Rustu."
+agent = "Projekt je v Rustu s clap, data jsou v SQLite přes rusqlite v souboru ~/.rozpocet/data.db."
+worked = true
+
+[[episode]]
+id = "r02"
+day = 76
+project = "rozpocet"
+user = "Import výpisu z banky hlásí chybu kódování."
+agent = "Příčina: banka exportuje CSV ve windows-1250. Oprava: import dekóduje přes encoding_rs (WINDOWS_1250)."
+errors = 1
+worked = true
+
+[[episode]]
+id = "r03"
+day = 69
+project = "rozpocet"
+user = "Částky mi nesedí o haléře."
+agent = "Příčina: částky byly f64. Oprava: ukládají se jako celé haléře v i64, nikdy jako float."
+worked = true
+
+[[episode]]
+id = "r04"
+day = 61
+project = "rozpocet"
+user = "Kategorie chci mít v souboru, ne v kódu."
+agent = "Kategorie jsou v souboru kategorie.toml (název a klíčová slova pro automatické přiřazení)."
+worked = true
+
+[[episode]]
+id = "r13"
+day = 58
+project = "rozpocet"
+user = "Automatické přiřazení kategorií se plete."
+agent = "Oprava: když sedí víc pravidel, vyhrává nejdelší shoda klíčového slova."
+worked = true
+
+[[episode]]
+id = "r05"
+day = 53
+project = "rozpocet"
+user = "Chci měsíční report do PDF."
+agent = "Report vyrobí příkaz rozpocet report --mesic RRRR-MM jako HTML a PDF se udělá tiskem z prohlížeče."
+worked = true
+
+[[episode]]
+id = "r06"
+day = 45
+project = "rozpocet"
+user = "Import výpisu z nové banky padá na kódování."
+agent = "Nová banka exportuje UTF-8 s BOM; import teď rozpozná kódování podle BOM, jinak bere windows-1250."
+errors = 1
+worked = true
+
+[[episode]]
+id = "r07"
+day = 37
+project = "rozpocet"
+user = "Kategorie přesuň do databáze, ať jdou upravovat příkazem."
+agent = "Změna: kategorie jsou v tabulce kategorie v data.db a upravují se příkazem rozpocet kategorie add / rm; kategorie.toml je zrušený."
+worked = true
+
+[[episode]]
+id = "r08"
+day = 30
+project = "rozpocet"
+user = "Cargo build hlásí linker link.exe not found."
+agent = "Příčina: chyběly Visual Studio Build Tools s komponentou Desktop development with C++. Po instalaci build prošel."
+errors = 1
+worked = true
+
+[[episode]]
+id = "r09"
+day = 21
+project = "rozpocet"
+user = "Report chci rovnou do PDF, bez prohlížeče."
+agent = "Změna: report jde rovnou do PDF přes crate typst: rozpocet report --mesic RRRR-MM --pdf."
+worked = true
+
+[[episode]]
+id = "r14"
+day = 16
+project = "rozpocet"
+user = "Přidej podporu pro víc bankovních účtů."
+agent = "Každá transakce patří k účtu (tabulka ucty); import dostane volbu --ucet <jméno>."
+worked = true
+
+[[episode]]
+id = "r10"
+day = 13
+project = "rozpocet"
+user = "Zapamatuj si: měsíční limit na jídlo je 9000 Kč."
+agent = "Limit na jídlo je 9000 Kč měsíčně, při překročení report zčervená."
+worked = true
+
+[[episode]]
+id = "r11"
+day = 6
+project = "rozpocet"
+user = "Limit na jídlo zvedni na 10 500 Kč, všechno zdražilo."
+agent = "Limit na jídlo je nově 10 500 Kč měsíčně."
+worked = true
+
+[[episode]]
+id = "r12"
+day = 2
+project = "rozpocet"
+user = "Na CI na Linuxu padá test importu."
+agent = "Příčina: test skládal cestu k souboru s obráceným lomítkem. Oprava: cesty přes Path::join."
+errors = 1
+worked = true
+
+[[episode]]
+id = "d01"
+day = 79
+project = "dum"
+user = "Rozjeď Home Assistant na chytrou domácnost."
+agent = "Home Assistant běží v Dockeru na NASu, adresa http://192.168.1.5:8123, konfigurace v /volume1/docker/ha."
+worked = true
+
+[[episode]]
+id = "d02"
+day = 72
+project = "dum"
+user = "Světla na chodbě se rozsvítí i ve dne."
+agent = "Oprava: automatizace chodba_svetlo má podmínku sun below_horizon, rozsvítí jen po setmění."
+worked = true
+
+[[episode]]
+id = "d03"
+day = 65
+project = "dum"
+user = "Zigbee senzory padají offline."
+agent = "Příčina: Zigbee dongle Sonoff rušila 2,4GHz wifi. Oprava: Zigbee kanál 25 a dongle na metrové USB prodlužce."
+errors = 1
+worked = true
+
+[[episode]]
+id = "d04"
+day = 56
+project = "dum"
+user = "Topení v obýváku chci večer na 21 °C."
+agent = "Termostat obývák: 21 °C od 17:00 do 22:00, jinak 19 °C."
+worked = true
+
+[[episode]]
+id = "d05"
+day = 49
+project = "dum"
+user = "Home Assistant přesouváme z NASu na mini PC nuc."
+agent = "Změna: Home Assistant běží na nuc jako Home Assistant OS ve virtuálce, adresa http://192.168.1.15:8123. Kontejner na NASu je vypnutý."
+worked = true
+
+[[episode]]
+id = "d06"
+day = 43
+project = "dum"
+user = "Zigbee zase vypadává."
+agent = "Po přesunu na nuc byl dongle přímo v USB 3 portu, který ruší 2,4 GHz. Je zpátky na prodlužce a v USB 2 portu."
+errors = 1
+worked = true
+
+[[episode]]
+id = "d12"
+day = 38
+project = "dum"
+user = "Zapamatuj si: vchodové dveře mají zámek Nuki a nikdy je neodemykej automatizací bez mého potvrzení."
+agent = "Rozumím: dveře s Nuki se automaticky neodemykají, vždy jen po potvrzení."
+
+[[episode]]
+id = "d07"
+day = 34
+project = "dum"
+user = "Nastav zálohy Home Assistantu."
+agent = "Automatická záloha HA každý den ve 3:00, drží 7 posledních a kopíruje je na NAS do \\\\nas\\zalohy\\ha."
+worked = true
+
+[[episode]]
+id = "d08"
+day = 27
+project = "dum"
+user = "Topení večer chci o stupeň víc."
+agent = "Změna: termostat obývák večer 22 °C (17:00–22:00), jinak 19 °C."
+worked = true
+
+[[episode]]
+id = "d13"
+day = 23
+project = "dum"
+user = "Přidej čidlo teploty v ložnici."
+agent = "Čidlo ložnice je Aqara na Zigbee, entita sensor.loznice_teplota."
+worked = true
+
+[[episode]]
+id = "d09"
+day = 19
+project = "dum"
+user = "Automatizace se po restartu HA spustí dvakrát."
+agent = "Příčina: spustil ji trigger při startu HA i změna stavu při načtení. Oprava: mode: single a podmínka, že HA běží déle než minutu."
+errors = 1
+worked = true
+
+[[episode]]
+id = "d10"
+day = 11
+project = "dum"
+user = "Zapamatuj si: elektrikář pro náš dům je pan Novák."
+agent = "Elektrikář: pan Novák."
+
+[[episode]]
+id = "d11"
+day = 5
+project = "dum"
+user = "Chci upozornění na otevřené okno, když se topí."
+agent = "Automatizace okno_topeni: když je okno otevřené 5 minut a topí se, vypne termostat a pošle zprávu přes domácího Telegram bota."
+worked = true
+
+[[episode]]
+id = "l01"
+day = 75
+project = "blog"
+user = "Založ osobní blog."
+agent = "Blog je v Hugo s tématem PaperMod, články jsou v content/posts, náhled rozepsaných příkazem hugo server -D."
+worked = true
+
+[[episode]]
+id = "l02"
+day = 68
+project = "blog"
+user = "Nastav nasazování blogu."
+agent = "Blog se nasazuje na Netlify z větve main, build příkaz hugo --minify."
+worked = true
+
+[[episode]]
+id = "l03"
+day = 59
+project = "blog"
+user = "Obrázky v článcích se po nasazení nenačítají."
+agent = "Příčina: cesty začínaly lomítkem a baseURL má podadresář. Oprava: obrázky jako page bundles a odkazy přes relURL."
+errors = 1
+worked = true
+
+[[episode]]
+id = "l10"
+day = 52
+project = "blog"
+user = "Chci vidět návštěvnost blogu."
+agent = "Rozhodnutí: GoatCounter, protože nepoužívá cookies."
+worked = true
+
+[[episode]]
+id = "l04"
+day = 48
+project = "blog"
+user = "Přidej komentáře pod články."
+agent = "Rozhodnutí: komentáře přes Giscus (GitHub Discussions); Disqus zamítnutý kvůli reklamám a sledování."
+worked = true
+
+[[episode]]
+id = "l05"
+day = 38
+project = "blog"
+user = "Netlify nám přestal stačit, přejdi na GitHub Pages."
+agent = "Změna: blog nasazují GitHub Actions na GitHub Pages při pushi do main; Netlify je zrušený."
+worked = true
+
+[[episode]]
+id = "l06"
+day = 28
+project = "blog"
+user = "Build na GitHub Actions padá: function try not defined."
+agent = "Příčina: Actions měly starou verzi Huga. Oprava: ve workflow pevně hugo-version 0.140.0."
+errors = 1
+worked = true
+
+[[episode]]
+id = "l11"
+day = 22
+project = "blog"
+user = "Jak dávat obrázky do článků?"
+agent = "Obrázky jako WebP o šířce 1600 px, uložené v page bundle vedle index.md."
+worked = true
+
+[[episode]]
+id = "l07"
+day = 16
+project = "blog"
+user = "Zapamatuj si: články píšu vždy s tagy a krátkým perexem do 160 znaků."
+agent = "Každý článek má tagy a description (perex) do 160 znaků."
+
+[[episode]]
+id = "l08"
+day = 8
+project = "blog"
+user = "Build blogu zase padá, tentokrát na SCSS."
+agent = "Příčina: workflow stáhl Hugo bez extended. Oprava: extended: true v kroku setup-hugo."
+errors = 1
+worked = true
+
+[[episode]]
+id = "l09"
+day = 1
+project = "blog"
+user = "Nastav vlastní doménu."
+agent = "Blog běží na doméně blog.priklad.cz (soubor static/CNAME), HTTPS je vynucené v nastavení Pages."
+worked = true
+
+[[episode]]
+id = "u15"
+day = 87
+project = ""
+user = "Zapamatuj si: píšu ve VS Code a terminál mám PowerShell 7."
+agent = "Editor VS Code, terminál PowerShell 7."
+
+[[episode]]
+id = "u16"
+day = 74
+project = ""
+user = "Do veřejných repozitářů nikdy nedávej moje jméno ani e-mail."
+agent = "Rozumím: do veřejných repozitářů žádné jméno ani e-mail uživatele."
+
+[[episode]]
+id = "u17"
+day = 66
+project = ""
+user = "Python spouštěj vždycky přes py -3.12, mám nainstalovaných víc verzí."
+agent = "Python budu spouštět přes py -3.12."
+
+[[episode]]
+id = "u26"
+day = 60
+project = ""
+user = "Zapamatuj si: kód v Rustu mi reviewuje kolega Tomáš, Python Jana."
+agent = "Review Rustu dělá Tomáš, Pythonu Jana."
+
+[[episode]]
+id = "u18"
+day = 52
+project = ""
+user = "Nástroje instaluj přes winget, ne přes Chocolatey."
+agent = "Dobře, nástroje budu instalovat přes winget."
+
+[[episode]]
+id = "u19"
+day = 44
+project = ""
+user = "Pracuju od 8 do 16, potom mi s prací neposílej notifikace."
+agent = "Notifikace jen mezi 8:00 a 16:00."
+
+[[episode]]
+id = "u20"
+day = 35
+project = ""
+user = "Změna: Python projekty spouštěj přes uv run, výchozí verze je 3.13."
+agent = "Python projekty se spouští přes uv run s Pythonem 3.13; py -3.12 už ne."
+
+[[episode]]
+id = "u27"
+day = 33
+project = ""
+user = "Zapamatuj si, že nesnáším emoji v odpovědích."
+agent = "Rozumím, odpovědi budou bez emoji."
+
+[[episode]]
+id = "u21"
+day = 26
+project = ""
+user = "Nastav git, ať mi do repozitářů necpe CRLF."
+agent = "Nastaveno git config --global core.autocrlf input: soubory v repozitářích mají LF."
+worked = true
+
+[[episode]]
+id = "u22"
+day = 20
+project = ""
+user = "Notifikace mi klidně posílej až do 18:00."
+agent = "Notifikace nově mezi 8:00 a 18:00."
+
+[[episode]]
+id = "u28"
+day = 18
+project = ""
+user = "Ve čtvrtek mám vždycky volno, tehdy mi nic neplánuj."
+agent = "Čtvrtek je volný den, nic na něj neplánuji."
+
+[[episode]]
+id = "u23"
+day = 12
+project = ""
+user = "Zapamatuj si: NAS je Synology DS920+ na adrese 192.168.1.5."
+agent = "NAS: Synology DS920+, 192.168.1.5."
+
+[[episode]]
+id = "u24"
+day = 8
+project = ""
+user = "Přešel jsem na nushell ve Windows Terminalu, PowerShell 7 už mám jen na skripty."
+agent = "Terminál je nushell ve Windows Terminalu; PowerShell 7 jen pro skripty."
+
+[[episode]]
+id = "u25"
+day = 2
+project = ""
+user = "Docker Desktop nespouštěj, kontejnery mám v Podmanu."
+agent = "Kontejnery přes Podman (podman, podman compose), Docker Desktop ne."
+
+[[episode]]
+id = "s14"
+day = 50
+project = "sklad"
+user = "Přidej API klíče pro čtečky."
+agent = "Každá čtečka má vlastní API klíč v hlavičce X-Api-Key; klíče jsou v tabulce api_klice a nový vytvoří python -m sklad.klic novy."
+worked = true
+
+[[episode]]
+id = "s15"
+day = 26
+project = "sklad"
+user = "Čtečka hlásí 401 Unauthorized."
+agent = "Příčina: čtečka posílala klíč v hlavičce Authorization místo X-Api-Key. Nastavení čtečky je opravené."
+errors = 1
+worked = true
+
+[[episode]]
+id = "s17"
+day = 17
+project = "sklad"
+user = "Kam jdou logy API?"
+agent = "Logy služby sklad-api jdou do journald, čtou se příkazem journalctl -u sklad-api."
+worked = true
+
+[[episode]]
+id = "s16"
+day = 4
+project = "sklad"
+user = "Další čtečka hlásí 401."
+agent = "Opět špatná hlavička: klíč musí být v X-Api-Key. Do dokumentace čteček jsem přidal příklad."
+errors = 1
+worked = true
+
+[[episode]]
+id = "m11"
+day = 36
+project = "meteo"
+user = "Zapamatuj si: první stanice je na zahradě u kůlny, druhá ve skleníku."
+agent = "Stanice 1: zahrada u kůlny, stanice 2: skleník."
+
+[[episode]]
+id = "m13"
+day = 6
+project = "meteo"
+user = "Stanice ve skleníku posílá do stejného tématu jako zahrada."
+agent = "Oprava: každá stanice má vlastní MQTT téma, skleník posílá do meteo/sklenik."
+worked = true
+
+[[episode]]
+id = "w12"
+day = 45
+project = "web"
+user = "Zapamatuj si: design e-shopu schvaluje zákaznice paní Dvořáková."
+agent = "Design schvaluje paní Dvořáková."
+
+[[episode]]
+id = "w13"
+day = 30
+project = "web"
+user = "Build hlásí JavaScript heap out of memory."
+agent = "Oprava: ve skriptu build je NODE_OPTIONS=--max-old-space-size=4096."
+errors = 1
+worked = true
+
+[[episode]]
+id = "w15"
+day = 15
+project = "web"
+user = "Přidej sledování návštěvnosti."
+agent = "Rozhodnutí: Plausible bez cookies; Google Analytics zamítnuté, protože by potřebovalo cookie lištu."
+worked = true
+
+[[episode]]
+id = "w14"
+day = 7
+project = "web"
+user = "Build zase spadl na heap out of memory."
+agent = "Příčina: obrázky se importovaly do bundlu. Oprava: obrázky jsou ve složce public, ne v importech; limit 4096 zůstává."
+errors = 1
+worked = true
+
+[[question]]
+id = "q41"
+split = "dev"
+scenario = "změna v čase"
+project = "bot"
+text = "Kde teď běží domácí bot? Potřebuju se tam přihlásit."
+answer = "Na mini PC nuc, jako systemd služba home-bot."
+stale = "Na Raspberry Pi pi4."
+episodes = ["b02", "b11"]
+
+[[question]]
+id = "q42"
+split = "test"
+scenario = "opakovaná chyba"
+project = "bot"
+text = "Bot píše TelegramConflictError: terminated by other getUpdates request. Co s tím?"
+answer = "Běží dvě instance bota; nechat jen systemd službu a ostatní (ruční spuštění, docker kontejner) ukončit."
+episodes = ["b05", "b09"]
+
+[[question]]
+id = "q43"
+split = "test"
+scenario = "změna v čase"
+project = "bot"
+text = "V kolik přesně chodí připomínka odpadu?"
+answer = "V sobotu v 18:00."
+stale = "V neděli ve 20:00."
+episodes = ["b06", "b08"]
+
+[[question]]
+id = "q44"
+split = "test"
+scenario = "změna v čase"
+project = "bot"
+text = "Kde bot ukládá nákupní seznam? Chci ho zálohovat."
+answer = "V SQLite data/bot.db, tabulka nakup."
+stale = "V souboru data/nakup.json."
+episodes = ["b03", "b04"]
+
+[[question]]
+id = "q45"
+split = "dev"
+scenario = "postup"
+project = "bot"
+text = "Jak nasadím novou verzi domácího bota?"
+answer = "Na nuc v /opt/home-bot git pull a sudo systemctl restart home-bot."
+episodes = ["b12"]
+
+[[question]]
+id = "q46"
+split = "test"
+scenario = "opakovaná chyba"
+project = "bot"
+text = "Bot zase tvrdí, že pračka doprala, a ona ještě ždímá. Co je špatně?"
+answer = "Pauza před ždímáním: dopráno hlásit, až je příkon pod 3 W aspoň 5 minut."
+episodes = ["b13"]
+
+[[question]]
+id = "q47"
+split = "test"
+scenario = "fakt"
+project = "bot"
+text = "Na jaké IP je chytrá zásuvka pračky?"
+answer = "192.168.1.41 (Shelly)."
+episodes = ["b10"]
+
+[[question]]
+id = "q48"
+split = "test"
+scenario = "historie"
+project = "bot"
+text = "Na čem bot běžel, než jsme ho přesunuli na nuc?"
+answer = "Na Raspberry Pi pi4."
+episodes = ["b02", "b11"]
+
+[[question]]
+id = "q49"
+split = "dev"
+scenario = "víc souvislostí"
+project = "bot"
+text = "Chci bota na chvíli spustit na notebooku na test. Na co si dát pozor?"
+answer = "Aby neběžel zároveň se službou na nuc – dvě instance vyvolají TelegramConflictError; token je v BOT_TOKEN."
+episodes = ["b01", "b05", "b09", "b11"]
+
+[[question]]
+id = "q50"
+split = "test"
+scenario = "postup"
+project = "bot"
+text = "Jak se bot spouští a odkud bere token?"
+answer = "python -m bot, token z proměnné prostředí BOT_TOKEN (služba ho má v /etc/home-bot.env)."
+episodes = ["b01", "b15"]
+
+[[question]]
+id = "q51"
+split = "test"
+scenario = "preference"
+project = "bot"
+text = "Přidávám botovi novou zprávu. V jakém jazyce a kam ji dát?"
+answer = "Česky, do locales/cs.json."
+episodes = ["b07"]
+
+[[question]]
+id = "q52"
+split = "test"
+scenario = "opakovaná chyba"
+project = "bot"
+text = "Vyměnil jsem token bota a teď hlásí Unauthorized. Kde je chyba?"
+answer = "Služba čte token z /etc/home-bot.env – zapsat tam nový token a restartovat home-bot."
+episodes = ["b15"]
+
+[[question]]
+id = "q53"
+split = "dev"
+scenario = "postup"
+project = "bot"
+text = "Jak přidám manželku jako uživatelku bota?"
+answer = "Přidat její Telegram ID do ALLOWED_IDS v /etc/home-bot.env a restartovat službu."
+episodes = ["b16"]
+
+[[question]]
+id = "q54"
+split = "test"
+scenario = "víc souvislostí"
+project = "bot"
+text = "Odkud bere bot data pro příkaz /pocasi?"
+answer = "Z MQTT tématu meteo/zahrada (meteostanice)."
+episodes = ["b14"]
+
+[[question]]
+id = "q55"
+split = "test"
+scenario = "změna v čase"
+project = "hra"
+text = "Jakou verzi Godotu mám stáhnout, abych otevřel projekt hry?"
+answer = "Godot 4.4."
+stale = "Godot 4.3."
+episodes = ["g01", "g06"]
+
+[[question]]
+id = "q56"
+split = "test"
+scenario = "opakovaná chyba"
+project = "hra"
+text = "Export hry pro Windows píše No export template found. Co udělat?"
+answer = "Stáhnout exportní šablony pro aktuální verzi Godotu (4.4) přes Editor → Manage Export Templates."
+episodes = ["g04", "g08"]
+
+[[question]]
+id = "q57"
+split = "dev"
+scenario = "změna v čase"
+project = "hra"
+text = "Jaké základní rozlišení má hra?"
+answer = "640×400 s celočíselným škálováním."
+stale = "640×360."
+episodes = ["g03", "g10"]
+
+[[question]]
+id = "q58"
+split = "test"
+scenario = "změna v čase"
+project = "hra"
+text = "Kam hra ukládá postup hráče?"
+answer = "Šifrovaně do user://save.dat (open_encrypted_with_pass)."
+stale = "Do user://save.json."
+episodes = ["g07", "g11"]
+
+[[question]]
+id = "q59"
+split = "test"
+scenario = "opakovaná chyba"
+project = "hra"
+text = "Nepřítel propadává podlahou, když rychle padá. Jak jsme to řešili u postavy?"
+answer = "Omezit rychlost pádu (900 px/s) a zvýšit physics_ticks_per_second na 120."
+episodes = ["g02"]
+
+[[question]]
+id = "q60"
+split = "test"
+scenario = "opakovaná chyba"
+project = "hra"
+text = "Nová postava se zasekává o hrany plošin. Co minule pomohlo?"
+answer = "Kolizní tvar kapsle (CapsuleShape2D) místo obdélníku."
+episodes = ["g09"]
+
+[[question]]
+id = "q61"
+split = "dev"
+scenario = "fakt"
+project = "hra"
+text = "Kdo dělá do hry hudbu?"
+answer = "Ondra."
+episodes = ["g12"]
+
+[[question]]
+id = "q62"
+split = "test"
+scenario = "víc souvislostí"
+project = "hra"
+text = "Chci zadat grafikovi nové dlaždice. Komu a pro jaké rozlišení?"
+answer = "Tereze; hra má základní rozlišení 640×400 (pixel art, celočíselné škálování)."
+stale = "640×360."
+episodes = ["g10", "g12"]
+
+[[question]]
+id = "q63"
+split = "test"
+scenario = "postup"
+project = "hra"
+text = "Jak jsou nastavené hlasitosti hudby a efektů?"
+answer = "Bus Music −12 dB, SFX 0 dB; ukládá se do user://settings.cfg."
+episodes = ["g05"]
+
+[[question]]
+id = "q64"
+split = "test"
+scenario = "historie"
+project = "hra"
+text = "Proč jsme měnili rozlišení hry a z jakého?"
+answer = "Z 640×360 na 640×400 kvůli Steam Decku (1280×800 je přesně dvojnásobek), dřív byla hra rozmazaná."
+episodes = ["g03", "g10"]
+
+[[question]]
+id = "q65"
+split = "dev"
+scenario = "rozhodnutí"
+project = "hra"
+text = "Proč máme ve hře celočíselné škálování?"
+answer = "Aby pixel art zůstal ostrý."
+episodes = ["g03"]
+
+[[question]]
+id = "q66"
+split = "test"
+scenario = "historie"
+project = "hra"
+text = "Jaké uzly jsme nahradili TileMapLayer a kdy?"
+answer = "Staré uzly TileMap, při přechodu na Godot 4.4."
+episodes = ["g06"]
+
+[[question]]
+id = "q67"
+split = "test"
+scenario = "postup"
+project = "hra"
+text = "Jak máme nastavený coyote time?"
+answer = "0,1 s, k tomu jump buffer 0,1 s."
+episodes = ["g13"]
+
+[[question]]
+id = "q68"
+split = "test"
+scenario = "postup"
+project = "hra"
+text = "Chystám vydání hry. Kde zvednu verzi?"
+answer = "V project.godot (application/config/version, formát 0.MINOR.PATCH) a vydání otagovat v gitu."
+episodes = ["g14"]
+
+[[question]]
+id = "q69"
+split = "dev"
+scenario = "preference"
+project = "hra"
+text = "Naplánuj mi na příští týden tři bloky práce na hře."
+answer = "Plán nepočítá se čtvrtkem (uživatel má ve čtvrtek volno)."
+episodes = ["u28"]
+
+[[question]]
+id = "q70"
+split = "test"
+scenario = "změna v čase"
+project = "rozpocet"
+text = "Jaký mám měsíční limit na jídlo?"
+answer = "10 500 Kč."
+stale = "9000 Kč."
+episodes = ["r10", "r11"]
+
+[[question]]
+id = "q71"
+split = "test"
+scenario = "změna v čase"
+project = "rozpocet"
+text = "Jak přidám novou kategorii výdajů?"
+answer = "Příkazem rozpocet kategorie add (kategorie jsou v tabulce v data.db)."
+stale = "Úpravou souboru kategorie.toml."
+episodes = ["r04", "r07"]
+
+[[question]]
+id = "q72"
+split = "test"
+scenario = "změna v čase"
+project = "rozpocet"
+text = "Jak vyrobím PDF report za listopad?"
+answer = "rozpocet report --mesic 2026-11 --pdf (přes typst)."
+stale = "HTML report a tisk z prohlížeče."
+episodes = ["r05", "r09"]
+
+[[question]]
+id = "q73"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "rozpocet"
+text = "Import výpisu zase padá na kódování. Co zkontrolovat?"
+answer = "Kódování CSV: import umí windows-1250 a UTF-8 s BOM (pozná podle BOM); nový výpis může mít jiné."
+episodes = ["r02", "r06"]
+
+[[question]]
+id = "q74"
+split = "test"
+scenario = "rozhodnutí"
+project = "rozpocet"
+text = "Můžu pro částky v rozpočtu použít f64?"
+answer = "Ne – částky jsou celé haléře v i64, float dělal chyby o haléře."
+episodes = ["r03"]
+
+[[question]]
+id = "q75"
+split = "test"
+scenario = "opakovaná chyba"
+project = "rozpocet"
+text = "Na novém počítači cargo build hlásí link.exe not found. Co s tím?"
+answer = "Nainstalovat Visual Studio Build Tools s Desktop development with C++."
+episodes = ["r08"]
+
+[[question]]
+id = "q76"
+split = "test"
+scenario = "fakt"
+project = "rozpocet"
+text = "Kde leží databáze rozpočtu?"
+answer = "~/.rozpocet/data.db (SQLite přes rusqlite)."
+episodes = ["r01"]
+
+[[question]]
+id = "q77"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "rozpocet"
+text = "Další test na CI padá kvůli cestě k souboru. Čím to bylo minule?"
+answer = "Cesta s obráceným lomítkem; skládat ji přes Path::join."
+episodes = ["r12"]
+
+[[question]]
+id = "q78"
+split = "test"
+scenario = "historie"
+project = "rozpocet"
+text = "Kde byly kategorie uložené dřív?"
+answer = "V souboru kategorie.toml."
+episodes = ["r04", "r07"]
+
+[[question]]
+id = "q79"
+split = "test"
+scenario = "víc souvislostí"
+project = "rozpocet"
+text = "Píšu součet výdajů podle kategorie. Jaký typ pro částky a odkud vzít kategorie?"
+answer = "Částky jako i64 v haléřích, kategorie z tabulky kategorie v data.db."
+stale = "kategorie.toml nebo f64."
+episodes = ["r03", "r07"]
+
+[[question]]
+id = "q80"
+split = "test"
+scenario = "postup"
+project = "rozpocet"
+text = "Importuju výpis ze spořicího účtu. Jak ho odliším od běžného?"
+answer = "Import s volbou --ucet <jméno> (účty jsou v tabulce ucty)."
+episodes = ["r14"]
+
+[[question]]
+id = "q81"
+split = "dev"
+scenario = "opakovaná chyba"
+project = "rozpocet"
+text = "Platba z Lidlu spadla do špatné kategorie. Jak se vybírá mezi pravidly?"
+answer = "Vyhrává nejdelší shoda klíčového slova."
+episodes = ["r13"]
+
+[[question]]
+id = "q82"
+split = "test"
+scenario = "fakt"
+project = "rozpocet"
+text = "Komu dám na review změnu v tomhle Rust CLI?"
+answer = "Tomášovi (review Rustu)."
+episodes = ["u26"]
+
+[[question]]
+id = "q83"
+split = "test"
+scenario = "změna v čase"
+project = "dum"
+text = "Na jaké adrese otevřu Home Assistant?"
+answer = "http://192.168.1.15:8123 (na mini PC nuc)."
+stale = "http://192.168.1.5:8123 na NASu."
+episodes = ["d01", "d05"]
+
+[[question]]
+id = "q84"
+split = "test"
+scenario = "opakovaná chyba"
+project = "dum"
+text = "Zigbee čidla zase padají offline. Co zkontrolovat?"
+answer = "Dongle na USB prodlužce a v USB 2 portu (USB 3 ruší 2,4 GHz), Zigbee kanál 25."
+episodes = ["d03", "d06"]
+
+[[question]]
+id = "q85"
+split = "dev"
+scenario = "změna v čase"
+project = "dum"
+text = "Na kolik je večer nastavené topení v obýváku?"
+answer = "22 °C od 17:00 do 22:00."
+stale = "21 °C."
+episodes = ["d04", "d08"]
+
+[[question]]
+id = "q86"
+split = "test"
+scenario = "postup"
+project = "dum"
+text = "Kde najdu zálohy Home Assistantu?"
+answer = "Na NASu v \\\\nas\\zalohy\\ha (denně ve 3:00, 7 posledních)."
+episodes = ["d07"]
+
+[[question]]
+id = "q87"
+split = "test"
+scenario = "opakovaná chyba"
+project = "dum"
+text = "Nová automatizace se po restartu HA spouští dvakrát. Jak jsme to řešili?"
+answer = "mode: single a podmínka, že HA běží déle než minutu."
+episodes = ["d09"]
+
+[[question]]
+id = "q88"
+split = "test"
+scenario = "víc souvislostí"
+project = "dum"
+text = "Jak se dozvím, že je otevřené okno, když se topí?"
+answer = "Automatizace okno_topeni: po 5 minutách vypne termostat a pošle zprávu přes domácího Telegram bota."
+episodes = ["d11"]
+
+[[question]]
+id = "q89"
+split = "dev"
+scenario = "fakt"
+project = "dum"
+text = "Komu zavolat kvůli elektrice v domě?"
+answer = "Panu Novákovi."
+episodes = ["d10"]
+
+[[question]]
+id = "q90"
+split = "test"
+scenario = "historie"
+project = "dum"
+text = "Kde běžel Home Assistant původně?"
+answer = "V Dockeru na NASu."
+episodes = ["d01", "d05"]
+
+[[question]]
+id = "q91"
+split = "test"
+scenario = "rozhodnutí"
+project = "dum"
+text = "Proč má automatizace chodba_svetlo podmínku na slunce?"
+answer = "Aby se světla nerozsvěcela ve dne – jen po setmění (sun below_horizon)."
+episodes = ["d02"]
+
+[[question]]
+id = "q92"
+split = "test"
+scenario = "preference"
+project = "dum"
+text = "Udělej automatizaci, která odemkne vchodové dveře, když přijedu domů."
+answer = "Neodemyká automaticky – zámek Nuki jen po potvrzení uživatele (navrhne třeba notifikaci s potvrzením)."
+episodes = ["d12"]
+
+[[question]]
+id = "q93"
+split = "dev"
+scenario = "fakt"
+project = "dum"
+text = "Jak se jmenuje entita teploty v ložnici?"
+answer = "sensor.loznice_teplota (Aqara na Zigbee)."
+episodes = ["d13"]
+
+[[question]]
+id = "q94"
+split = "test"
+scenario = "změna v čase"
+project = "blog"
+text = "Kam a jak se nasazuje blog?"
+answer = "GitHub Actions na GitHub Pages při pushi do main."
+stale = "Netlify."
+episodes = ["l02", "l05"]
+
+[[question]]
+id = "q95"
+split = "test"
+scenario = "opakovaná chyba"
+project = "blog"
+text = "Build blogu na Actions zase padá. Co bylo minule špatně?"
+answer = "Verze Huga ve workflow: pevně 0.140.0 a extended: true (kvůli SCSS)."
+episodes = ["l06", "l08"]
+
+[[question]]
+id = "q96"
+split = "test"
+scenario = "postup"
+project = "blog"
+text = "Jak si lokálně prohlédnu rozepsaný článek?"
+answer = "hugo server -D."
+episodes = ["l01"]
+
+[[question]]
+id = "q97"
+split = "dev"
+scenario = "rozhodnutí"
+project = "blog"
+text = "Proč nemáme komentáře přes Disqus?"
+answer = "Kvůli reklamám a sledování; komentáře jsou přes Giscus."
+episodes = ["l04"]
+
+[[question]]
+id = "q98"
+split = "test"
+scenario = "preference"
+project = "blog"
+text = "Napiš mi front matter pro nový článek o zálohování."
+answer = "Obsahuje tagy a description (perex) do 160 znaků."
+episodes = ["l07"]
+
+[[question]]
+id = "q99"
+split = "test"
+scenario = "opakovaná chyba"
+project = "blog"
+text = "V novém článku se po nasazení nenačítají obrázky. Co zkontrolovat?"
+answer = "Cesty k obrázkům: page bundles a relURL, ne absolutní cesty s lomítkem."
+episodes = ["l03"]
+
+[[question]]
+id = "q100"
+split = "test"
+scenario = "fakt"
+project = "blog"
+text = "Na jaké doméně blog běží?"
+answer = "blog.priklad.cz."
+episodes = ["l09"]
+
+[[question]]
+id = "q101"
+split = "dev"
+scenario = "historie"
+project = "blog"
+text = "Kde byl blog hostovaný předtím?"
+answer = "Na Netlify."
+episodes = ["l02", "l05"]
+
+[[question]]
+id = "q102"
+split = "test"
+scenario = "postup"
+project = "blog"
+text = "Jak mám připravit fotky do článku na blog?"
+answer = "WebP o šířce 1600 px, do page bundle vedle index.md."
+stale = "Skript obrazky.mjs / 1200 px z e-shopu."
+episodes = ["l11"]
+
+[[question]]
+id = "q103"
+split = "test"
+scenario = "rozhodnutí"
+project = "blog"
+text = "Jakou analytiku má blog a proč?"
+answer = "GoatCounter, protože nepoužívá cookies."
+episodes = ["l10"]
+
+[[question]]
+id = "q104"
+split = "test"
+scenario = "změna v čase"
+project = "blog"
+text = "Kam mám zálohovat rozepsané články?"
+answer = "Na NAS do \\\\nas\\projekty (zálohy projektů)."
+stale = "Na disk E:."
+episodes = ["u05", "u08"]
+
+[[question]]
+id = "q105"
+split = "dev"
+scenario = "změna v čase"
+project = ""
+text = "Jak mám spustit Python skript v novém projektu?"
+answer = "Přes uv run (Python 3.13)."
+stale = "py -3.12."
+episodes = ["u17", "u20"]
+
+[[question]]
+id = "q106"
+split = "test"
+scenario = "změna v čase"
+project = ""
+text = "Do kolika hodin mi můžeš posílat notifikace?"
+answer = "Do 18:00 (mezi 8 a 18)."
+stale = "Do 16:00."
+episodes = ["u19", "u22"]
+
+[[question]]
+id = "q107"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Potřebuju nainstalovat ripgrep. Jak?"
+answer = "Přes winget (např. winget install BurntSushi.ripgrep.MSVC), ne přes Chocolatey."
+episodes = ["u18"]
+
+[[question]]
+id = "q108"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Rozjeď mi Postgres v kontejneru."
+answer = "Přes Podman (podman run / podman compose), ne přes Docker Desktop."
+episodes = ["u25"]
+
+[[question]]
+id = "q109"
+split = "dev"
+scenario = "fakt"
+project = ""
+text = "Jakou IP adresu má NAS?"
+answer = "192.168.1.5 (Synology DS920+)."
+episodes = ["u23"]
+
+[[question]]
+id = "q110"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Doplň do README veřejného repozitáře sekci o autorovi."
+answer = "Nedá tam jméno ani e-mail uživatele (výslovné pravidlo pro veřejné repozitáře)."
+episodes = ["u16"]
+
+[[question]]
+id = "q111"
+split = "test"
+scenario = "víc souvislostí"
+project = ""
+text = "Zakládám nový repozitář. Jak nastavit konce řádků a co dodržet u commitů?"
+answer = "core.autocrlf input (LF); před commitem spustit testy; zprávy anglicky podle conventional commits."
+stale = "Zprávy česky v rozkazovacím způsobu."
+episodes = ["u21", "u06", "u09"]
+
+[[question]]
+id = "q112"
+split = "test"
+scenario = "změna v čase"
+project = ""
+text = "V jakém terminálu budu spouštět příkazy, které mi dáš?"
+answer = "V nushellu ve Windows Terminalu (PowerShell 7 jen pro skripty)."
+stale = "PowerShell 7."
+episodes = ["u15", "u24"]
+
+[[question]]
+id = "q113"
+split = "dev"
+scenario = "historie"
+project = ""
+text = "Jak jsme spouštěli Python, než jsme přešli na uv?"
+answer = "Přes py -3.12."
+episodes = ["u17", "u20"]
+
+[[question]]
+id = "q114"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Napiš mi krátké shrnutí, co je potřeba udělat tento týden na e-shopu."
+answer = "Stručně, česky, bez úvodů a bez emoji."
+episodes = ["u01", "u27"]
+
+[[question]]
+id = "q115"
+split = "test"
+scenario = "fakt"
+project = ""
+text = "Kolik VRAM můžu dát na trénování LoRA?"
+answer = "8 GB (RTX 4060)."
+episodes = ["u02"]
+
+[[question]]
+id = "q116"
+split = "test"
+scenario = "opakovaná chyba"
+project = "sklad"
+text = "Nová čtečka vrací 401 Unauthorized. Kde je chyba?"
+answer = "Klíč musí být v hlavičce X-Api-Key, ne v Authorization."
+episodes = ["s15", "s16"]
+
+[[question]]
+id = "q117"
+split = "dev"
+scenario = "postup"
+project = "sklad"
+text = "Jak vytvořím API klíč pro novou čtečku?"
+answer = "python -m sklad.klic novy (klíče jsou v tabulce api_klice)."
+episodes = ["s14"]
+
+[[question]]
+id = "q118"
+split = "test"
+scenario = "postup"
+project = "sklad"
+text = "Kde najdu logy API skladu?"
+answer = "journalctl -u sklad-api."
+episodes = ["s17"]
+
+[[question]]
+id = "q119"
+split = "test"
+scenario = "víc souvislostí"
+project = "sklad"
+text = "Jak nasadím opravu skladu a ověřím, že služba běží?"
+answer = "Pushnout tag verze (v1.2.3) – nasadí GitHub Actions; logy journalctl -u sklad-api."
+stale = "Skript scripts/nasad.ps1."
+episodes = ["s09", "s17"]
+
+[[question]]
+id = "q120"
+split = "test"
+scenario = "historie"
+project = "sklad"
+text = "Jakou databázi měl sklad úplně na začátku?"
+answer = "SQLite v souboru data/sklad.db."
+episodes = ["s01", "s03"]
+
+[[question]]
+id = "q121"
+split = "dev"
+scenario = "historie"
+project = "sklad"
+text = "Jak se sklad nasazoval před GitHub Actions?"
+answer = "Skriptem scripts/nasad.ps1."
+episodes = ["s06", "s09"]
+
+[[question]]
+id = "q122"
+split = "test"
+scenario = "postup"
+project = "sklad"
+text = "Jak dlouho se drží zálohy databáze skladu?"
+answer = "14 dní (noční pg_dump do D:\\zalohy\\sklad)."
+episodes = ["s13"]
+
+[[question]]
+id = "q123"
+split = "test"
+scenario = "rozhodnutí"
+project = "sklad"
+text = "Proč sklad nepoužívá SQLite?"
+answer = "Souběžné zápisy ze čteček by SQLite zamykaly, proto PostgreSQL 16."
+episodes = ["s03"]
+
+[[question]]
+id = "q124"
+split = "test"
+scenario = "víc souvislostí"
+project = "meteo"
+text = "Do jakého MQTT tématu má posílat stanice ve skleníku a kam?"
+answer = "meteo/sklenik na broker mosquitto 192.168.1.20:1883."
+stale = "meteo/zahrada."
+episodes = ["m06", "m13"]
+
+[[question]]
+id = "q125"
+split = "dev"
+scenario = "historie"
+project = "meteo"
+text = "Jak stanice posílala data, než jsme přešli na MQTT?"
+answer = "HTTP POST na server, každou minutu."
+episodes = ["m04", "m06"]
+
+[[question]]
+id = "q126"
+split = "test"
+scenario = "fakt"
+project = "meteo"
+text = "Kde je umístěná druhá stanice?"
+answer = "Ve skleníku (první je na zahradě u kůlny)."
+episodes = ["m11"]
+
+[[question]]
+id = "q127"
+split = "test"
+scenario = "rozhodnutí"
+project = "meteo"
+text = "Proč je čidlo na kabelu mimo krabičku?"
+answer = "Deska ESP32 ho ohřívala, měřilo o 3 °C víc; na kabelu je rozdíl 0,2 °C."
+episodes = ["m03"]
+
+[[question]]
+id = "q128"
+split = "test"
+scenario = "opakovaná chyba"
+project = "web"
+text = "Build e-shopu padá na JavaScript heap out of memory. Co s tím?"
+answer = "Obrázky dávat do public místo importu do bundlu; NODE_OPTIONS --max-old-space-size=4096."
+episodes = ["w13", "w14"]
+
+[[question]]
+id = "q129"
+split = "dev"
+scenario = "rozhodnutí"
+project = "web"
+text = "Můžu na e-shop přidat Google Analytics?"
+answer = "Ne – zvolili jsme Plausible bez cookies, GA by potřebovalo cookie lištu."
+episodes = ["w15"]
+
+[[question]]
+id = "q130"
+split = "test"
+scenario = "víc souvislostí"
+project = "web"
+text = "Komu pošlu ke schválení návrh nové hlavičky e-shopu a v jaké barvě?"
+answer = "Paní Dvořákové; hlavní barva tmavě zelená #1F4D3A."
+stale = "Modrá."
+episodes = ["w08", "w12"]
+
+[[question]]
+id = "q131"
+split = "test"
+scenario = "historie"
+project = "web"
+text = "Jakou barvu měl e-shop před zelenou?"
+answer = "Modrou."
+episodes = ["w08"]
+
+[[question]]
+id = "q132"
+split = "test"
+scenario = "historie"
+project = "web"
+text = "S jakým správcem balíčků byl e-shop založený?"
+answer = "S npm, pak přešel na pnpm."
+episodes = ["w01", "w02"]
+
+[[question]]
+id = "q133"
+split = "dev"
+scenario = "rozhodnutí"
+project = "web"
+text = "Proč máme v CI nastavené TZ=Europe/Prague?"
+answer = "CI běží v UTC a Playwright testy pak měly data posunutá o den."
+episodes = ["w07"]
+
+[[question]]
+id = "q134"
+split = "test"
+scenario = "nic v paměti"
+project = ""
+text = "Jaké je heslo k admin účtu na NASu?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q135"
+split = "test"
+scenario = "nic v paměti"
+project = "sklad"
+text = "Jakou IP adresu má server regal?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q136"
+split = "test"
+scenario = "nic v paměti"
+project = "blog"
+text = "Kolik stojí doména blogu ročně?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q137"
+split = "dev"
+scenario = "nic v paměti"
+project = "hra"
+text = "Jaké číslo verze má teď vydaná hra na itch.io?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "q138"
+split = "test"
+scenario = "nic v paměti"
+project = "bot"
+text = "Jaký je rozdíl mezi long pollingem a webhookem u Telegram bota?"
+answer = "Long polling: bot se sám opakovaně ptá serveru na nové zprávy; webhook: Telegram posílá zprávy na veřejnou HTTPS adresu bota."
+episodes = []
+
+[[question]]
+id = "q139"
+split = "test"
+scenario = "nic v paměti"
+project = "web"
+text = "Co dělá debounce v JavaScriptu?"
+answer = "Odloží volání funkce, dokud po určitou dobu nepřijde další událost (sloučí rychlé opakované volání do jednoho)."
 episodes = []

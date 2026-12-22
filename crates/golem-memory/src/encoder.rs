@@ -3,9 +3,11 @@
 //! 1. salience bez LLM – když v epizodě není nic, co stojí za zapamatování, model se nevolá,
 //! 2. extrakce kandidátů modelem (`prompts/memory/extract.md`, JSON vynucený schématem),
 //! 3. deduplikace (≥ `dedup_threshold` = posílit existující, `SqliteMemory::remember_with_vector`),
-//! 4. pásmo 0,60–0,92 rozhodne model (`prompts/memory/relate.md`): parafráze → posílit,
-//!    rozpor → nová nahradí starou (`supersedes`, `valid_to`), jiný fakt → nová vzpomínka,
-//! 5. propojení: `temporal_next` v relaci, entity; redakce tajemství při zápisu.
+//! 4. podobné vzpomínky porovná model jedním voláním (`prompts/memory/relate.md`): parafráze →
+//!    posílit, rozpor → nová nahradí starou (`supersedes`, `valid_to`) a převezme z ní, co dál
+//!    platí, jiný fakt → nová vzpomínka,
+//! 5. propojení: původní epizoda (`episodes.rs`), `temporal_next` v relaci, entity; redakce
+//!    tajemství při zápisu.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,17 +19,23 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::anyhow_like::Result;
-use crate::store::{NewMemory, SqliteMemory, embed_text};
+use crate::store::{NewMemory, NodeRow, SqliteMemory, embed_text};
+use crate::text::{squash, value_tokens};
 use crate::{MemoryKind, Valence};
 
 const DEFAULT_EXTRACT: &str = include_str!("../../../prompts/memory/extract.md");
 const DEFAULT_RELATE: &str = include_str!("../../../prompts/memory/relate.md");
 
 /// Dolní hranice pásma, kde o vztahu k podobné vzpomínce rozhoduje model. Skutečné změny
-/// („make check“ → „just test“) mají u Qwen3 podobnost 0,63–0,79 (eval/reports/F3-blok6).
-pub const RELATION_BAND_LOW: f32 = 0.60;
-/// Kolik nejpodobnějších vzpomínek se s novou porovná (volání modelu na kandidáta).
-const RELATION_MAX: usize = 3;
+/// („make check“ → „just test“) mají u Qwen3 podobnost 0,63–0,79 (eval/reports/F3-blok6), když
+/// obě věty říkají i něco dalšího, jen 0,48 („npm“ → „pnpm“, F3-blok8).
+pub const RELATION_BAND_LOW: f32 = 0.45;
+/// Kolik nejpodobnějších vzpomínek se s novou porovná (jedním voláním modelu).
+pub(crate) const RELATION_MAX: usize = 6;
+/// Verze postupu zápisu: změna znamená, že starší stavby benchmarku neplatí.
+pub const ENCODER_VERSION: u32 = 6;
+/// Nejdelší sloučené znění po změně.
+const MERGED_CHARS: usize = 600;
 /// Nejvýš kandidátů z jedné epizody.
 const MAX_CANDIDATES: usize = 6;
 /// Nejvýš znaků epizody pro model.
@@ -47,6 +55,46 @@ pub struct Episode {
     pub completed: bool,
     /// Agent měnil soubory nebo plnil úkoly.
     pub worked: bool,
+}
+
+/// Podobnost, od které se vzpomínka z projektu a obecná vzpomínka o uživateli porovnají
+/// i bez společné hodnoty.
+const CROSS_SCOPE_MIN: f32 = 0.6;
+
+/// Může údaj z práce na projektu měnit obecný fakt o uživateli, nebo pravidlo uživatele údaj
+/// projektu? Při nízké podobnosti jen když mluví o téže konkrétní věci (společná hodnota nebo
+/// jméno). Jinak noční záloha databáze projektu zrušila „zálohy všech projektů jdou na NAS“
+/// a pravidlo o délce lekcí se slilo s nastavením renderu, které tak skončilo v profilu.
+///
+/// `work` = údaj vzešel z práce na projektu. Projekt sám nestačí, ten má každá relace: sdělení
+/// „Aktualizoval jsem na Fedoru 43“ mluví o uživateli, i když zaznělo ve složce projektu.
+pub(crate) fn same_subject(
+    work: bool,
+    scope: &str,
+    new: &str,
+    old_scope: &str,
+    old: &str,
+    sim: f32,
+) -> bool {
+    let crosses =
+        (work && old_scope == "user") || (scope == "user" && old_scope.starts_with("project:"));
+    !crosses || sim >= CROSS_SCOPE_MIN || shares_value(new, old)
+}
+
+fn shares_value(a: &str, b: &str) -> bool {
+    let b = value_tokens(b, true);
+    value_tokens(a, true)
+        .iter()
+        .any(|t| b.contains(t) || b.iter().any(|o| same_name(t, o)))
+}
+
+/// Totéž jméno v jiném pádu („Fedora“ × „Fedoře“): společný začátek a jiná nejvýš dvě písmena.
+fn same_name(a: &str, b: &str) -> bool {
+    if ![a, b].iter().all(|w| w.chars().all(char::is_alphabetic)) {
+        return false;
+    }
+    let common = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    common >= 4 && a.chars().count() <= common + 2 && b.chars().count() <= common + 2
 }
 
 /// Kam vzpomínky patří (persona / projekt / uživatel).
@@ -77,6 +125,24 @@ impl ScopePolicy {
             || (matches!(new, "user" | "global")
                 && self.persona.is_none()
                 && self.recall_scopes().iter().any(|s| s == old))
+    }
+
+    /// Smí se nová vzpomínka porovnávat se starou (a případně ji nahradit)? Fakt je jen jeden,
+    /// ať ho enkodér zařadil k projektu nebo k uživateli; projektová **preference** ale obecné
+    /// pravidlo uživatele neruší, když uživatel mluví výslovně o projektu.
+    pub(crate) fn comparable(
+        &self,
+        kind: MemoryKind,
+        scope: &str,
+        old: &NodeRow,
+        names_project: bool,
+    ) -> bool {
+        if self.may_replace(scope, &old.scope) {
+            return true;
+        }
+        self.persona.is_none()
+            && old.scope == "user"
+            && (old.kind != "preference" || (kind == MemoryKind::Preference && !names_project))
     }
 
     /// Scope pro vybavování od nejkonkrétnějšího.
@@ -122,7 +188,12 @@ pub fn salience(ep: &Episode) -> Vec<&'static str> {
         "always",
         "never",
         "prefer",
-    ]) {
+        "klidně",
+        ", ne ",
+        "pracuju od",
+        "pracuji od",
+    ]) || negative_imperative(&user)
+    {
         out.push("preference");
     }
     if has(&[
@@ -156,6 +227,11 @@ pub fn salience(ep: &Episode) -> Vec<&'static str> {
     {
         out.push("změna");
     }
+    // rozhovor bez práce, který není otázka: uživatel něco sděluje („Aktualizoval jsem na …“,
+    // „Balíčky spravuj přes …“). Co z toho stojí za zapamatování, rozhodne model.
+    if out.is_empty() && ep.completed && !ep.worked && is_statement(ep) {
+        out.push("sdělení");
+    }
     if ep.tool_errors > 0 && ep.completed {
         out.push("chyba a oprava");
     }
@@ -169,6 +245,24 @@ pub fn salience(ep: &Episode) -> Vec<&'static str> {
         out.push("rozhodnutí nebo příčina");
     }
     out
+}
+
+/// Oznamovací nebo rozkazovací zpráva bez použití nástrojů (ne otázka, ne pozdrav).
+fn is_statement(ep: &Episode) -> bool {
+    let t = ep.user_text.trim();
+    !t.contains('?')
+        && t.split_whitespace().count() >= 4
+        && ep.messages.iter().all(|m| m.tool_calls.is_empty())
+}
+
+/// Zápor v rozkazovacím způsobu („neposílej“, „nespouštěj“, „nedávej“, „nepoužívej“): pokyn,
+/// jak se chovat, i bez slov „vždy“ / „nikdy“ (blok 7: „neposílej mi notifikace“ prošlo bez zápisu).
+fn negative_imperative(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        w.chars().count() >= 5
+            && w.starts_with("ne")
+            && ["ej", "ěj", "uj", "ij"].iter().any(|e| w.ends_with(e))
+    })
 }
 
 pub(crate) fn clip(s: &str, max: usize) -> String {
@@ -279,10 +373,21 @@ pub fn candidates_schema() -> Value {
     })
 }
 
-fn relation_schema() -> Value {
+/// Klíče jdou podle abecedy: id, zdůvodnění, verdikt; sloučené znění až po verdiktech.
+fn relations_schema(n: usize) -> Value {
     json!({
-        "type": "object", "required": ["relation"], "additionalProperties": false,
-        "properties": {"relation": {"enum": ["duplicate", "contradicts", "different"]}}
+        "type": "object", "required": ["items", "merged"], "additionalProperties": false,
+        "properties": {
+            "items": {"type": "array", "minItems": n, "maxItems": n, "items": {
+                "type": "object", "required": ["id", "reason", "relation"], "additionalProperties": false,
+                "properties": {
+                    "id": {"type": "integer"},
+                    "reason": {"type": "string", "maxLength": 240},
+                    "relation": {"enum": ["duplicate", "contradicts", "different"]}
+                }
+            }},
+            "merged": {"type": "string", "maxLength": MERGED_CHARS}
+        }
     })
 }
 
@@ -308,7 +413,7 @@ fn situation(user_text: &str) -> Option<String> {
 }
 
 /// Mluví uživatel výslovně o tomto projektu? Pak je pravidlo výjimka, ne změna obecného.
-fn names_project(user_text: &str) -> bool {
+pub(crate) fn names_project(user_text: &str) -> bool {
     let t = user_text.to_lowercase();
     ["projekt", "repozitář", "repu", "tady", "zde "]
         .iter()
@@ -342,6 +447,8 @@ pub struct EncodeReport {
     pub superseded: Vec<(String, String)>,
     pub skipped: usize,
     pub llm_calls: u32,
+    /// Nepovedená porovnání s podobnými vzpomínkami (dožene je konsolidace).
+    pub errors: Vec<String>,
 }
 
 pub struct Encoder {
@@ -419,14 +526,46 @@ impl Encoder {
         Ok(list)
     }
 
-    pub async fn relation(&self, new: &str, old: &str) -> Result<Relation> {
-        let prompt = render(&self.relate_prompt, &[("new", new), ("old", old)]);
-        let v = self.ask_json(prompt, relation_schema()).await?;
-        Ok(match v["relation"].as_str() {
-            Some("duplicate") => Relation::Duplicate,
-            Some("contradicts") => Relation::Contradicts,
-            _ => Relation::Different,
-        })
+    /// Vztah nové vzpomínky ke starším (stejné pořadí) a sloučené znění po změně.
+    pub async fn relations(
+        &self,
+        new: &str,
+        situation: &str,
+        olds: &[String],
+    ) -> Result<(Vec<Relation>, Option<String>)> {
+        let list: Vec<String> = olds
+            .iter()
+            .enumerate()
+            .map(|(i, o)| format!("[id {}] {}", i + 1, clip(&o.replace('\n', " "), 600)))
+            .collect();
+        let prompt = render(
+            &self.relate_prompt,
+            &[
+                ("new", new),
+                ("situation", situation),
+                ("olds", &list.join("\n")),
+            ],
+        );
+        let v = self.ask_json(prompt, relations_schema(olds.len())).await?;
+        let mut out = vec![Relation::Different; olds.len()];
+        for it in v["items"].as_array().into_iter().flatten() {
+            let Some(i) = it["id"].as_u64().and_then(|i| (i as usize).checked_sub(1)) else {
+                continue;
+            };
+            if let Some(slot) = out.get_mut(i) {
+                *slot = match it["relation"].as_str() {
+                    Some("duplicate") => Relation::Duplicate,
+                    Some("contradicts") => Relation::Contradicts,
+                    _ => Relation::Different,
+                };
+            }
+        }
+        let merged = v["merged"]
+            .as_str()
+            .map(str::trim)
+            .filter(|m| m.chars().count() >= 12)
+            .map(String::from);
+        Ok((out, merged))
     }
 
     /// Celý průchod jedné epizody. Bez signálů salience nic nevolá.
@@ -446,6 +585,8 @@ impl Encoder {
         rep.llm_calls += 1;
         let cands = self.extract(&render_episode(ep)).await?;
         rep.candidates = cands.len();
+        let text = render_episode(ep);
+        let mut episode: Option<String> = None;
         for c in cands.into_iter().take(MAX_CANDIDATES) {
             let Some(kind) = MemoryKind::parse(&c.kind) else {
                 rep.skipped += 1;
@@ -456,88 +597,259 @@ impl Encoder {
                 continue;
             }
             let scope = scopes.scope_for(kind, c.scope.as_deref());
-            let mut m = NewMemory::new(kind, scope, c.content.trim());
+            let mut m = NewMemory::new(kind, scope, strip_foreign(c.content.trim(), &text));
             m.entities = c.entities.clone();
             m.importance = c.importance.clamp(0.0, 1.0);
             m.confidence = c.confidence.clamp(0.0, 1.0);
             m.valence = parse_valence(&c.valence);
             m.session_id = ep.session_id.clone();
-            m.provenance =
-                json!({"author": "agent", "source": "encoder", "session_id": ep.session_id});
+            m.provenance = json!({"author": "agent", "source": "encoder",
+                                  "session_id": ep.session_id, "compared": true});
             m.summary = situation(&ep.user_text);
-            let content_vec = mem.embed_document(&m.content).await;
-            let vec = match &m.summary {
-                Some(_) => {
-                    mem.embed_document(&embed_text(&m.content, m.summary.as_deref()))
-                        .await
-                }
-                None => content_vec.clone(),
-            };
-            // podobné obsahem: nad prahem duplicita, v pásmu rozhodne model
-            let mut replaces: Vec<String> = vec![];
-            let mut known: Option<String> = None;
-            if let (Some(cv), Some(v)) = (&content_vec, &vec) {
-                let mut asked = 0;
-                for (old, sim) in mem.similar_by_content(cv, v, RELATION_BAND_LOW).await? {
-                    // změna obecného pravidla uživatele, kterou model označil za projektovou
-                    let widens = kind == MemoryKind::Preference
-                        && old.kind == "preference"
-                        && old.scope == "user"
-                        && scopes.persona.is_none()
-                        && !names_project(&ep.user_text);
-                    if !(widens || scopes.may_replace(&m.scope, &old.scope)) {
-                        continue;
-                    }
-                    if sim >= mem.config().dedup_threshold && old.scope == m.scope {
-                        mem.reinforce(&old.id, m.importance).await?;
-                        rep.reinforced.push(old.id.clone());
-                        known = Some(old.id);
-                        break;
-                    }
-                    if asked == RELATION_MAX {
-                        break;
-                    }
-                    asked += 1;
-                    rep.llm_calls += 1;
-                    match self.relation(&m.content, &old.content).await {
-                        Ok(Relation::Duplicate) => {
-                            mem.reinforce(&old.id, m.importance).await?;
-                            rep.reinforced.push(old.id.clone());
-                            known = Some(old.id);
-                            break;
-                        }
-                        Ok(Relation::Contradicts) => {
-                            if widens {
-                                m.scope = old.scope.clone();
-                            }
-                            replaces.push(old.id);
-                        }
-                        Ok(Relation::Different) | Err(_) => {}
-                    }
-                }
+            let id = self.settle(mem, m, ep, scopes, &mut rep).await?;
+            // původní znění ke vzpomínce (i k posílené: nový rozhovor může mít další údaje)
+            if episode.is_none() {
+                episode = mem
+                    .store_episode(ep.session_id.as_deref(), &text)
+                    .await
+                    .ok();
             }
-            if let Some(id) = known {
-                // duplikát, už posílen; co nová vzpomínka vyvrátila, vyvrací i on
-                for old in replaces {
-                    mem.supersede(&old, &id).await?;
-                    rep.superseded.push((old, id.clone()));
-                }
-                continue;
+            if let Some(e) = &episode {
+                mem.link_episode(&id, e).await?;
             }
-            let new_id = mem.insert_redacted(m, vec).await?;
-            for old in replaces {
-                mem.supersede(&old, &new_id).await?;
-                rep.superseded.push((old, new_id.clone()));
-            }
-            rep.created.push(new_id);
         }
         Ok(rep)
     }
+
+    /// Zařadí kandidáta: posílí existující, nebo zapíše novou vzpomínku a nahradí ty, které už
+    /// neplatí. Vrací id vzpomínky, která údaj nese.
+    async fn settle(
+        &self,
+        mem: &SqliteMemory,
+        mut m: NewMemory,
+        ep: &Episode,
+        scopes: &ScopePolicy,
+        rep: &mut EncodeReport,
+    ) -> Result<String> {
+        let content_vec = mem.embed_document(&m.content).await;
+        let mut vec = match &m.summary {
+            Some(_) => {
+                mem.embed_document(&embed_text(&m.content, m.summary.as_deref()))
+                    .await
+            }
+            None => content_vec.clone(),
+        };
+        let mut replaces: Vec<String> = vec![];
+        let mut known: Option<String> = None;
+        if let (Some(cv), Some(v)) = (&content_vec, &vec) {
+            let mut near: Vec<NodeRow> = vec![];
+            for (old, sim) in mem.similar_by_content(cv, v, RELATION_BAND_LOW).await? {
+                if !scopes.comparable(m.kind, &m.scope, &old, names_project(&ep.user_text))
+                    || !same_subject(
+                        ep.worked,
+                        &m.scope,
+                        &m.content,
+                        &old.scope,
+                        &old.content,
+                        sim,
+                    )
+                {
+                    continue;
+                }
+                // skoro stejný text a stejné hodnoty = duplicita bez modelu; jiná hodnota
+                // („port 8020“ → „port 8035“) je změna, i když jsou si věty hodně podobné
+                if sim >= mem.config().dedup_threshold
+                    && old.scope == m.scope
+                    && value_tokens(&m.content, false) == value_tokens(&old.content, false)
+                {
+                    known.get_or_insert(old.id);
+                    continue;
+                }
+                near.push(old);
+            }
+            near.truncate(RELATION_MAX);
+            if !near.is_empty() {
+                rep.llm_calls += 1;
+                let olds: Vec<String> = near.iter().map(|o| o.content.clone()).collect();
+                let sit = m.summary.clone().unwrap_or_default();
+                match self.relations(&m.content, &sit, &olds).await {
+                    Ok((rels, merged)) => {
+                        let mut changed: Vec<&NodeRow> = vec![];
+                        for (old, rel) in near.iter().zip(rels) {
+                            match rel {
+                                Relation::Duplicate => {
+                                    known.get_or_insert(old.id.clone());
+                                }
+                                Relation::Contradicts => changed.push(old),
+                                Relation::Different => {}
+                            }
+                        }
+                        replaces = changed.iter().map(|o| o.id.clone()).collect();
+                        // širší platnost staré vzpomínky se změnou neztratí
+                        if let Some(o) = changed.iter().find(|o| o.scope == "user") {
+                            m.scope = o.scope.clone();
+                        }
+                        m.pinned = changed.iter().any(|o| o.pinned);
+                        // sloučené znění jen z toho, co v některé ze vzpomínek opravdu stojí
+                        if known.is_none()
+                            && !changed.is_empty()
+                            && let Some(t) = merged
+                            && grounded(
+                                &t,
+                                &m.content,
+                                &sit,
+                                &changed
+                                    .iter()
+                                    .map(|o| o.content.as_str())
+                                    .collect::<Vec<_>>(),
+                            )
+                        {
+                            for o in &changed {
+                                m.importance = m.importance.max(o.importance as f32);
+                            }
+                            m.content =
+                                strip_foreign(&t, &format!("{}{}", m.content, olds.join(" ")));
+                            vec = mem
+                                .embed_document(&embed_text(&m.content, m.summary.as_deref()))
+                                .await;
+                        }
+                    }
+                    Err(e) => {
+                        m.provenance["compared"] = json!(false);
+                        rep.errors.push(format!("porovnání: {e}"));
+                    }
+                }
+            }
+        }
+        let id = match known {
+            Some(id) => {
+                mem.reinforce(&id, m.importance).await?;
+                rep.reinforced.push(id.clone());
+                id
+            }
+            None => {
+                let id = mem.insert_redacted(m, vec).await?;
+                rep.created.push(id.clone());
+                id
+            }
+        };
+        for old in replaces.into_iter().filter(|o| *o != id) {
+            mem.supersede(&old, &id).await?;
+            rep.superseded.push((old, id.clone()));
+        }
+        Ok(id)
+    }
+}
+
+/// Model občas vloží do české věty slovo v čínštině („Uživatel要求: …“). Znaky východoasijských
+/// písem, které v epizodě nejsou, se vypustí.
+fn strip_foreign(text: &str, source: &str) -> String {
+    let cjk = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{ff00}'..='\u{ffef}');
+    if !text.contains(cjk) || source.contains(cjk) {
+        return text.to_string();
+    }
+    let t: String = text.chars().map(|c| if cjk(c) { ' ' } else { c }).collect();
+    let mut t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    for p in [",", ".", ":", ";"] {
+        t = t.replace(&format!(" {p}"), p);
+    }
+    t
+}
+
+/// Sloučené znění smí obsahovat jen hodnoty z nové a nahrazovaných vzpomínek a musí nést
+/// všechny hodnoty, které přinesla až ta nová. Hodnotu, kterou má i stará, může vynechat: nová ji
+/// často jen zmiňuje jako zrušenou („port 5433 se už nepoužívá“).
+fn grounded(merged: &str, new: &str, situation: &str, olds: &[&str]) -> bool {
+    let mut source = squash(new);
+    source.push_str(&squash(situation));
+    for o in olds {
+        source.push_str(&squash(o));
+    }
+    let old: String = olds.iter().map(|o| squash(o)).collect();
+    let text = squash(merged);
+    let values: Vec<String> = value_tokens(new, false)
+        .iter()
+        .map(|t| squash(t))
+        .filter(|t| !t.contains("[skryto"))
+        .collect();
+    value_tokens(merged, false)
+        .iter()
+        .all(|t| source.contains(&squash(t)))
+        && values
+            .iter()
+            .all(|t| text.contains(t) || old.contains(t.as_str()))
+        && (values.is_empty() || values.iter().any(|t| text.contains(t)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_fact_needs_shared_subject() {
+        let nas = "Zálohy projektů se ukládají na NAS cestu \\\\nas\\projekty.";
+        assert!(!shares_value(
+            "Databáze PostgreSQL se zálohuje každou noc ve 2:30 do D:\\zalohy\\sklad.",
+            nas
+        ));
+        assert!(shares_value("Zálohy na NAS jsou zrušené.", nas));
+
+        let rule = "Lekce nesmí být delší než 12 minut.";
+        let render = "Pro render lekcí se používá enkodér h264_nvenc s CQ 23.";
+        let p = "project:kurz";
+        assert!(!same_subject(true, "user", rule, p, render, 0.5));
+        assert!(!same_subject(true, p, render, "user", rule, 0.5));
+        assert!(same_subject(true, "user", rule, p, render, 0.7));
+        assert!(same_subject(true, p, rule, p, render, 0.5));
+
+        // sdělení uživatele mění fakt o uživateli, i když relace běží v projektu
+        let old = "Pracovní stanice: 64 GB RAM, operační systém Fedora 41.";
+        assert!(same_subject(
+            false,
+            "user",
+            "Systém je aktuální.",
+            "user",
+            old,
+            0.5
+        ));
+        assert!(shares_value("Uživatel má na počítači Fedoru 43.", old));
+        assert!(shares_value("Systém běží na Fedoře 43.", old));
+        assert!(!shares_value("Editor je Neovim.", "Terminál je Netlify."));
+    }
+
+    #[test]
+    fn merged_text_must_be_grounded() {
+        let old = ["Projekt je na FastAPI, databáze PostgreSQL 16 běží na portu 5433."];
+        let new =
+            "Databáze běží na portu 5432, port 5433 se už nepoužívá, zálohy jdou do D:\\zalohy.";
+        let ok = |m: &str| grounded(m, new, "", &old);
+        assert!(ok(
+            "Projekt je na FastAPI, PostgreSQL 16 na portu 5432, zálohy v D:\\zalohy."
+        ));
+        assert!(
+            !ok("Projekt je na FastAPI, PostgreSQL 16 na portu 5433."),
+            "chybí nový údaj"
+        );
+        assert!(
+            !ok("PostgreSQL 17 na portu 5432, zálohy v D:\\zalohy."),
+            "vymyšlená verze"
+        );
+    }
+
+    #[test]
+    fn foreign_script_is_stripped() {
+        assert_eq!(
+            strip_foreign("Uživatel要求: před commitem spustit testy.", "Spusť testy."),
+            "Uživatel: před commitem spustit testy."
+        );
+        let same = "Název složky je 要求.";
+        assert_eq!(strip_foreign(same, same), same);
+        assert_eq!(
+            strip_foreign("a  .b", ""),
+            "a  .b",
+            "bez cizího písma beze změny"
+        );
+    }
 
     #[test]
     fn salience_and_scopes() {
@@ -566,6 +878,30 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(salience(&ep), ["změna"]);
+        // pokyny bez „vždy/nikdy“: zápor v rozkazu, „X, ne Y“, „klidně …“, pracovní doba
+        for text in [
+            "Pracuju od 8 do 16, potom mi s prací neposílej notifikace.",
+            "Nástroje instaluj přes winget, ne přes Chocolatey.",
+            "Notifikace mi klidně posílej až do 18:00.",
+            "Docker Desktop nespouštěj, kontejnery mám v Podmanu.",
+        ] {
+            let ep = Episode {
+                user_text: text.into(),
+                ..Default::default()
+            };
+            assert_eq!(salience(&ep), ["preference"], "{text}");
+        }
+        for text in [
+            "Nejdřív oprav testy",
+            "Nemůžu najít soubor",
+            "Kolik je 15 % z 2400?",
+        ] {
+            let ep = Episode {
+                user_text: text.into(),
+                ..Default::default()
+            };
+            assert!(salience(&ep).is_empty(), "{text}");
+        }
 
         let s = ScopePolicy {
             project: Some("project:golem".into()),
@@ -644,8 +980,11 @@ mod tests {
                 .trim_end()
                 .ends_with("EP")
         );
-        assert!(
-            render(DEFAULT_RELATE, &[("new", "N"), ("old", "O")]).contains("Stará: O\nNová: N")
+        let relate = render(
+            DEFAULT_RELATE,
+            &[("new", "N"), ("situation", "S"), ("olds", "[id 1] O")],
         );
+        assert!(relate.contains("Nová: N\n") && relate.contains("Starší:\n[id 1] O\n"));
+        assert!(!relate.contains("{{"));
     }
 }

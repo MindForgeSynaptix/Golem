@@ -283,6 +283,15 @@ impl GolemEnv {
                  zadané podúloze a skonči shrnutím výsledku."
             ));
         }
+        if role.is_none()
+            && let Some(profile) = self.user_profile_text()
+        {
+            system.push_str(&format!(
+                "\n\n# Uživatel\nCo víš o uživateli z dřívějších relací (profil z paměti). Řiď se tím, \
+                 při použití cituj [m:id]; aktuální pokyn uživatele má přednost a když si s profilem \
+                 odporuje, řekni to.\n{profile}"
+            ));
+        }
         if tools.iter().any(|t| t == "skill") {
             let max_tokens = self
                 .get(&["context", "skills_index_max_tokens"])
@@ -1075,6 +1084,47 @@ impl GolemEnv {
                 .persona
                 .as_ref()
                 .is_none_or(|p| p.memory_scope.as_deref() != Some("none"))
+    }
+
+    /// Profil uživatele z paměti pro systémový prompt (docs/06 kap. 12). Ne u veřejné persony
+    /// ani u persony s vlastní pamětí (`memory_scope = "persona"` vzpomínky uživatele nevidí).
+    pub fn user_profile_text(&self) -> Option<String> {
+        if !self.memory_active() || self.public_persona() {
+            return None;
+        }
+        if self
+            .persona
+            .as_ref()
+            .is_some_and(|p| p.memory_scope.as_deref() == Some("persona"))
+        {
+            return None;
+        }
+        let settings = crate::memory::MemorySettings::from_env(self)?;
+        if settings.cfg.profile_items == 0 {
+            return None;
+        }
+        let text = std::fs::read_to_string(settings.profile_path()?).ok()?;
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_string())
+    }
+
+    /// Kopie s pamětí v zadané databázi a bez knowledge base: eval vícerelačních úloh (každý
+    /// pokus začíná s prázdnou pamětí, vzpomínky uživatele do něj nepatří).
+    pub fn with_memory_db(&self, db: &Path) -> Self {
+        let mut env = self.without_memory();
+        if let Some(m) = env
+            .config
+            .as_table_mut()
+            .and_then(|t| t.get_mut("memory"))
+            .and_then(|m| m.as_table_mut())
+        {
+            m.insert("enabled".into(), toml::Value::Boolean(true));
+            m.insert(
+                "db".into(),
+                toml::Value::String(db.to_string_lossy().to_string()),
+            );
+        }
+        env
     }
 
     /// Kopie s vypnutou pamětí a knowledge base (eval: úlohy se nesmí ovlivňovat přes

@@ -3,6 +3,9 @@
 //!
 //! 1. **Re-embedding**: aktivní vzpomínky bez vektoru aktuálního modelu (zápis při nedostupném
 //!    embedding serveru, import, výměna modelu) dostanou vektor.
+//!    Totéž úseky původních epizod.
+//!    **Porovnání**: vzpomínky, které nezapsal enkodér (nástroj `memory`, import, starší verze),
+//!    se jednou porovnají se staršími podobnými; co změnily, to nahradí.
 //! 2. **Shlukování** nových vzpomínek (od poslední konsolidace) v rámci scope podle podobnosti
 //!    vektorů (hladově k nejbližšímu centroidu, práh `cluster_threshold`).
 //! 3. **Abstrakce 2. řádu**: shluk ≥ `min_cluster` → model (`prompts/memory/consolidate.md`) →
@@ -22,7 +25,10 @@ use serde_json::{Value, json};
 use sqlx::Row;
 
 use crate::anyhow_like::Result;
-use crate::encoder::{Encoder, clip, render};
+use crate::encoder::{
+    Encoder, RELATION_BAND_LOW, RELATION_MAX, Relation, ScopePolicy, clip, names_project, render,
+    same_subject,
+};
 use crate::index::to_blob;
 use crate::recall::short_id;
 use crate::store::{NewMemory, RememberOutcome, SqliteMemory, parse_ts};
@@ -35,6 +41,8 @@ const MAX_REFLECTIONS: usize = 2;
 const SAME_REFLECTION: f32 = 0.75;
 const MAX_REFLECTION_CONFIDENCE: f32 = 0.8;
 const EMBED_BATCH: usize = 16;
+/// Kolik neporovnaných vzpomínek se za jednu konsolidaci dožene (volání modelu).
+const COMPARE_MAX: usize = 20;
 
 /// Parametry konsolidace (`[memory]` v `config/golem.toml`, klíče `consolidation_*`, `decay_*`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +116,8 @@ pub struct ConsolidationReport {
     pub skipped: usize,
     pub contradictions: Vec<Contradiction>,
     pub archived: Vec<String>,
+    /// (stará, nová) – změny, které se našly až při porovnání ve spánku.
+    pub superseded: Vec<(String, String)>,
     pub llm_calls: usize,
     pub errors: Vec<String>,
 }
@@ -376,6 +386,17 @@ pub async fn consolidate(
             Err(e) => rep.errors.push(format!("re-embedding: {e}")),
         }
     }
+    if !opts.dry_run {
+        match mem.embed_episodes(5000).await {
+            Ok(n) => rep.reembedded += n,
+            Err(e) => rep.errors.push(format!("vektory epizod: {e}")),
+        }
+        if let Some(enc) = encoder
+            && let Err(e) = compare_pending(mem, enc, &mut rep).await
+        {
+            rep.errors.push(format!("porovnání: {e}"));
+        }
+    }
     // 2. shluky
     let groups = match mem.consolidation_candidates(since).await {
         Ok(g) => g,
@@ -421,6 +442,74 @@ pub async fn consolidate(
         Err(e) => rep.errors.push(format!("rozklad: {e}")),
     }
     rep
+}
+
+/// Vzpomínky, které se zatím s ostatními neporovnaly: starší podobné, které podle nich už
+/// neplatí, nahradí. Každá vzpomínka se takhle projde jednou.
+async fn compare_pending(
+    mem: &SqliteMemory,
+    enc: &Encoder,
+    rep: &mut ConsolidationReport,
+) -> Result<()> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM memory_nodes WHERE status = 'active'
+           AND kind IN ('semantic', 'procedural', 'preference', 'episodic')
+           AND COALESCE(json_extract(provenance, '$.compared'), 0) = 0
+         ORDER BY rid DESC LIMIT ?",
+    )
+    .bind(COMPARE_MAX as i64)
+    .fetch_all(&mem.pool)
+    .await?;
+    for id in ids {
+        // mezitím ji mohla nahradit jiná z této dávky
+        let Some(n) = mem.get(&id).await?.filter(|n| n.status == "active") else {
+            continue;
+        };
+        let Some(cv) = mem.embed_document(&n.content).await else {
+            return Ok(()); // embedding server neběží, příště
+        };
+        let scopes = ScopePolicy {
+            project: n.scope.starts_with("project:").then(|| n.scope.clone()),
+            persona: n.scope.starts_with("persona:").then(|| n.scope.clone()),
+        };
+        let kind = MemoryKind::parse(&n.kind).unwrap_or(MemoryKind::Semantic);
+        let situation = n.summary.clone().unwrap_or_default();
+        let mut olds = mem.similar_by_content(&cv, &cv, RELATION_BAND_LOW).await?;
+        olds.retain(|(o, sim)| {
+            o.id != n.id
+                && !o.pinned
+                && o.created_at < n.created_at
+                && scopes.comparable(kind, &n.scope, o, names_project(&situation))
+                && same_subject(
+                    scopes.project.is_some(),
+                    &n.scope,
+                    &n.content,
+                    &o.scope,
+                    &o.content,
+                    *sim,
+                )
+        });
+        olds.truncate(RELATION_MAX);
+        if !olds.is_empty() {
+            let texts: Vec<String> = olds.iter().map(|(o, _)| o.content.clone()).collect();
+            rep.llm_calls += 1;
+            let (rels, _) = enc.relations(&n.content, &situation, &texts).await?;
+            for ((old, _), rel) in olds.iter().zip(rels) {
+                if rel == Relation::Contradicts {
+                    mem.supersede(&old.id, &n.id).await?;
+                    rep.superseded.push((old.id.clone(), n.id.clone()));
+                }
+            }
+        }
+        sqlx::query(
+            "UPDATE memory_nodes SET provenance = json_set(provenance, '$.compared', json('true'))
+             WHERE id = ?",
+        )
+        .bind(&n.id)
+        .execute(&mem.pool)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn reflect_cluster(

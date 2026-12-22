@@ -36,6 +36,8 @@ export interface MemoryNode extends MemoryItem {
   provenance: Record<string, unknown>;
   entities: string[];
   has_vector: boolean;
+  /** Původní znění rozhovorů, ze kterých vzpomínka vychází (nejnovější první). */
+  episodes?: { id: string; session_id: string | null; text: string; created_at: string }[];
   edges: MemoryEdge[];
   access: { counts: Record<string, number>; recent: { at: string; kind: string }[] };
 }
@@ -50,6 +52,8 @@ export interface ConsolidationReport {
   skipped: number;
   contradictions: { ids: string[]; description: string }[];
   archived: string[];
+  /** [stará, nová] – změny nalezené až při porovnání ve spánku. */
+  superseded?: [string, string][];
   llm_calls: number;
   errors: string[];
 }

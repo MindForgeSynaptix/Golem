@@ -10,10 +10,13 @@ pub mod baseline;
 pub mod browse;
 pub mod consolidate;
 pub mod encoder;
+pub mod episodes;
 pub mod index;
 pub mod kb;
+pub mod profile;
 pub mod recall;
 pub mod store;
+pub mod text;
 pub mod transfer;
 
 use chrono::{DateTime, Utc};
@@ -21,8 +24,10 @@ use serde::{Deserialize, Serialize};
 
 pub use browse::BrowseFilter;
 pub use consolidate::{ConsolidateOptions, ConsolidationReport, Contradiction, consolidate};
-pub use kb::{AddOutcome, KbConfig, KbHit, KbSearch, KnowledgeBase, NewDocument};
 pub use encoder::{EncodeReport, Encoder, Episode, ScopePolicy};
+pub use episodes::Evidence;
+pub use kb::{AddOutcome, KbConfig, KbHit, KbSearch, KnowledgeBase, NewDocument};
+pub use profile::{ProfileItem, render_profile};
 pub use recall::{Cue, Recall, Recalled, ScoreParts, Timings, cited_short_ids, short_id};
 pub use store::{NewMemory, RememberOutcome, SqliteMemory};
 pub use transfer::ImportReport;
@@ -159,6 +164,35 @@ pub struct MemoryConfig {
     pub min_similarity: f32,
     /// MMR: váha relevance proti různorodosti (1 = jen relevance).
     pub mmr_lambda: f64,
+    /// Nahrazené vzpomínky zůstanou hledatelné: shoda se starou verzí (třeba s původním
+    /// textem chyby) přivede k aktuální a ta ponese řádek „dříve platilo“ (blok 7).
+    pub history: bool,
+    /// Kolik nejbližších nahrazených vzpomínek se při vybavení prohledá.
+    pub candidates_history: usize,
+    /// Nejmenší podobnost dotazu se starou verzí, aby přivedla aktuální (blok 7: s prahem
+    /// `min_similarity` 0,35 přiváděla historie hlavně nesouvisející vzpomínky). Fulltextová
+    /// shoda se starou verzí (přesný text chyby) stačí s podobností `min_similarity`.
+    pub history_min_similarity: f32,
+    /// Kolik nejbližších původních epizod se při vybavení prohledá (0 = epizody vypnuté).
+    pub candidates_episode: usize,
+    /// Ke kolika vybraným vzpomínkám se přidá úsek původní epizody (0 = vůbec).
+    pub evidence_items: usize,
+    /// Nejmenší podobnost dotazu s úsekem epizody, aby se přidal.
+    pub evidence_min_similarity: f32,
+    /// Brána vložení do kontextu: relevance = podobnost + `lexical_weight` × pokrytí slov dotazu.
+    /// Pod `inject_min_relevance` se vzpomínka nevloží, i kdyby v bloku nebylo nic…
+    pub inject_min_relevance: f64,
+    /// …a když je o víc než tolik horší než nejlepší (počítaná nejvýš jako 0,95), taky ne.
+    pub inject_max_drop: f64,
+    /// Od téhle relevance je vzpomínka jistá. Slabší (jen naznačená souvislost) doplní blok
+    /// nejvýš do `inject_k_min` položek.
+    pub inject_strong_relevance: f64,
+    pub inject_k_min: usize,
+    pub lexical_weight: f64,
+    /// Profil uživatele v systémovém promptu: nejvýš tolik vzpomínek ve scope `user`
+    /// (0 = vypnuto) a do kolika tokenů.
+    pub profile_items: usize,
+    pub profile_tokens: usize,
 }
 
 impl Default for MemoryConfig {
@@ -170,12 +204,25 @@ impl Default for MemoryConfig {
             spread_hops: 2,
             spread_seeds: 20,
             score_pool: 60,
-            spread_decay: 0.5,
+            spread_decay: 0.2,
             actr_decay_d: 0.5,
             weights: ScoreWeights::default(),
             dedup_threshold: 0.92,
             min_similarity: 0.35,
             mmr_lambda: 0.7,
+            history: true,
+            candidates_history: 10,
+            history_min_similarity: 0.5,
+            candidates_episode: 20,
+            evidence_items: 3,
+            evidence_min_similarity: 0.45,
+            inject_min_relevance: 0.42,
+            inject_max_drop: 0.25,
+            inject_strong_relevance: 0.6,
+            inject_k_min: 4,
+            lexical_weight: 0.4,
+            profile_items: 15,
+            profile_tokens: 600,
         }
     }
 }
@@ -212,7 +259,7 @@ impl Default for ScoreWeights {
     fn default() -> Self {
         Self {
             similarity: 1.0,
-            importance: 0.6,
+            importance: 0.3,
             scope: 0.1,
             valence: 0.3,
             base: default_base(),

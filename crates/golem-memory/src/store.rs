@@ -89,6 +89,10 @@ pub struct SqliteMemory {
     pub(crate) pool: SqlitePool,
     pub(crate) embedder: Option<Arc<dyn Embedder>>,
     pub(crate) index: RwLock<VectorIndex>,
+    /// Vektory nahrazených vzpomínek (jen pro přesměrování na aktuální verzi při vybavení).
+    pub(crate) history: RwLock<VectorIndex>,
+    /// Vektory úseků původních epizod, klíč `<id epizody>#<pořadí>`.
+    pub(crate) chunks: RwLock<VectorIndex>,
     pub(crate) cfg: MemoryConfig,
 }
 
@@ -126,11 +130,14 @@ impl SqliteMemory {
         cfg: MemoryConfig,
     ) -> Result<Self> {
         let mut index = VectorIndex::new(0);
+        let mut history = VectorIndex::new(0);
+        let mut chunks = VectorIndex::new(0);
         if let Some(e) = &embedder {
             let model = e.model_id();
             let rows = sqlx::query(
-                "SELECT v.node_id, v.vec FROM memory_vectors v JOIN memory_nodes n ON n.id = v.node_id
-                 WHERE v.model = ? AND n.status = 'active'",
+                "SELECT v.node_id, v.vec, n.status FROM memory_vectors v
+                 JOIN memory_nodes n ON n.id = v.node_id
+                 WHERE v.model = ? AND n.status IN ('active', 'superseded')",
             )
             .bind(&model)
             .fetch_all(&pool)
@@ -138,13 +145,29 @@ impl SqliteMemory {
             for r in rows {
                 let id: String = r.get(0);
                 let blob: Vec<u8> = r.get(1);
-                index.upsert(&id, &from_blob(&blob));
+                let status: String = r.get(2);
+                if status == "active" {
+                    index.upsert(&id, &from_blob(&blob));
+                } else {
+                    history.upsert(&id, &from_blob(&blob));
+                }
+            }
+            let rows =
+                sqlx::query("SELECT episode_id, n, vec FROM memory_episode_chunks WHERE model = ?")
+                    .bind(&model)
+                    .fetch_all(&pool)
+                    .await?;
+            for r in rows {
+                let key = crate::episodes::chunk_key(&r.get::<String, _>(0), r.get(1));
+                chunks.upsert(&key, &from_blob(&r.get::<Vec<u8>, _>(2)));
             }
         }
         Ok(Self {
             pool,
             embedder,
             index: RwLock::new(index),
+            history: RwLock::new(history),
+            chunks: RwLock::new(chunks),
             cfg,
         })
     }
@@ -431,17 +454,29 @@ impl SqliteMemory {
         .execute(&self.pool)
         .await?;
         self.add_edge(new, old, EdgeKind::Supersedes, 1.0).await?;
-        if let Ok(mut ix) = self.index.write() {
+        let vec = self.index.write().ok().and_then(|mut ix| {
+            let v = ix.get(old).map(<[f32]>::to_vec);
             ix.remove(old);
+            v
+        });
+        if let Some(v) = vec
+            && let Ok(mut h) = self.history.write()
+        {
+            h.upsert(old, &v);
         }
         Ok(())
     }
 
     /// Archivace (z vybavování zmizí, z disku ne; trvalé mazání jen na pokyn uživatele).
+    /// Platí i pro nahrazenou verzi: pak se přestane ukazovat jako „dříve platilo“.
     pub async fn archive(&self, id: &str) -> Result<bool> {
         let ts = now();
+        if let Ok(mut h) = self.history.write() {
+            h.remove(id);
+        }
         let n = sqlx::query(
-            "UPDATE memory_nodes SET status = 'archived', updated_at = ? WHERE id = ? AND status = 'active'",
+            "UPDATE memory_nodes SET status = 'archived', updated_at = ?
+             WHERE id = ? AND status IN ('active', 'superseded')",
         )
         .bind(&ts)
         .bind(id)
@@ -486,18 +521,6 @@ impl SqliteMemory {
             }
         }
         Ok(())
-    }
-
-    /// Nejpodobnější vzpomínky s podobností v `[lo, hi)` od nejbližší (pásmo, kde rozhoduje
-    /// enkodér: parafráze, nebo rozpor?). Scope a stav filtruje volající, proto širší výběr.
-    pub fn nearest_in_band(&self, v: &[f32], lo: f32, hi: f32) -> Vec<(String, f32)> {
-        self.index
-            .read()
-            .map(|i| i.search(v, 40))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, s)| *s >= lo && *s < hi)
-            .collect()
     }
 
     /// Embedding dokumentu (pro enkodér: vektor jednou, pak dedup i zápis).

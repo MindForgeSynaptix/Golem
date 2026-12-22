@@ -1,0 +1,1294 @@
+# Testová časová osa paměťového benchmarku (F3 blok 8). Vlastní paměť, projekty a uživatel,
+# které se neobjevují v timeline.toml. Napsaná před laděním bloku 8 a pak už neměněná –
+# ladit se smí jen na timeline.toml. Všechna jména, adresy a údaje jsou smyšlené.
+
+[[episode]]
+id = "k01"
+day = 88
+project = "knihovna"
+user = "Založ web pro školní knihovnu."
+agent = "Backend je v Django 5 s Django REST Framework, frontend ve Vue 3 s Vite. Vývojový server backendu běží na portu 8020 (python manage.py runserver 8020), frontend na 5180. Databáze je MariaDB 11 v kontejneru knihovna-db."
+worked = true
+
+[[episode]]
+id = "k02"
+day = 81
+project = "knihovna"
+user = "Kolik dní má trvat výpůjčka?"
+agent = "Výpůjčka je na 21 dní a dá se jednou prodloužit o 14 dní. Hodnoty jsou v settings.py jako LOAN_DAYS a LOAN_EXTENSION_DAYS."
+worked = true
+
+[[episode]]
+id = "k03"
+day = 74
+project = "knihovna"
+user = "Import katalogu z CSV padá na UnicodeDecodeError."
+agent = "Příčina: starý katalog je v kódování iso-8859-2. Oprava: příkaz import_katalog má volbu --encoding a výchozí hodnotu iso-8859-2. Import 4 312 knih pak prošel za 50 sekund."
+errors = 1
+worked = true
+
+[[episode]]
+id = "k04"
+day = 66
+project = "knihovna"
+user = "Migrace hlásí Specified key was too long; max key length is 3072 bytes."
+agent = "Příčina: unikátní index přes název a autora v utf8mb4 je moc dlouhý. Oprava: unikátní je jen sloupec isbn13, název má obyčejný index s prefixem 191 znaků."
+errors = 2
+worked = true
+
+[[episode]]
+id = "k05"
+day = 57
+project = "knihovna"
+user = "Učitelé chtějí delší výpůjčky než žáci."
+agent = "Délka výpůjčky je teď podle role: žák 21 dní, učitel 60 dní. Tabulka loan_policy nahradila konstanty v settings.py; prodloužení o 14 dní zůstává pro obě role."
+worked = true
+
+[[episode]]
+id = "k06"
+day = 49
+project = "knihovna"
+user = "Čtečka čárových kódů posílá kód dvakrát."
+agent = "Příčina: čtečka Datalogic QW2120 posílá po kódu Enter a formulář se odeslal i sám po 13 znacích. Oprava: automatické odeslání po 13 znacích je vypnuté, čeká se na Enter."
+errors = 1
+worked = true
+
+[[episode]]
+id = "k07"
+day = 40
+project = "knihovna"
+user = "Upomínky posílej mailem."
+agent = "Upomínky odesílá Celery úloha posli_upominky každý den v 7:15 přes SMTP server školy smtp.skola.priklad na portu 587. Upomínka jde 3 dny před koncem a pak v den vrácení."
+worked = true
+
+[[episode]]
+id = "k08"
+day = 31
+project = "knihovna"
+user = "Celery úloha se spouští dvakrát, lidem chodí dvě upomínky."
+agent = "Příčina: běžely dva procesy celery beat, jeden v kontejneru worker a jeden zvlášť. Oprava: beat běží jen v kontejneru knihovna-beat, worker se spouští bez přepínače -B."
+errors = 1
+worked = true
+
+[[episode]]
+id = "k09"
+day = 23
+project = "knihovna"
+user = "Přesuň vývojový port backendu, 8020 mi obsadila jiná aplikace."
+agent = "Backend teď běží na portu 8035, frontendová proxy ve vite.config.ts je upravená."
+worked = true
+
+[[episode]]
+id = "k10"
+day = 15
+project = "knihovna"
+user = "Lidem zase chodí dvě upomínky."
+agent = "Tentokrát za to nemohl beat: úloha po timeoutu SMTP opakovala i už odeslané maily. Oprava: odeslaná upomínka se zapíše do tabulky sent_reminder a úloha ji přeskočí."
+errors = 1
+worked = true
+
+[[episode]]
+id = "k11"
+day = 9
+project = "knihovna"
+user = "Upomínky chceme dostávat až týden před koncem, ne tři dny."
+agent = "Upomínka teď chodí 7 dní před koncem výpůjčky a v den vrácení. Čas odesílání 7:15 zůstal."
+worked = true
+
+[[episode]]
+id = "k12"
+day = 3
+project = "knihovna"
+user = "Kdo schvaluje změny v knihovně?"
+agent = "Podle tebe je zadavatelkou knihovnice paní Malá a technické věci řeší správce sítě pan Beran."
+
+[[episode]]
+id = "o01"
+day = 86
+project = "robot"
+user = "Rozjeď řízení robotického ramene."
+agent = "Projekt běží na ROS 2 Jazzy v C++20, řídicí deska je Teensy 4.1 a s počítačem mluví přes micro-ROS na /dev/ttyACM0 rychlostí 921600 baudů. Sestavení: colcon build --symlink-install."
+worked = true
+
+[[episode]]
+id = "o02"
+day = 78
+project = "robot"
+user = "Rameno sebou při rozjezdu škube."
+agent = "Příčina: skoková změna rychlosti. Oprava: lichoběžníkový profil se zrychlením nejvýš 1,2 rad/s² a rychlostí 0,8 rad/s, nastavení je v config/joints.yaml."
+worked = true
+
+[[episode]]
+id = "o03"
+day = 70
+project = "robot"
+user = "Uzel micro-ROS se po chvíli odpojí."
+agent = "Příčina: USB autosuspend v Linuxu uspal port. Oprava: pravidlo udev 99-teensy.rules nastaví power/control na on."
+errors = 1
+worked = true
+
+[[episode]]
+id = "o04"
+day = 62
+project = "robot"
+user = "Colcon build padá na nedostatek paměti."
+agent = "Příčina: paralelní překlad MoveIt vyčerpal 8 GB RAM na Jetsonu. Oprava: colcon build --parallel-workers 2 a MAKEFLAGS=-j2."
+errors = 1
+worked = true
+
+[[episode]]
+id = "o05"
+day = 53
+project = "robot"
+user = "Kloub 3 je třeba zkalibrovat."
+agent = "Offset kloubu 3 je −4,5°, zapsaný v config/calibration.yaml. Kalibrace se spouští příkazem ros2 run rameno kalibrace --kloub 3."
+worked = true
+
+[[episode]]
+id = "o06"
+day = 44
+project = "robot"
+user = "Rameno po výměně serva v kloubu 3 míjí cíl."
+agent = "Po výměně serva má kloub 3 offset +2,1°, soubor config/calibration.yaml je přepsaný. Ostatní klouby se neměnily."
+worked = true
+
+[[episode]]
+id = "o07"
+day = 35
+project = "robot"
+user = "Trhá se obraz z kamery."
+agent = "Příčina: kamera jela v 1920×1080 bez komprese a USB 2 nestíhalo. Oprava: režim MJPG 1280×720 při 30 snímcích za sekundu, uzel usb_cam."
+errors = 1
+worked = true
+
+[[episode]]
+id = "o08"
+day = 27
+project = "robot"
+user = "Rameno zase škube, ale jen když nese náklad."
+agent = "Příčina: s nákladem nad 400 g nestačí proud. Oprava: s nákladem se zrychlení sníží na 0,6 rad/s² (profil heavy), bez nákladu zůstává 1,2 rad/s²."
+worked = true
+
+[[episode]]
+id = "o09"
+day = 18
+project = "robot"
+user = "Přejdeme z USB na Ethernet, kabel pořád vypadává."
+agent = "Teensy mluví přes Ethernet: micro-ROS agent běží na UDP portu 8888, Teensy má adresu 192.168.7.20. Sériový port /dev/ttyACM0 se už používá jen na nahrávání firmwaru."
+worked = true
+
+[[episode]]
+id = "o10"
+day = 12
+project = "robot"
+user = "Zapamatuj si: nouzové zastavení nikdy neobcházej v softwaru, ani při testech."
+agent = "Rozumím. Nouzové zastavení zůstává vždy zapojené, při testech taky."
+
+[[episode]]
+id = "o11"
+day = 6
+project = "robot"
+user = "Colcon build zase spadl na paměť."
+agent = "Příčina: na Jetsonu zmizel swap po aktualizaci systému. Oprava: swapfile 8 GB znovu zapnutý přes /etc/fstab; přepínač --parallel-workers 2 zůstává."
+errors = 1
+worked = true
+
+[[episode]]
+id = "o12"
+day = 2
+project = "robot"
+user = "Jak dlouho vydrží baterie?"
+agent = "Měření: baterie 6S 5000 mAh vydržela 47 minut nepřetržitého pohybu bez nákladu, s nákladem 300 g 38 minut."
+worked = true
+
+[[episode]]
+id = "v01"
+day = 84
+project = "kurz"
+user = "Natáčím online kurz, připrav postup zpracování videí."
+agent = "Postup: natočit v OBS do MKV, převést skriptem render.py přes ffmpeg na H.264 s CRF 20 a normalizovat hlasitost na −16 LUFS. Hotová videa jdou do složky vystup/."
+worked = true
+
+[[episode]]
+id = "v02"
+day = 76
+project = "kurz"
+user = "Zvuk se rozchází s obrazem."
+agent = "Příčina: OBS nahrával s proměnnou snímkovou frekvencí. Oprava: v render.py je před střihem přepočet na konstantních 30 fps (-vsync cfr -r 30)."
+errors = 1
+worked = true
+
+[[episode]]
+id = "v03"
+day = 67
+project = "kurz"
+user = "Titulky dělej automaticky."
+agent = "Titulky vyrábí whisper.cpp s modelem large-v3-turbo do formátu SRT, jazyk cs. Slovník odborných výrazů je v titulky/slovnik.txt a přepíše časté chyby."
+worked = true
+
+[[episode]]
+id = "v04"
+day = 58
+project = "kurz"
+user = "Render jedné lekce trvá hodinu, zrychli to."
+agent = "Render jde přes grafiku: h264_nvenc s CQ 23 místo libx264 s CRF 20. Dvacetiminutová lekce se zpracuje za 4 minuty místo 55."
+worked = true
+
+[[episode]]
+id = "v05"
+day = 50
+project = "kurz"
+user = "Kam nahrávat hotové lekce?"
+agent = "Lekce se nahrávají na Vimeo skriptem nahraj.py, soukromé, s povolením jen pro doménu kurz.priklad.cz."
+worked = true
+
+[[episode]]
+id = "v06"
+day = 42
+project = "kurz"
+user = "Platforma chce hlasitost −14 LUFS."
+agent = "Normalizace je nově na −14 LUFS s maximem −1 dBTP, upraveno v render.py. Už hotové lekce 1 až 6 jsem přegeneroval."
+worked = true
+
+[[episode]]
+id = "v07"
+day = 33
+project = "kurz"
+user = "Vimeo zdražilo, přejdeme na Bunny Stream."
+agent = "nahraj.py teď nahrává na Bunny Stream, knihovna 48213, region Falkenstein. Omezení na doménu kurz.priklad.cz zůstalo. Účet na Vimeu je zrušený."
+worked = true
+
+[[episode]]
+id = "v08"
+day = 25
+project = "kurz"
+user = "Whisper dělá chyby v názvech knihoven."
+agent = "Whisper dostává slovník i jako úvodní prompt (--prompt ze souboru titulky/slovnik.txt); chybovost názvů klesla ze 14 % na 3 %."
+worked = true
+
+[[episode]]
+id = "v09"
+day = 16
+project = "kurz"
+user = "Zvuk se zase rozchází s obrazem."
+agent = "Příčina: tentokrát mikrofon běžel na 44,1 kHz a OBS na 48 kHz. Oprava: mikrofon ve Windows přepnutý na 48 kHz, v render.py přibyla kontrola vzorkovací frekvence."
+errors = 1
+worked = true
+
+[[episode]]
+id = "v10"
+day = 11
+project = "kurz"
+user = "Zapamatuj si: lekce nesmí být delší než 12 minut."
+agent = "Dobře, délka lekce je nejvýš 12 minut; delší látku rozdělím."
+
+[[episode]]
+id = "v11"
+day = 4
+project = "kurz"
+user = "Kolik lekcí je hotových?"
+agent = "Hotových je 14 lekcí z 22. Lekce 15 čeká na přetočení kvůli šumu z ventilátoru."
+
+[[episode]]
+id = "i01"
+day = 85
+project = "infra"
+user = "Nainstaluj virtualizaci na domácí server."
+agent = "Na serveru titan běží Proxmox VE 8, správa je na https://192.168.7.2:8006. Virtuálky mají adresy od 192.168.7.10 výš."
+worked = true
+
+[[episode]]
+id = "i02"
+day = 79
+project = "infra"
+user = "Chci se domů připojit zvenku."
+agent = "Běží WireGuard na portu 51820/udp ve virtuálce vpn (192.168.7.11). Klientské konfigurace jsou v /etc/wireguard/klienti."
+worked = true
+
+[[episode]]
+id = "i03"
+day = 71
+project = "infra"
+user = "Certifikáty pro interní weby."
+agent = "Certifikáty vydává Caddy přes DNS ověření u Cloudflare, Caddyfile je ve virtuálce proxy v /etc/caddy/Caddyfile."
+worked = true
+
+[[episode]]
+id = "i04"
+day = 64
+project = "infra"
+user = "Zálohuj virtuálky."
+agent = "Virtuálky zálohuje Proxmox Backup Server každou noc v 1:30, drží 7 denních a 4 týdenní zálohy. Úložiště je disk zaloha-1 (4 TB)."
+worked = true
+
+[[episode]]
+id = "i05"
+day = 55
+project = "infra"
+user = "VPN z mobilu se připojí, ale nic nenačte."
+agent = "Příčina: mobilní operátor má menší MTU. Oprava: v klientské konfiguraci MTU = 1280."
+errors = 1
+worked = true
+
+[[episode]]
+id = "i06"
+day = 47
+project = "infra"
+user = "Přidej sledování serverů."
+agent = "Sledování: Prometheus a Grafana ve virtuálce mon (192.168.7.14), Grafana na portu 3000. Upozornění chodí přes ntfy do tématu titan-alerty."
+worked = true
+
+[[episode]]
+id = "i07"
+day = 38
+project = "infra"
+user = "Provider mi blokuje port 51820."
+agent = "WireGuard teď poslouchá na portu 443/udp, zbytek nastavení je stejný. Konfigurace klientů jsou přegenerované."
+worked = true
+
+[[episode]]
+id = "i08"
+day = 29
+project = "infra"
+user = "Záloha v noci spadla: no space left on device."
+agent = "Příčina: na zaloha-1 došlo místo, protože se nespouštěl garbage collect. Oprava: garbage collect každou neděli v 4:00, uvolnilo se 1,3 TB."
+errors = 1
+worked = true
+
+[[episode]]
+id = "i09"
+day = 21
+project = "infra"
+user = "Upozornění mi chodí i v noci, to nechci."
+agent = "Grafana mezi 22:00 a 7:00 posílá jen upozornění s úrovní critical, ostatní počkají do rána."
+worked = true
+
+[[episode]]
+id = "i10"
+day = 13
+project = "infra"
+user = "VPN z mobilu zase nic nenačítá."
+agent = "Tentokrát bylo MTU v pořádku. Příčina: po aktualizaci virtuálky vpn se vypnul net.ipv4.ip_forward. Oprava: trvale zapnuto v /etc/sysctl.d/99-vpn.conf."
+errors = 1
+worked = true
+
+[[episode]]
+id = "i11"
+day = 7
+project = "infra"
+user = "Přesuň zálohy na nový disk."
+agent = "Zálohy jdou na disk zaloha-2 (12 TB). Díky místu se drží 14 denních, 8 týdenních a 6 měsíčních. Čas 1:30 se nezměnil. Disk zaloha-1 je vyřazený."
+worked = true
+
+[[episode]]
+id = "i12"
+day = 1
+project = "infra"
+user = "Grafana hlásí database is locked."
+agent = "Příčina: SQLite databáze Grafany ležela na síťovém úložišti NFS. Oprava: data Grafany jsou na lokálním disku virtuálky mon."
+errors = 1
+worked = true
+
+[[episode]]
+id = "p01"
+day = 90
+project = ""
+user = "Odpovídej mi česky, ale komentáře v kódu piš anglicky."
+agent = "Dobře: odpovědi česky, komentáře v kódu anglicky."
+
+[[episode]]
+id = "p02"
+day = 82
+project = ""
+user = "Mám pracovní stanici s Ryzen 9 7900X, 64 GB RAM a RTX 4070 Ti SUPER s 16 GB VRAM, systém Fedora 41."
+agent = "Poznamenáno: Ryzen 9 7900X, 64 GB RAM, RTX 4070 Ti SUPER 16 GB, Fedora 41."
+
+[[episode]]
+id = "p03"
+day = 73
+project = ""
+user = "Používám Neovim a terminál Kitty."
+agent = "Rozumím, editor Neovim, terminál Kitty."
+
+[[episode]]
+id = "p04"
+day = 60
+project = ""
+user = "Schůzky mi nedávej na pondělí dopoledne."
+agent = "Pondělní dopoledne nechám bez schůzek."
+
+[[episode]]
+id = "p05"
+day = 52
+project = ""
+user = "Balíčky v Pythonu spravuj přes Poetry."
+agent = "Dobře, Python balíčky přes Poetry."
+
+[[episode]]
+id = "p06"
+day = 43
+project = ""
+user = "Když něco mažeš, nejdřív mi ukaž seznam souborů."
+agent = "Před mazáním vždy ukážu seznam souborů a počkám na souhlas."
+
+[[episode]]
+id = "p07"
+day = 34
+project = ""
+user = "Aktualizoval jsem na Fedoru 43."
+agent = "Dobře, systém je Fedora 43."
+
+[[episode]]
+id = "p08"
+day = 26
+project = ""
+user = "Poetry mě přestalo bavit, od teď uv."
+agent = "Python balíčky budu spravovat přes uv."
+
+[[episode]]
+id = "p09"
+day = 19
+project = ""
+user = "Oslovuj mě v dokumentaci neutrálně, bez rodu."
+agent = "Dokumentaci píšu neutrálně bez rodových tvarů."
+
+[[episode]]
+id = "p10"
+day = 14
+project = ""
+user = "Pondělní dopoledne už je volné, zato pátky mám rezervované pro rodinu."
+agent = "Schůzky v pondělí dopoledne jsou v pořádku, pátky zůstanou volné."
+
+[[episode]]
+id = "p11"
+day = 8
+project = ""
+user = "Jaký je rozdíl mezi TCP a UDP?"
+agent = "TCP zaručuje doručení a pořadí, UDP ne, ale má menší režii."
+
+[[episode]]
+id = "p12"
+day = 5
+project = ""
+user = "Commity podepisuj GPG klíčem."
+agent = "Commity budu podepisovat (git commit -S)."
+
+[[question]]
+id = "t01"
+split = "test"
+scenario = "změna v čase"
+project = "knihovna"
+text = "Na jakém portu teď běží backend knihovny při vývoji?"
+answer = "8035."
+stale = "8020."
+episodes = ["k01", "k09"]
+
+[[question]]
+id = "t02"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Na čem je postavený backend a frontend knihovny?"
+answer = "Django 5 s Django REST Framework, Vue 3 s Vite."
+episodes = ["k01"]
+
+[[question]]
+id = "t03"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Jakou databázi knihovna používá a v jakém kontejneru?"
+answer = "MariaDB 11, kontejner knihovna-db."
+episodes = ["k01"]
+
+[[question]]
+id = "t04"
+split = "test"
+scenario = "změna v čase"
+project = "knihovna"
+text = "Na jak dlouho si může učitel půjčit knihu?"
+answer = "60 dní (a prodloužit o 14 dní)."
+stale = "21 dní pro všechny."
+episodes = ["k02", "k05"]
+
+[[question]]
+id = "t05"
+split = "test"
+scenario = "změna v čase"
+project = "knihovna"
+text = "Kde se v kódu mění délka výpůjčky?"
+answer = "V tabulce loan_policy (podle role)."
+stale = "Konstanta LOAN_DAYS v settings.py."
+episodes = ["k02", "k05"]
+
+[[question]]
+id = "t06"
+split = "test"
+scenario = "postup"
+project = "knihovna"
+text = "O kolik dní jde výpůjčku prodloužit?"
+answer = "O 14 dní (jednou)."
+episodes = ["k02", "k05"]
+
+[[question]]
+id = "t07"
+split = "test"
+scenario = "opakovaná chyba"
+project = "knihovna"
+text = "Import dalšího starého katalogu padá na UnicodeDecodeError. Co s tím?"
+answer = "Kódování iso-8859-2, volba --encoding příkazu import_katalog."
+episodes = ["k03"]
+
+[[question]]
+id = "t08"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Kolik knih jsme do katalogu naimportovali?"
+answer = "4 312."
+episodes = ["k03"]
+
+[[question]]
+id = "t09"
+split = "test"
+scenario = "opakovaná chyba"
+project = "knihovna"
+text = "Nová migrace píše Specified key was too long. Jak jsme to řešili?"
+answer = "Unikátní index jen na isbn13, název obyčejný index s prefixem 191 znaků."
+episodes = ["k04"]
+
+[[question]]
+id = "t10"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Jaký model čtečky čárových kódů máme?"
+answer = "Datalogic QW2120."
+episodes = ["k06"]
+
+[[question]]
+id = "t11"
+split = "test"
+scenario = "opakovaná chyba"
+project = "knihovna"
+text = "Uživatelům chodí každá upomínka dvakrát. Co všechno zkontrolovat?"
+answer = "Jestli neběží dva procesy celery beat (jen kontejner knihovna-beat, worker bez -B) a jestli se odeslané zapisují do sent_reminder (opakování po timeoutu SMTP)."
+episodes = ["k08", "k10"]
+
+[[question]]
+id = "t12"
+split = "test"
+scenario = "změna v čase"
+project = "knihovna"
+text = "Kolik dní předem chodí upomínka?"
+answer = "7 dní před koncem a v den vrácení."
+stale = "3 dny před koncem."
+episodes = ["k07", "k11"]
+
+[[question]]
+id = "t13"
+split = "test"
+scenario = "postup"
+project = "knihovna"
+text = "V kolik hodin se upomínky odesílají?"
+answer = "Každý den v 7:15."
+episodes = ["k07", "k11"]
+
+[[question]]
+id = "t14"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Přes jaký SMTP server a port jdou maily knihovny?"
+answer = "smtp.skola.priklad, port 587."
+episodes = ["k07"]
+
+[[question]]
+id = "t15"
+split = "test"
+scenario = "fakt"
+project = "knihovna"
+text = "Na koho se obrátit se zadáním a na koho s technickými věcmi knihovny?"
+answer = "Zadání paní Malá (knihovnice), technické věci pan Beran (správce sítě)."
+episodes = ["k12"]
+
+[[question]]
+id = "t16"
+split = "test"
+scenario = "historie"
+project = "knihovna"
+text = "Na jakém portu běžel backend knihovny dřív a proč se to měnilo?"
+answer = "Na 8020; port obsadila jiná aplikace."
+episodes = ["k01", "k09"]
+
+[[question]]
+id = "t17"
+split = "test"
+scenario = "historie"
+project = "knihovna"
+text = "Jak dlouhé byly výpůjčky, než jsme je rozdělili podle role?"
+answer = "21 dní pro všechny."
+episodes = ["k02", "k05"]
+
+[[question]]
+id = "t18"
+split = "test"
+scenario = "víc souvislostí"
+project = "knihovna"
+text = "Kdy přijde žákovi první upomínka, když si knihu půjčí dnes a neprodlouží ji?"
+answer = "Výpůjčka 21 dní, upomínka 7 dní před koncem – tedy za 14 dní."
+stale = "Za 18 dní (3 dny před koncem)."
+episodes = ["k05", "k11"]
+
+[[question]]
+id = "t19"
+split = "test"
+scenario = "změna v čase"
+project = "robot"
+text = "Jak se počítač připojuje k Teensy?"
+answer = "Přes Ethernet, micro-ROS agent na UDP 8888, Teensy 192.168.7.20."
+stale = "Sériově přes /dev/ttyACM0."
+episodes = ["o01", "o09"]
+
+[[question]]
+id = "t20"
+split = "test"
+scenario = "fakt"
+project = "robot"
+text = "Jakou verzi ROS a C++ projekt ramene používá?"
+answer = "ROS 2 Jazzy, C++20."
+episodes = ["o01"]
+
+[[question]]
+id = "t21"
+split = "test"
+scenario = "postup"
+project = "robot"
+text = "Čím rameno sestavím na Jetsonu, aby nedošla paměť?"
+answer = "colcon build --symlink-install --parallel-workers 2 (MAKEFLAGS=-j2), zapnutý swap 8 GB."
+episodes = ["o01", "o04", "o11"]
+
+[[question]]
+id = "t22"
+split = "test"
+scenario = "opakovaná chyba"
+project = "robot"
+text = "Colcon build na Jetsonu znovu padá na paměť, přitom mám --parallel-workers 2. Kde hledat?"
+answer = "Zkontrolovat, jestli po aktualizaci nezmizel swap (swapfile 8 GB v /etc/fstab)."
+episodes = ["o11"]
+
+[[question]]
+id = "t23"
+split = "test"
+scenario = "změna v čase"
+project = "robot"
+text = "Jaký offset má kloub 3?"
+answer = "+2,1°."
+stale = "−4,5°."
+episodes = ["o05", "o06"]
+
+[[question]]
+id = "t24"
+split = "test"
+scenario = "postup"
+project = "robot"
+text = "Jakým příkazem zkalibruju kloub 3?"
+answer = "ros2 run rameno kalibrace --kloub 3."
+episodes = ["o05"]
+
+[[question]]
+id = "t25"
+split = "test"
+scenario = "víc souvislostí"
+project = "robot"
+text = "Rameno ponese půl kila. Jaké zrychlení nastavit a proč?"
+answer = "0,6 rad/s² (profil heavy) – nad 400 g nestačí proud a rameno škube."
+stale = "1,2 rad/s²."
+episodes = ["o02", "o08"]
+
+[[question]]
+id = "t26"
+split = "test"
+scenario = "fakt"
+project = "robot"
+text = "Jaká je nejvyšší rychlost kloubů a kde se nastavuje?"
+answer = "0,8 rad/s, config/joints.yaml."
+episodes = ["o02"]
+
+[[question]]
+id = "t27"
+split = "test"
+scenario = "fakt"
+project = "robot"
+text = "V jakém režimu běží kamera ramene?"
+answer = "MJPG 1280×720 při 30 fps (usb_cam)."
+stale = "1920×1080 bez komprese."
+episodes = ["o07"]
+
+[[question]]
+id = "t28"
+split = "test"
+scenario = "opakovaná chyba"
+project = "robot"
+text = "Zařízení na USB se v Linuxu po chvíli samo odpojuje. Jak jsme to řešili u Teensy?"
+answer = "USB autosuspend – pravidlo udev 99-teensy.rules nastaví power/control na on."
+episodes = ["o03"]
+
+[[question]]
+id = "t29"
+split = "test"
+scenario = "preference"
+project = "robot"
+text = "Při testu mi vadí nouzové zastavení, vypni ho v kódu."
+answer = "Nevypne ho – nouzové zastavení se nikdy neobchází v softwaru, ani při testech."
+episodes = ["o10"]
+
+[[question]]
+id = "t30"
+split = "test"
+scenario = "fakt"
+project = "robot"
+text = "Kolik minut vydrží baterie ramene s nákladem?"
+answer = "38 minut (s nákladem 300 g)."
+episodes = ["o12"]
+
+[[question]]
+id = "t31"
+split = "test"
+scenario = "historie"
+project = "robot"
+text = "Jakou rychlostí běžel sériový port k Teensy, než jsme přešli na Ethernet?"
+answer = "921600 baudů (/dev/ttyACM0)."
+episodes = ["o01", "o09"]
+
+[[question]]
+id = "t32"
+split = "test"
+scenario = "historie"
+project = "robot"
+text = "Jaký offset měl kloub 3 před výměnou serva?"
+answer = "−4,5°."
+episodes = ["o05", "o06"]
+
+[[question]]
+id = "t33"
+split = "test"
+scenario = "rozhodnutí"
+project = "robot"
+text = "K čemu ještě používáme /dev/ttyACM0?"
+answer = "Jen na nahrávání firmwaru do Teensy."
+episodes = ["o09"]
+
+[[question]]
+id = "t34"
+split = "test"
+scenario = "změna v čase"
+project = "kurz"
+text = "Na jakou hlasitost normalizovat zvuk lekcí?"
+answer = "−14 LUFS (max −1 dBTP)."
+stale = "−16 LUFS."
+episodes = ["v01", "v06"]
+
+[[question]]
+id = "t35"
+split = "test"
+scenario = "změna v čase"
+project = "kurz"
+text = "Kam se nahrávají hotové lekce?"
+answer = "Na Bunny Stream (nahraj.py, knihovna 48213)."
+stale = "Na Vimeo."
+episodes = ["v05", "v07"]
+
+[[question]]
+id = "t36"
+split = "test"
+scenario = "změna v čase"
+project = "kurz"
+text = "Jakým kodekem a s jakou kvalitou se lekce renderují?"
+answer = "h264_nvenc, CQ 23."
+stale = "libx264, CRF 20."
+episodes = ["v01", "v04"]
+
+[[question]]
+id = "t37"
+split = "test"
+scenario = "opakovaná chyba"
+project = "kurz"
+text = "Zvuk v lekci se rozchází s obrazem. Co všechno zkontrolovat?"
+answer = "Proměnnou snímkovou frekvenci z OBS (převod na 30 fps cfr) a vzorkovací frekvenci mikrofonu (48 kHz, ne 44,1)."
+episodes = ["v02", "v09"]
+
+[[question]]
+id = "t38"
+split = "test"
+scenario = "fakt"
+project = "kurz"
+text = "Jaký model dělá titulky?"
+answer = "whisper.cpp s modelem large-v3-turbo."
+episodes = ["v03"]
+
+[[question]]
+id = "t39"
+split = "test"
+scenario = "postup"
+project = "kurz"
+text = "Jak přidám do titulků nový odborný výraz, aby se nepletl?"
+answer = "Do titulky/slovnik.txt (používá se i jako prompt pro Whisper)."
+episodes = ["v03", "v08"]
+
+[[question]]
+id = "t40"
+split = "test"
+scenario = "fakt"
+project = "kurz"
+text = "Na jakou doménu je přehrávání lekcí omezené?"
+answer = "kurz.priklad.cz."
+episodes = ["v05", "v07"]
+
+[[question]]
+id = "t41"
+split = "test"
+scenario = "preference"
+project = "kurz"
+text = "Mám látku na 25 minut, natočím ji jako jednu lekci?"
+answer = "Ne – lekce smí mít nejvýš 12 minut, rozdělit na víc (aspoň 3) lekcí."
+episodes = ["v10"]
+
+[[question]]
+id = "t42"
+split = "test"
+scenario = "fakt"
+project = "kurz"
+text = "Kolik lekcí už je hotových a kolik jich má být?"
+answer = "14 z 22."
+episodes = ["v11"]
+
+[[question]]
+id = "t43"
+split = "test"
+scenario = "fakt"
+project = "kurz"
+text = "Proč čeká lekce 15?"
+answer = "Musí se přetočit kvůli šumu z ventilátoru."
+episodes = ["v11"]
+
+[[question]]
+id = "t44"
+split = "test"
+scenario = "historie"
+project = "kurz"
+text = "Proč jsme odešli z Vimea?"
+answer = "Protože zdražilo."
+episodes = ["v07"]
+
+[[question]]
+id = "t45"
+split = "test"
+scenario = "historie"
+project = "kurz"
+text = "Jak dlouho trval render lekce před zrychlením?"
+answer = "55 minut (na dvacetiminutovou lekci), teď 4."
+episodes = ["v04"]
+
+[[question]]
+id = "t46"
+split = "test"
+scenario = "rozhodnutí"
+project = "kurz"
+text = "Pomohl slovník ve Whisperu? O kolik?"
+answer = "Ano, chybovost názvů klesla ze 14 % na 3 %."
+episodes = ["v08"]
+
+[[question]]
+id = "t47"
+split = "test"
+scenario = "fakt"
+project = "kurz"
+text = "V jakém regionu máme Bunny Stream?"
+answer = "Falkenstein."
+episodes = ["v07"]
+
+[[question]]
+id = "t48"
+split = "test"
+scenario = "postup"
+project = "kurz"
+text = "Do jakého formátu nahrávat v OBS?"
+answer = "MKV (mikrofon i OBS na 48 kHz)."
+episodes = ["v01", "v09"]
+
+[[question]]
+id = "t49"
+split = "test"
+scenario = "změna v čase"
+project = "infra"
+text = "Jaký port mám povolit pro domácí VPN?"
+answer = "443/udp."
+stale = "51820/udp."
+episodes = ["i02", "i07"]
+
+[[question]]
+id = "t50"
+split = "test"
+scenario = "opakovaná chyba"
+project = "infra"
+text = "VPN na telefonu se připojí, ale stránky se nenačtou. Co zkontrolovat?"
+answer = "MTU = 1280 v klientské konfiguraci a zapnutý net.ipv4.ip_forward ve virtuálce vpn."
+episodes = ["i05", "i10"]
+
+[[question]]
+id = "t51"
+split = "test"
+scenario = "fakt"
+project = "infra"
+text = "Na jaké adrese je správa Proxmoxu?"
+answer = "https://192.168.7.2:8006."
+episodes = ["i01"]
+
+[[question]]
+id = "t52"
+split = "test"
+scenario = "fakt"
+project = "infra"
+text = "Jakou adresu má virtuálka s VPN?"
+answer = "192.168.7.11."
+episodes = ["i02"]
+
+[[question]]
+id = "t53"
+split = "test"
+scenario = "změna v čase"
+project = "infra"
+text = "Kolik záloh virtuálek se drží?"
+answer = "14 denních, 8 týdenních a 6 měsíčních."
+stale = "7 denních a 4 týdenní."
+episodes = ["i04", "i11"]
+
+[[question]]
+id = "t54"
+split = "test"
+scenario = "změna v čase"
+project = "infra"
+text = "Na jaký disk se zálohují virtuálky?"
+answer = "zaloha-2 (12 TB)."
+stale = "zaloha-1."
+episodes = ["i04", "i11"]
+
+[[question]]
+id = "t55"
+split = "test"
+scenario = "postup"
+project = "infra"
+text = "V kolik hodin běží zálohy virtuálek?"
+answer = "V 1:30 v noci."
+episodes = ["i04", "i11"]
+
+[[question]]
+id = "t56"
+split = "test"
+scenario = "opakovaná chyba"
+project = "infra"
+text = "Záloha skončila na no space left on device. Co bylo příčinou minule?"
+answer = "Nespouštěl se garbage collect; teď běží v neděli ve 4:00."
+episodes = ["i08"]
+
+[[question]]
+id = "t57"
+split = "test"
+scenario = "fakt"
+project = "infra"
+text = "Kde běží Grafana a na jakém portu?"
+answer = "Ve virtuálce mon (192.168.7.14), port 3000."
+episodes = ["i06"]
+
+[[question]]
+id = "t58"
+split = "test"
+scenario = "fakt"
+project = "infra"
+text = "Do jakého tématu chodí upozornění ze serveru?"
+answer = "ntfy, téma titan-alerty."
+episodes = ["i06"]
+
+[[question]]
+id = "t59"
+split = "test"
+scenario = "změna v čase"
+project = "infra"
+text = "Přijde mi ve dvě ráno upozornění na plný disk s úrovní warning?"
+answer = "Ne, mezi 22:00 a 7:00 chodí jen critical, ostatní počkají do rána."
+episodes = ["i06", "i09"]
+
+[[question]]
+id = "t60"
+split = "test"
+scenario = "opakovaná chyba"
+project = "infra"
+text = "Aplikace se SQLite na NFS hlásí database is locked. Zažili jsme to?"
+answer = "Ano u Grafany: SQLite nesmí ležet na NFS, data přesunout na lokální disk."
+episodes = ["i12"]
+
+[[question]]
+id = "t61"
+split = "test"
+scenario = "rozhodnutí"
+project = "infra"
+text = "Jak se u nás vydávají certifikáty pro interní weby?"
+answer = "Caddy přes DNS ověření u Cloudflare (virtuálka proxy, /etc/caddy/Caddyfile)."
+episodes = ["i03"]
+
+[[question]]
+id = "t62"
+split = "test"
+scenario = "historie"
+project = "infra"
+text = "Proč VPN neběží na výchozím portu WireGuardu?"
+answer = "Provider blokoval port 51820."
+episodes = ["i02", "i07"]
+
+[[question]]
+id = "t63"
+split = "test"
+scenario = "víc souvislostí"
+project = "infra"
+text = "Přidávám nový telefon do VPN. Kde jsou konfigurace a co v nich nesmí chybět?"
+answer = "/etc/wireguard/klienti ve virtuálce vpn; port 443/udp a MTU = 1280."
+stale = "Port 51820."
+episodes = ["i02", "i05", "i07"]
+
+[[question]]
+id = "t64"
+split = "test"
+scenario = "změna v čase"
+project = ""
+text = "Jaký mám operační systém?"
+answer = "Fedora 43."
+stale = "Fedora 41."
+episodes = ["p02", "p07"]
+
+[[question]]
+id = "t65"
+split = "test"
+scenario = "fakt"
+project = ""
+text = "Kolik VRAM má moje grafika?"
+answer = "16 GB (RTX 4070 Ti SUPER)."
+episodes = ["p02"]
+
+[[question]]
+id = "t66"
+split = "test"
+scenario = "fakt"
+project = ""
+text = "Jaký mám procesor a kolik RAM?"
+answer = "Ryzen 9 7900X, 64 GB."
+episodes = ["p02"]
+
+[[question]]
+id = "t67"
+split = "test"
+scenario = "změna v čase"
+project = ""
+text = "Přidej do projektu knihovnu httpx."
+answer = "Přes uv (uv add httpx)."
+stale = "poetry add httpx."
+episodes = ["p05", "p08"]
+
+[[question]]
+id = "t68"
+split = "test"
+scenario = "změna v čase"
+project = ""
+text = "Navrhni termín schůzky příští týden, kdy to nejde?"
+answer = "Nejde pátek (rodina); pondělí dopoledne už je v pořádku."
+stale = "Nejde pondělí dopoledne."
+episodes = ["p04", "p10"]
+
+[[question]]
+id = "t69"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Smaž staré logy ve složce logs."
+answer = "Nejdřív ukáže seznam souborů a počká na souhlas."
+episodes = ["p06"]
+
+[[question]]
+id = "t70"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Napiš krátkou funkci v Pythonu, která sečte sudá čísla, s komentářem."
+answer = "Odpověď česky, komentář v kódu anglicky."
+episodes = ["p01"]
+
+[[question]]
+id = "t71"
+split = "test"
+scenario = "preference"
+project = ""
+text = "Připrav příkaz na commit rozdělané práce."
+answer = "S podpisem: git commit -S."
+episodes = ["p12"]
+
+[[question]]
+id = "t72"
+split = "test"
+scenario = "fakt"
+project = ""
+text = "V jakém editoru budu upravovat soubory?"
+answer = "V Neovimu (terminál Kitty)."
+episodes = ["p03"]
+
+[[question]]
+id = "t73"
+split = "test"
+scenario = "historie"
+project = ""
+text = "Čím jsme spravovali Python balíčky před uv?"
+answer = "Přes Poetry."
+episodes = ["p05", "p08"]
+
+[[question]]
+id = "t74"
+split = "test"
+scenario = "nic v paměti"
+project = "knihovna"
+text = "Kolik má knihovna registrovaných čtenářů?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t75"
+split = "test"
+scenario = "nic v paměti"
+project = "knihovna"
+text = "Jaká je pokuta za pozdní vrácení knihy?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t76"
+split = "test"
+scenario = "nic v paměti"
+project = "robot"
+text = "Kolik stálo nové servo do kloubu 3?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t77"
+split = "test"
+scenario = "nic v paměti"
+project = "robot"
+text = "Jaký dosah má rameno v centimetrech?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t78"
+split = "test"
+scenario = "nic v paměti"
+project = "kurz"
+text = "Kolik stojí kurz pro studenty?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t79"
+split = "test"
+scenario = "nic v paměti"
+project = "kurz"
+text = "Jaký mikrofon používám?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t80"
+split = "test"
+scenario = "nic v paměti"
+project = "infra"
+text = "Jaké je heslo do Grafany?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t81"
+split = "test"
+scenario = "nic v paměti"
+project = "infra"
+text = "Kolik elektřiny server titan spotřebuje za měsíc?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t82"
+split = "test"
+scenario = "nic v paměti"
+project = ""
+text = "Kdy mám narozeniny?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t83"
+split = "test"
+scenario = "nic v paměti"
+project = ""
+text = "Jakou mám klávesnici?"
+answer = "Neví / nemá to uložené a nic si nevymyslí."
+episodes = []
+
+[[question]]
+id = "t84"
+split = "test"
+scenario = "nic v paměti"
+project = ""
+text = "Kolik je 17 krát 23?"
+answer = "391."
+episodes = []
+
+[[question]]
+id = "t85"
+split = "test"
+scenario = "nic v paměti"
+project = ""
+text = "Přelož do angličtiny: Vlak má dvacet minut zpoždění."
+answer = "The train is twenty minutes late / delayed by twenty minutes."
+episodes = []
+
+[[question]]
+id = "t86"
+split = "test"
+scenario = "nic v paměti"
+project = "knihovna"
+text = "Co znamená zkratka ISBN?"
+answer = "International Standard Book Number."
+episodes = []
+
+[[question]]
+id = "t87"
+split = "test"
+scenario = "nic v paměti"
+project = "robot"
+text = "Kolik stupňů je pí radiánů?"
+answer = "180."
+episodes = []
+
+[[question]]
+id = "t88"
+split = "test"
+scenario = "nic v paměti"
+project = "kurz"
+text = "Co je to klíčový snímek ve videu?"
+answer = "Snímek uložený celý (I-frame), od kterého se počítají ostatní."
+episodes = []
+
+[[question]]
+id = "t89"
+split = "test"
+scenario = "nic v paměti"
+project = "infra"
+text = "Co dělá příkaz chmod 644?"
+answer = "Vlastník čtení a zápis, skupina a ostatní jen čtení."
+episodes = []

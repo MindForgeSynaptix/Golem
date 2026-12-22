@@ -133,7 +133,7 @@ async fn scope_entities_graph_and_supersede() {
         .await
         .unwrap();
 
-    let mut cue = Cue::new("Jak spustit testy?");
+    let mut cue = Cue::new("Jak se spouští testy?");
     cue.scopes = vec!["project:golem".into(), "user".into()];
     let r = mem.recall(&cue).await.unwrap();
     assert!(r.items.iter().any(|x| x.id == golem.id()));
@@ -336,7 +336,8 @@ async fn encoder_extracts_and_resolves_contradiction() {
     let llm = Arc::new(Scripted(
         std::sync::Mutex::new(vec![
             extract.to_string(),
-            r#"{"relation": "contradicts"}"#.into(),
+            // sloučené znění si vymýšlí hodnotu (GPT-9), proto se nepoužije
+            r#"{"items": [{"id": 1, "reason": "jiný jazyk", "relation": "contradicts"}], "merged": "Uživatel chce odpovědi v angličtině od modelu gpt-9."}"#.into(),
         ]),
         Default::default(),
     ));
@@ -376,6 +377,16 @@ async fn encoder_extracts_and_resolves_contradiction() {
         mem.get(old.id()).await.unwrap().unwrap().status,
         "superseded"
     );
+    assert_eq!(
+        mem.get(&r.created[0]).await.unwrap().unwrap().content,
+        new_text
+    );
+    // obě vzpomínky vedou k téže původní epizodě
+    for id in &r.created {
+        let e = mem.episodes_of(id).await.unwrap();
+        assert_eq!(e.len(), 1);
+        assert!(e[0]["text"].as_str().unwrap().contains("A oprav build."));
+    }
     let proc = mem.get(&r.created[1]).await.unwrap().unwrap();
     assert_eq!(
         (proc.scope.as_str(), proc.valence.as_str()),
@@ -408,7 +419,12 @@ async fn edge_count(store: &golem_store::SqliteStore, kind: &str) -> i64 {
 async fn consolidation_reflects_decays_and_reembeds() {
     use golem_memory::{ConsolidateOptions, Encoder, consolidate, short_id};
     let (store, mem) = memory().await;
-    let ep = |t: &str| NewMemory::new(MemoryKind::Episodic, "project:p", t);
+    // s ostatními už porovnané (jako po enkodéru); porovnání má vlastní test
+    let ep = |t: &str| {
+        let mut m = NewMemory::new(MemoryKind::Episodic, "project:p", t);
+        m.provenance = serde_json::json!({"compared": true});
+        m
+    };
     let texts = [
         "Cargo build padal na chybě linkeru LNK1104, protože běžel starý golem.exe; pomohlo ukončit proces.",
         "Linker hlásil LNK1104 při cargo build, golem.exe byl spuštěný; po ukončení procesu build prošel.",
@@ -430,10 +446,9 @@ async fn consolidation_reflects_decays_and_reembeds() {
     .await
     .unwrap();
     // bez vektoru (embedding server byl nedostupný)
-    let novec = mem
-        .remember_with_vector(fact("Démon GOLEMu poslouchá na portu 7700."), None)
-        .await
-        .unwrap();
+    let mut port = fact("Démon GOLEMu poslouchá na portu 7700.");
+    port.provenance = serde_json::json!({"compared": true});
+    let novec = mem.remember_with_vector(port, None).await.unwrap();
     // staré a nedůležité → archiv; připnutá a preference zůstanou
     let mut old = vec![];
     for (kind, pinned, text) in [
@@ -456,6 +471,7 @@ async fn consolidation_reflects_decays_and_reembeds() {
         let mut m = NewMemory::new(kind, "user", text);
         m.importance = 0.2;
         m.pinned = pinned;
+        m.provenance = serde_json::json!({"compared": true});
         old.push(mem.remember(m).await.unwrap().id().to_string());
     }
     let past = (chrono::Utc::now() - chrono::Duration::days(60))
@@ -758,4 +774,275 @@ async fn browse_detail_revise_restore() {
         .unwrap();
     let u = mem.usage(7).await.unwrap();
     assert_eq!(u["cite_rate"], 1.0);
+}
+
+/// Nahrazená verze zůstane hledatelná: shoda s původním textem chyby přivede k aktuální verzi,
+/// která nese předchozí obsah jako „dříve platilo“; stará verze sama se nevloží (blok 7).
+#[tokio::test]
+async fn superseded_text_leads_to_current_version() {
+    let open = |history: bool| async move {
+        let store = golem_store::SqliteStore::in_memory().await.unwrap();
+        let cfg = MemoryConfig {
+            history,
+            ..Default::default()
+        };
+        let mem = SqliteMemory::open(store.pool().clone(), Some(Arc::new(BagOfWords)), cfg)
+            .await
+            .unwrap();
+        (store, mem)
+    };
+    for history in [true, false] {
+        let (_s, mem) = open(history).await;
+        let old = mem
+            .remember(fact(
+                "Build firmwaru selhává, linker xtensa-esp32-elf-gcc chybí v PATH; pomůže spustit export-esp.ps1 v každém terminálu.",
+            ))
+            .await
+            .unwrap();
+        let new = mem
+            .remember(fact(
+                "Prostředí ESP-IDF se načítá automaticky z profilu PowerShellu, ruční spouštění odpadá.",
+            ))
+            .await
+            .unwrap();
+        mem.supersede(old.id(), new.id()).await.unwrap();
+        let r = mem
+            .recall(&Cue::new(
+                "Build nenašel xtensa-esp32-elf-gcc, linker chybí.",
+            ))
+            .await
+            .unwrap();
+        assert!(!r.items.iter().any(|x| x.id == old.id()));
+        let hit = r.items.iter().find(|x| x.id == new.id());
+        if history {
+            let hit = hit.unwrap_or_else(|| panic!("{:#?}", r.items));
+            assert!(hit.via.contains(&"history"));
+            assert!(hit.previous[0].contains("xtensa"));
+            assert!(
+                r.render()
+                    .contains("dříve platilo, už neplatí: Build firmwaru")
+            );
+        } else {
+            assert!(hit.is_none(), "bez historie stará slova nevedou nikam");
+        }
+    }
+    // delší řetěz: k poslední předchozí verzi se přidá i ta, na kterou se dotaz ptá
+    let (_s, mem) = open(true).await;
+    let mut ids: Vec<String> = vec![];
+    for t in [
+        "Sklad ukládá data do SQLite v souboru sklad.db.",
+        "Sklad ukládá data do PostgreSQL na portu 5433.",
+        "Sklad ukládá data do PostgreSQL na portu 5432.",
+    ] {
+        let id = mem.remember(fact(t)).await.unwrap().id().to_string();
+        if let Some(old) = ids.last() {
+            mem.supersede(old, &id).await.unwrap();
+        }
+        ids.push(id);
+    }
+    let r = mem
+        .recall(&Cue::new("Proč sklad nepoužívá SQLite soubor sklad.db?"))
+        .await
+        .unwrap();
+    let hit = r.items.iter().find(|x| x.id == ids[2]).unwrap();
+    assert_eq!(hit.previous.len(), 2, "{:?}", hit.previous);
+    assert!(hit.previous[0].contains("5433") && hit.previous[1].contains("SQLite"));
+    assert!(
+        hit.text()
+            .contains("; ještě dřív: Sklad ukládá data do SQLite")
+    );
+    // historie přežije znovuotevření (vektory nahrazených se načtou zvlášť)
+    let store = golem_store::SqliteStore::in_memory().await.unwrap();
+    let mem = SqliteMemory::open(
+        store.pool().clone(),
+        Some(Arc::new(BagOfWords)),
+        MemoryConfig::default(),
+    )
+    .await
+    .unwrap();
+    let old = mem
+        .remember(fact("Port databáze skladu je 5433."))
+        .await
+        .unwrap();
+    let new = mem
+        .remember(fact("Databáze běží na standardním čísle."))
+        .await
+        .unwrap();
+    mem.supersede(old.id(), new.id()).await.unwrap();
+    let mem = SqliteMemory::open(
+        store.pool().clone(),
+        Some(Arc::new(BagOfWords)),
+        MemoryConfig::default(),
+    )
+    .await
+    .unwrap();
+    let r = mem.recall(&Cue::new("port databáze skladu")).await.unwrap();
+    assert_eq!(r.items.first().map(|x| x.id.as_str()), Some(new.id()));
+}
+
+/// Profil uživatele: jen aktivní vzpomínky ve scope `user`, připnuté první, nahrazené ne.
+#[tokio::test]
+async fn user_profile_selects_user_scope() {
+    let (_s, mem) = memory().await;
+    let lang = mem
+        .remember(NewMemory::new(
+            MemoryKind::Preference,
+            "user",
+            "Odpovídat česky a stručně.",
+        ))
+        .await
+        .unwrap();
+    let ram16 = mem
+        .remember(NewMemory::new(
+            MemoryKind::Semantic,
+            "user",
+            "Notebook má 16 GB RAM.",
+        ))
+        .await
+        .unwrap();
+    let ram32 = mem
+        .remember(NewMemory::new(
+            MemoryKind::Semantic,
+            "user",
+            "Notebook má nově 32 GB RAM.",
+        ))
+        .await
+        .unwrap();
+    mem.supersede(ram16.id(), ram32.id()).await.unwrap();
+    mem.remember(NewMemory::new(
+        MemoryKind::Procedural,
+        "project:sklad",
+        "Testy skladu: pytest -q.",
+    ))
+    .await
+    .unwrap();
+    let nas = mem
+        .remember(NewMemory::new(
+            MemoryKind::Semantic,
+            "user",
+            "Zálohy jdou na NAS.",
+        ))
+        .await
+        .unwrap();
+    mem.set_pinned(nas.id(), true).await.unwrap();
+
+    let p = mem.user_profile(10, 600).await.unwrap();
+    let ids: Vec<&str> = p.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids.first(), Some(&nas.id()), "připnutá první: {p:#?}");
+    assert!(ids.contains(&lang.id()) && ids.contains(&ram32.id()));
+    assert!(!ids.contains(&ram16.id()), "nahrazená do profilu nepatří");
+    assert_eq!(p.len(), 3, "projektová vzpomínka do profilu nepatří");
+    let text = golem_memory::render_profile(&p);
+    assert!(text.contains("Jak chce pracovat a komunikovat:\n- [m:"));
+    assert_eq!(mem.user_profile(1, 600).await.unwrap().len(), 1);
+    assert!(mem.user_profile(10, 5).await.unwrap().is_empty());
+}
+
+/// Původní epizoda: hodnota, kterou výtah nezachytil, vzpomínku najde a dostane se do bloku;
+/// hodnota mezitím nahrazená je v ní označená. Export a import epizodu přenese.
+#[tokio::test]
+async fn episodes_keep_lost_details() {
+    let (_s, mem) = memory().await;
+    let ep = mem
+        .store_episode(
+            Some("s1"),
+            "Uživatel: Založ backend.\nAgent: Backend poslouchá na portu 8020 a databáze MariaDB jede v kontejneru regaly-db.",
+        )
+        .await
+        .unwrap();
+    let port = mem
+        .remember(fact("Backend poslouchá na portu 8020."))
+        .await
+        .unwrap();
+    let db = mem
+        .remember(fact("Projekt používá relační databázi."))
+        .await
+        .unwrap();
+    for n in [&port, &db] {
+        mem.link_episode(n.id(), &ep).await.unwrap();
+    }
+    let new = mem
+        .remember(fact("Backend teď poslouchá na portu 8035."))
+        .await
+        .unwrap();
+    mem.supersede(port.id(), new.id()).await.unwrap();
+
+    let r = mem
+        .recall(&Cue::new("Databáze MariaDB v kontejneru regaly-db"))
+        .await
+        .unwrap();
+    let hit = r.items.iter().find(|x| x.id == db.id()).expect("vzpomínka");
+    assert!(hit.via.contains(&"episode"), "{:?}", hit.via);
+    let text = hit.text();
+    assert!(text.contains("kontejneru regaly-db"), "{text}");
+    assert!(text.contains("8020 [dříve]"), "{text}");
+    assert_eq!(
+        r.items.iter().filter(|x| !x.evidence.is_empty()).count(),
+        1,
+        "každá epizoda nejvýš jednou"
+    );
+
+    let lines = mem.export_jsonl(None, true).await.unwrap().join("\n");
+    let (_s2, other) = memory().await;
+    let rep = other.import_jsonl(&lines).await.unwrap();
+    assert!(rep.invalid.is_empty(), "{:?}", rep.invalid);
+    assert_eq!((rep.nodes, rep.episodes), (3, 1));
+    assert_eq!(other.episodes_of(db.id()).await.unwrap().len(), 1);
+    assert!(other.embed_episodes(100).await.unwrap() > 0);
+    let again = other.import_jsonl(&lines).await.unwrap();
+    assert_eq!((again.nodes, again.episodes), (0, 0));
+}
+
+/// Když v paměti nic nesedí, blok zůstane prázdný; společné obecné slovo nestačí.
+#[tokio::test]
+async fn unrelated_question_injects_nothing() {
+    let (_s, mem) = memory().await;
+    for i in 0..12 {
+        mem.remember(fact(&format!(
+            "Projekt číslo {i} používá server skupiny {i}, oddíl {}.",
+            ["alfa", "beta", "gama", "delta"][i % 4]
+        )))
+        .await
+        .unwrap();
+    }
+    let r = mem
+        .recall(&Cue::new(
+            "Projekt potřebuje přeložit básničku o jarní louce",
+        ))
+        .await
+        .unwrap();
+    assert!(r.items.is_empty(), "{:#?}", r.items);
+}
+
+/// Vzpomínka zapsaná nástrojem se se staršími porovná ve spánku a změnu dožene; podruhé už ne.
+#[tokio::test]
+async fn sleep_compares_pending_memories() {
+    use golem_memory::{ConsolidateOptions, Encoder, consolidate};
+    let (_s, mem) = memory().await;
+    let mut old = fact("Zálohy projektů jdou každou neděli na disk E:.");
+    old.provenance = serde_json::json!({"compared": true});
+    let old = mem.remember(old).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let new = mem
+        .remember(fact("Zálohy projektů jdou každou neděli na NAS."))
+        .await
+        .unwrap();
+    let llm = Arc::new(Scripted(
+        std::sync::Mutex::new(vec![
+            r#"{"items": [{"id": 1, "reason": "jiné místo", "relation": "contradicts"}], "merged": ""}"#
+                .into(),
+        ]),
+        Default::default(),
+    ));
+    let enc = Encoder::new(llm.clone(), "precise", Some(1));
+    let opts = ConsolidateOptions::default();
+    let prompt = golem_memory::consolidate::DEFAULT_CONSOLIDATE;
+    let rep = consolidate(&mem, Some(&enc), prompt, &opts).await;
+    assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+    assert_eq!(
+        rep.superseded,
+        [(old.id().to_string(), new.id().to_string())]
+    );
+    let rep = consolidate(&mem, Some(&enc), prompt, &opts).await;
+    assert_eq!(rep.llm_calls, 0, "každá vzpomínka se porovná jednou");
 }

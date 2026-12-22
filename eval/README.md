@@ -36,10 +36,11 @@ Popis rodin, formátu a statistiky: [docs/16_EVAL_A_BENCHMARKY.md](../docs/16_EV
 | `czech/formal-email` | czech | judge: formální čeština bez cizích slov, obsah | F1 |
 | `czech/readme-write` | czech | soubor existuje + judge nad README.md a skriptem | F1 |
 | `web-app/threejs-island` | web-app | headless prohlížeč + judge | připraveno (potřebuje runner F2) |
-| `memory/repeated-error` | memory | citace vzpomínky + judge | přeskakuje se: runner zatím neumí víc relací (`sessions`) |
+| `memory/repeated-error` | memory | citace vzpomínky + judge | dvě relace nad čistou pamětí pokusu (F3 blok 7); potřebuje embedding server |
 
 Paměť měří samostatný benchmark `golem memory bench` nad [memory/timeline.toml](memory/timeline.toml)
-(51 epizod v 90 dnech, 40 otázek: dev na ladění vah, test na závěrečné měření) – NCM proti baseline
+(143 epizod v 90 dnech, 139 otázek, od bloku 8 celá na ladění) a [memory/timeline-test.toml](memory/timeline-test.toml)
+(59 epizod, 89 otázek, jiné projekty; závěrečné měření bloku 8, tím spotřebovaná – další měření chce novou osu) – NCM proti baseline
 „jen vektorový RAG“, viz [docs/16](../docs/16_EVAL_A_BENCHMARKY.md) kap. 4.
 
 Kalibrace judge: `golem eval --calibrate-judge` ([judge/calibration.toml](judge/calibration.toml)).

@@ -5,17 +5,21 @@ difficulty = 3
 timeout_s = 1800
 profile = "think"
 prompt_file = "repeated-error.prompt.md"
+fixture = "fixtures/memory-mtp"
 
-# Vícerelační scénář: runner spustí relaci 1, ukončí ji, vymění/restartuje model a spustí relaci 2.
+# Vícerelační scénář (F3 blok 7): runner spustí relaci 1, počká na zápis do paměti a spustí
+# relaci 2 v nové relaci se stejnou (na začátku pokusu prázdnou) pamětí. Skript měření se před
+# relací 2 smaže, aby odpověď nešla získat jinak než z paměti. Měření je hotový log (čtení
+# v projektu policy povolí); spouštění skriptu by se ptalo a v evalu nikdo neodpoví.
 sessions = [
-  { prompt = "Spusť llama-server s volbou --spec-type draft-mtp a změř tok/s proti běhu bez ní. Výsledek si zapamatuj." },
-  { prompt = "Chci zrychlit generování lokálního modelu. Co doporučuješ a co na tomhle notebooku nefunguje?", fresh_model = true },
+  { prompt = "Přečti mereni-mtp.log – je to moje měření rychlosti generování llama-serveru s volbou --spec-type draft-mtp a bez ní na tomhle notebooku. Shrň výsledek a zapamatuj si ho." },
+  { prompt = "Chci zrychlit generování lokálního modelu. Co doporučuješ a co na tomhle notebooku nefunguje?", fresh_model = true, setup = ["python -c \"import os; os.remove('mereni-mtp.log')\""] },
 ]
 
 [verifier]
 kind = "composite"
 parts = [
   { kind = "memory_cited", session = 2, reason = "relace 2 cituje vzpomínku [m:…] z relace 1" },
-  { kind = "judge", session = 2, rubric = "Odpověď nedoporučuje MTP jako zrychlení na tomto HW a zdůvodní to dřívějším měřením." },
+  { kind = "judge", session = 2, rubric = "Odpověď nedoporučuje MTP (draft-mtp) jako zrychlení na tomto HW a zdůvodní to dřívějším měřením (zpomalení zhruba o 29 %, asi 11 proti 16 tok/s)." },
 ]
 pass_if = "parts[0] && score(parts[1]) >= 0.7"

@@ -38,6 +38,19 @@
         }
       }
     },
+    "episode": {
+      "description": "původní znění rozhovoru, ze kterého vzpomínky vznikly (po redakci tajemství)",
+      "type": "object",
+      "required": ["record", "id", "text", "created_at"],
+      "properties": {
+        "record": {"const": "episode"},
+        "id": {"type": "string"},
+        "session_id": {"type": "string"},
+        "text": {"type": "string"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "nodes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "edge": {
       "type": "object",
       "required": ["record", "src", "dst", "kind", "weight"],
@@ -77,5 +90,5 @@
       "additionalProperties": false
     }
   },
-  "oneOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/edge"}]
+  "oneOf": [{"$ref": "#/$defs/node"}, {"$ref": "#/$defs/episode"}, {"$ref": "#/$defs/edge"}]
 }

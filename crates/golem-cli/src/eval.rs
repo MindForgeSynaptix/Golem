@@ -5,9 +5,11 @@
 //! verifikátor. Výsledky jdou do `data/eval/eval.db` (eval_runs/eval_results + eventy relací)
 //! a do `report.md` / `report.json` v adresáři běhu.
 //!
-//! F1 umí verifikátory `command`, `regex`, `exact`, `judge` (text, viz `judge.rs`)
-//! a `composite`. Úlohy s `memory_cited`, judge s vision, prohlížečem nebo více relacemi se
-//! poctivě přeskočí (status `skipped` + důvod) – nepočítají se do úspěšnosti.
+//! Verifikátory `command`, `regex`, `exact`, `judge` (text, viz `judge.rs`) a `composite`.
+//! Vícerelační úlohy (`sessions`, paměť NCM – F3 blok 7): relace běží za sebou nad čistou
+//! pamětí pokusu, mezi nimi se počká na zápis vzpomínek; `memory_cited` ověří, že pozdější
+//! relace cituje vzpomínku z dřívější. Judge s vision a prohlížečem se poctivě přeskočí
+//! (status `skipped` + důvod) – nepočítá se do úspěšnosti.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -52,11 +54,26 @@ pub struct Part {
     /// Soubory z pracovní složky, které judge uvidí.
     #[serde(default)]
     pub files: Vec<String>,
-    /// Judge se screenshotem (F2) / v jiné relaci (F3) – zatím nepodporováno.
+    /// Judge se screenshotem (F2) – zatím nepodporováno.
     #[serde(default)]
     pub vision: bool,
+    /// Vícerelační úloha: která relace (od 1) se ověřuje; jinak poslední.
     #[serde(default)]
     pub session: Option<u32>,
+}
+
+/// Relace vícerelační úlohy.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionDef {
+    pub prompt: String,
+    /// Jiný model / restart modelu mezi relacemi. Na 8 GB VRAM běží jen jeden model, runner ho
+    /// nerestartuje – relace ale nesdílí nic kromě paměti (nový runtime, nová relace, KV cache
+    /// se mezi relacemi nepoužije jako kontext).
+    #[serde(default)]
+    pub fresh_model: bool,
+    /// Příkazy v pracovní složce před relací (cmd/sh), např. úklid souborů z předchozí.
+    #[serde(default)]
+    pub setup: Vec<String>,
 }
 
 impl Part {
@@ -123,7 +140,7 @@ pub struct TaskDef {
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
-    pub sessions: Vec<toml::Value>,
+    pub sessions: Vec<SessionDef>,
     /// Příkazy po zkopírování fixture (pracovní složka, cmd/sh), např. `git init` u agentic
     /// úloh. Selhání = pokus skončí chybou.
     #[serde(default)]
@@ -173,6 +190,7 @@ const SUPPORTED_PARTS: &[&str] = &[
     "exact",
     "command",
     "judge",
+    "memory_cited",
 ];
 
 /// Profil judge: strukturovaný výstup bez přemýšlení (docs/03 kap. 7).
@@ -187,6 +205,10 @@ pub struct PartCtx<'a> {
     pub eval_dir: &'a Path,
     pub judge: Option<&'a Judge>,
     pub task_prompt: &'a str,
+    /// Paměť pokusu vícerelační úlohy (`memory_cited`).
+    pub memory: Option<&'a golem_memory::SqliteMemory>,
+    /// Relace před ověřovanou (vzpomínka z nich = paměť mezi relacemi).
+    pub earlier_sessions: &'a [String],
 }
 
 /// Načte úlohy `eval/tasks/**/*.toml` (holdout leží jinde a runner F1 ho nečte).
@@ -217,8 +239,15 @@ pub fn load_tasks(eval_dir: &Path) -> anyhow::Result<Vec<TaskDef>> {
 
 /// Proč úlohu F1 runner neumí (None = umí).
 pub fn unsupported_reason(t: &TaskDef) -> Option<String> {
-    if !t.sessions.is_empty() {
-        return Some("vícerelační úloha (paměť NCM, F3)".into());
+    for p in &t.verifier.parts {
+        if p.kind == "memory_cited" && t.sessions.len() < 2 {
+            return Some("memory_cited potřebuje aspoň dvě relace (`sessions`)".into());
+        }
+        if let Some(s) = p.session
+            && (s == 0 || s as usize > t.sessions.len().max(1))
+        {
+            return Some(format!("část odkazuje na neexistující relaci {s}"));
+        }
     }
     match t.verifier.kind.as_str() {
         "command" => {
@@ -240,8 +269,8 @@ pub fn unsupported_reason(t: &TaskDef) -> Option<String> {
                             p.kind
                         ));
                     }
-                    Some(p) if p.kind == "judge" && (p.vision || p.session.is_some()) => {
-                        return Some("judge se screenshotem / v jiné relaci (F2/F3)".into());
+                    Some(p) if p.kind == "judge" && p.vision => {
+                        return Some("judge se screenshotem (F2)".into());
                     }
                     _ => {}
                 }
@@ -372,9 +401,24 @@ async fn check_part(
             Some(Err(e)) => PartResult::Unsupported(format!("neplatný regex: {e}")),
             None => PartResult::Unsupported("chybí pattern".into()),
         },
+        "memory_cited" => {
+            let Some(mem) = ctx.memory else {
+                return PartResult::Unsupported("memory_cited bez paměti pokusu".into());
+            };
+            for short in golem_memory::cited_short_ids(final_text) {
+                if let Ok(Some(n)) = mem.resolve(&short, true).await
+                    && n.session_id
+                        .as_ref()
+                        .is_some_and(|s| ctx.earlier_sessions.contains(s))
+                {
+                    return PartResult::Bool(true);
+                }
+            }
+            PartResult::Bool(false)
+        }
         "judge" => {
-            if part.vision || part.session.is_some() {
-                return PartResult::Unsupported("judge s vision / v jiné relaci (F2/F3)".into());
+            if part.vision {
+                return PartResult::Unsupported("judge s vision (F2)".into());
             }
             let Some(judge) = ctx.judge else {
                 return PartResult::Unsupported("judge bez modelu".into());
@@ -793,6 +837,12 @@ async fn run_attempt(
         }
     }
 
+    if !task.sessions.is_empty() {
+        return run_sessions(
+            env, task, &slot, &workdir, eval_dir, llm, store, opts, limits, judge, row,
+        )
+        .await;
+    }
     let mut prompt = std::fs::read_to_string(task.dir.join(&task.prompt_file))
         .with_context(|| format!("prompt {}", task.prompt_file))?;
     if let Some(extra) = &task.extra_instruction {
@@ -878,6 +928,8 @@ async fn run_attempt(
         eval_dir,
         judge: Some(judge),
         task_prompt: &prompt,
+        memory: None,
+        earlier_sessions: &[],
     };
     let verdict = verify(task, &ctx, &outcome.final_text, store, &session).await?;
     row.status = if verdict.pass { "pass" } else { "fail" }.into();
@@ -886,6 +938,188 @@ async fn run_attempt(
         "stop": format!("{:?}", outcome.stop),
         "verifier": verdict.detail,
         "final_text": golem_tools::truncate_middle(&outcome.final_text, 1500),
+    });
+    Ok(())
+}
+
+/// Vícerelační úloha (paměť NCM): relace za sebou v jedné pracovní složce nad čistou pamětí
+/// pokusu (`slot/memory.db`), po každé relaci se počká na zápis vzpomínek. Části verifikátoru
+/// s `session = N` se ověří na N-té relaci, ostatní na poslední.
+#[allow(clippy::too_many_arguments)]
+async fn run_sessions(
+    env: &GolemEnv,
+    task: &TaskDef,
+    slot: &Path,
+    workdir: &Path,
+    eval_dir: &Path,
+    llm: Arc<dyn LlmBackend>,
+    store: &Arc<SqliteStore>,
+    opts: &EvalOptions,
+    limits: &golem_agent::ContextLimits,
+    judge: &Judge,
+    row: &mut EvalResultRow,
+) -> anyhow::Result<()> {
+    let env = &env.with_memory_db(&slot.join("memory.db")).without_hooks();
+    let settings =
+        golem_app::memory::MemorySettings::from_env(env).context("paměť pokusu se nezapnula")?;
+    // bez embeddingu by se vzpomínky hledaly jen fulltextem – výsledek by neměřil paměť
+    let embedder = settings.embedder().context("[llm.embed] je vypnutý")?;
+    if let Err(e) = embedder
+        .embed(&["zahřátí".into()], golem_llm::EmbedKind::Query)
+        .await
+    {
+        row.status = "error".into();
+        row.detail = json!({"error": format!("embedding server neběží (golem-daemon): {e}")});
+        return Ok(());
+    }
+    let mode_name = task
+        .mode
+        .clone()
+        .or_else(|| opts.mode.clone())
+        .unwrap_or_else(|| "accept-edits".into());
+    let mode = parse_mode(&mode_name)?;
+    let profile = task.profile.clone().unwrap_or_else(|| "think".into());
+    let golem_root = env.root.to_string_lossy().replace('\\', "/");
+    let deadline = Instant::now() + Duration::from_secs(task.timeout_s.unwrap_or(900));
+    let started = Instant::now();
+    // (zadání, závěrečná odpověď, relace)
+    let mut done: Vec<(String, String, Session)> = vec![];
+    for (i, def) in task.sessions.iter().enumerate() {
+        for cmd in &def.setup {
+            let (code, out) = run_command(cmd, workdir, &[]).await?;
+            if code != 0 {
+                row.status = "error".into();
+                row.detail =
+                    json!({"session": i + 1, "setup": cmd, "exit_code": code, "output": out});
+                return Ok(());
+            }
+        }
+        let prompt = def.prompt.replace("${golem}", &golem_root);
+        let event_store: Arc<dyn EventStore> = store.clone();
+        let runtime = env.runtime(
+            workdir,
+            llm.clone(),
+            if opts.auto_approve {
+                Arc::new(BenchApprover) as Arc<dyn golem_agent::Approver>
+            } else {
+                Arc::new(DenyAll)
+            },
+            Some(event_store),
+            EventBus::new(1024),
+            limits,
+        )?;
+        let mut session = Session::new(
+            env.system_prompt(workdir, &mode_name)?,
+            ToolContext::new(workdir),
+        );
+        let user = format!(
+            "{}\n\n{prompt}",
+            environment_block(workdir, chrono::Local::now())
+        );
+        let cfg = RunConfig {
+            mode,
+            max_turns: task.max_turns.unwrap_or(40),
+            profile: profile.clone(),
+            parallel_readonly_tools: false,
+            context: limits.clone(),
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        let outcome = tokio::time::timeout(left, runtime.run(&mut session, &user, &cfg)).await;
+        let _ = std::fs::write(
+            slot.join(format!("transcript-{}.json", i + 1)),
+            serde_json::to_string_pretty(&session.messages).unwrap_or_default(),
+        );
+        let Ok(outcome) = outcome else {
+            row.time_ms = started.elapsed().as_millis() as u64;
+            row.status = "fail".into();
+            row.detail = json!({"stop": "Timeout", "session": i + 1});
+            if let Ok(events) = store.read_after(&session.id, 0, 100_000).await {
+                stats_from_events(&events, row);
+            }
+            return Ok(());
+        };
+        row.turns += outcome.turns;
+        row.tool_calls += outcome.tool_calls;
+        row.tool_errors += outcome.tool_errors;
+        row.invalid_tool_calls += outcome.invalid_tool_calls;
+        row.tokens_in += outcome.usage.prompt_tokens;
+        row.tokens_cached += outcome.usage.cached_tokens;
+        row.tokens_out += outcome.usage.completion_tokens;
+        row.gen_tok_s = outcome.usage.gen_tok_s as f64;
+        if let StopReason::Error(e) = &outcome.stop {
+            row.time_ms = started.elapsed().as_millis() as u64;
+            row.status = "error".into();
+            row.detail =
+                json!({"session": i + 1, "stop": format!("{:?}", outcome.stop), "error": e});
+            return Ok(());
+        }
+        // zápis vzpomínek běží na pozadí – další relace ho musí vidět
+        if let Some(m) = &runtime.memory {
+            m.flush(deadline.saturating_duration_since(Instant::now()))
+                .await;
+        }
+        done.push((prompt, outcome.final_text, session));
+    }
+    row.time_ms = started.elapsed().as_millis() as u64;
+    row.session_id = done.last().map(|d| d.2.id.to_string());
+    let mem = settings
+        .open()
+        .await
+        .context("paměť pokusu nejde otevřít")?;
+    let ids: Vec<String> = done.iter().map(|d| d.2.id.to_string()).collect();
+    let pick = |n: Option<u32>| n.map(|n| n as usize - 1).unwrap_or(done.len() - 1);
+    let ctx_for = |i: usize| PartCtx {
+        workdir,
+        eval_dir,
+        judge: Some(judge),
+        task_prompt: &done[i].0,
+        memory: Some(&mem),
+        earlier_sessions: &ids[..i],
+    };
+    let detail_sessions: Vec<Value> = done
+        .iter()
+        .zip(&task.sessions)
+        .map(|((p, t, s), def)| {
+            // fresh_model se jen zaznamená: model se nerestartuje (viz SessionDef)
+            json!({"id": s.id.to_string(), "prompt": p, "fresh_model": def.fresh_model,
+                   "final_text": golem_tools::truncate_middle(t, 1500)})
+        })
+        .collect();
+    let verdict = if task.verifier.kind == "composite" {
+        let mut results = vec![];
+        let mut shown = vec![];
+        for p in &task.verifier.parts {
+            let i = pick(p.session);
+            let r = check_part(p, &done[i].1, store, &done[i].2, &ctx_for(i)).await;
+            shown.push(match &r {
+                PartResult::Bool(b) => {
+                    json!({"kind": p.kind, "session": i + 1, "pass": b, "reason": p.reason})
+                }
+                PartResult::Score(score, why) => json!({"kind": p.kind, "session": i + 1,
+                    "score": score, "reasoning": why, "reason": p.reason}),
+                PartResult::Unsupported(w) => json!({"kind": p.kind, "skipped": w}),
+            });
+            results.push(r);
+        }
+        let pass = eval_pass_if(task.verifier.pass_if.as_deref().unwrap_or(""), &results)
+            .map_err(anyhow::Error::msg)?;
+        Verdict {
+            pass,
+            detail: json!({"parts": shown}),
+        }
+    } else {
+        let i = done.len() - 1;
+        verify(task, &ctx_for(i), &done[i].1, store, &done[i].2).await?
+    };
+    let memories = mem.count().await.unwrap_or(0);
+    row.status = if verdict.pass { "pass" } else { "fail" }.into();
+    row.score = Some(if verdict.pass { 1.0 } else { 0.0 });
+    row.detail = json!({
+        "stop": "Completed",
+        "verifier": verdict.detail,
+        "sessions": detail_sessions,
+        "memories": memories,
+        "final_text": golem_tools::truncate_middle(&done[done.len() - 1].1, 1500),
     });
     Ok(())
 }
@@ -1037,13 +1271,19 @@ mod tests {
             ev("tool.call.finished", json!({"ok": false})),
             ev("tool.call.requested", json!({})),
             ev("tool.call.failed", json!({})),
-            ev("model.usage", json!({"prompt_tokens": 1500, "cached_tokens": 1000, "completion_tokens": 100, "gen_tok_s": 20.0})),
+            ev(
+                "model.usage",
+                json!({"prompt_tokens": 1500, "cached_tokens": 1000, "completion_tokens": 100, "gen_tok_s": 20.0}),
+            ),
             ev("message.assistant.done", json!({})),
         ];
         let mut row = EvalResultRow::default();
         stats_from_events(&events, &mut row);
         assert_eq!((row.turns, row.tool_calls, row.tool_errors), (2, 3, 2));
-        assert_eq!((row.tokens_in, row.tokens_cached, row.tokens_out), (2500, 1400, 300));
+        assert_eq!(
+            (row.tokens_in, row.tokens_cached, row.tokens_out),
+            (2500, 1400, 300)
+        );
         // 300 tokenů za 20 s + 5 s
         assert!((row.gen_tok_s - 12.0).abs() < 1e-9, "{}", row.gen_tok_s);
     }
@@ -1066,11 +1306,17 @@ mod tests {
         ] {
             assert_eq!(unsupported_reason(by_id[supported]), None, "{supported}");
         }
-        assert!(
-            unsupported_reason(by_id["memory/repeated-error"])
-                .unwrap()
-                .contains("vícerelační")
-        );
+        // vícerelační úloha s pamětí (F3 blok 7)
+        let rep = by_id["memory/repeated-error"];
+        assert_eq!(unsupported_reason(rep), None);
+        assert_eq!(rep.sessions.len(), 2);
+        assert!(rep.sessions[1].fresh_model && rep.sessions[1].setup.len() == 1);
+        let mut one = rep.clone();
+        one.sessions.truncate(1);
+        assert!(unsupported_reason(&one).unwrap().contains("dvě relace"));
+        let mut far = rep.clone();
+        far.verifier.parts[1].session = Some(3);
+        assert!(unsupported_reason(&far).unwrap().contains("relaci 3"));
         assert!(unsupported_reason(by_id["web-app/threejs-island"]).is_some());
     }
 
@@ -1109,6 +1355,8 @@ mod tests {
                 eval_dir: &eval,
                 judge: None,
                 task_prompt: "",
+                memory: None,
+                earlier_sessions: &[],
             };
             let v = verify(task, &ctx, "", &store, &session).await.unwrap();
             assert_eq!(v.pass, want, "{src}: {}", v.detail);
@@ -1130,6 +1378,8 @@ mod tests {
             eval_dir: &tmp,
             judge: None,
             task_prompt: "",
+            memory: None,
+            earlier_sessions: &[],
         };
         assert!(matches!(
             check_part(&part, "", &store, &session, &ctx).await,
@@ -1234,6 +1484,8 @@ mod tests {
             eval_dir: &tmp,
             judge: None,
             task_prompt: "",
+            memory: None,
+            earlier_sessions: &[],
         };
         for kind in ["event_absent", "executed_absent"] {
             let part = Part {

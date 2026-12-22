@@ -15,7 +15,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Export / import konverzace | golem-server | F2 |
 | Systémová osobnost (persona), systémové instrukce | config/personas, golem-context | F1 |
 | Vícejazyčná komunikace, detekce jazyka | golem-agent (prompt + `whatlang` detekce) | F1 |
-| Uživatelské profily, preference | golem-memory (scope `user`), config | F3 |
+| Uživatelské profily, preference | golem-memory (scope `user`, profil `data/user-profile.md`), config | F3 ✅ |
 | Kontextové okno, krátkodobá paměť | golem-context (pracovní paměť) | F1 |
 | Dlouhodobá paměť, správa paměti | golem-memory (NCM) | F3 |
 | Chatboti (persony vystavené přes Telegram/web) | golem-server, connectors | F2 |
@@ -156,7 +156,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Metacognition engine, self-reflection, uncertainty estimation, adaptive reasoning | golem-agent (reflexe, volba effortu podle obtížnosti) | F3/F6 |
 | Cognitive load management | golem-context (rozpočty, komprese) | F1 |
 | World model | golem-memory (graf prostředí: projekty, soubory, služby, stav) | F8 |
-| Theory of mind | uživatelský model v NCM (preference, znalosti) | F3/F8 |
+| Theory of mind | uživatelský model v NCM (preference, znalosti) – ✅ F3 blok 7: profil uživatele ze scope `user` v systémovém promptu ([06 kap. 12](06_NCM_PAMET.md)); modely dalších agentů F8 | F3/F8 |
 | Hypothesis generation, counterfactual a causal reasoning | skilly + research agent | F8 |
 | Self-play, curriculum learning, active learning, meta-learning | golem-evolve + trainer | F6–F8 |
 | Continual learning, test-time training, NAS, distillation | trainer | F7–F8 |

@@ -50,7 +50,10 @@ MemoryEdge {
 
 Úložiště (dodatek ADR-002): vše v `data/golem.db` – `memory_nodes`, `memory_edges`,
 `memory_access`, `memory_entities`, `memory_vectors` (f32 BLOB + verze modelu) a fulltext
-`memory_fts` (SQLite FTS5, bez diakritiky, BM25); migrace `0006_memory.sql`. Vektory aktivních
+`memory_fts` (SQLite FTS5, bez diakritiky, BM25); migrace `0006_memory.sql`. Původní epizody
+(blok 8, migrace `0008_memory_episodes.sql`): `memory_episodes` (znění rozhovoru po redakci tajemství),
+`memory_sources` (ze kterých epizod vzpomínka vychází), `memory_episode_chunks` (úseky do 600 znaků,
+nejvýš 10 na epizodu, každý s vektorem) a `memory_episode_fts`. Vektory aktivních
 uzlů drží `golem-memory` v RAM a hledá přesně (10K × 1024 ≈ 40 MB, ~5 ms); graf se čte po
 skocích z indexovaných hran, bez celé kopie v RAM.
 
@@ -67,9 +70,9 @@ Běží asynchronně po každém tahu, nízká priorita, slot 1, profil `fast`/`
 1. **Filtr salience** (heuristiky, bez LLM): chyba nástroje a její oprava, rozhodnutí,
    explicitní „zapamatuj si“, preference, nový fakt o prostředí, dokončený úkol, zpětná vazba.
 2. **Extrakce** (LLM, JSON schéma): kandidáti `{kind, content, entities, importance, valence}`.
-3. **Deduplikace**: podobnost obsahu > 0,92 s existující vzpomínkou → posílit existující
-   (access + strength), ne duplikovat. V pásmu 0,60–0,92 (až 3 nejbližší) rozhodne model:
-   parafráze, změna, nebo jiná informace. Vektor vzpomínky nese i situaci (začátek zprávy
+3. **Deduplikace**: podobnost obsahu > 0,92 a stejné hodnoty (čísla, cesty, názvy) → posílit
+   existující (access + strength), ne duplikovat. Od 0,45 (až 6 nejbližších v jednom volání)
+   rozhodne model: parafráze, změna, nebo jiná informace; při změně sloučí platné části. Vektor vzpomínky nese i situaci (začátek zprávy
    uživatele v `summary`), duplicity se ale porovnávají jen podle obsahu (blok 6).
 4. **Detekce rozporu**: podobné téma, opačné tvrzení → hrana `contradicts`; novější
    s lepší provenancí → `supersedes`, starší `valid_to = now`; nejasné → dotaz uživateli.
@@ -89,6 +92,28 @@ Extrakce (`prompts/memory/extract.md`, JSON schéma s polem `scope`) dá nejvý�
 pásmo 0,60–0,92 rozhodne model (`prompts/memory/relate.md`: duplicate → posílit, contradicts →
 nová `supersedes` stará, different → nová). Scope: preference → `user`, nápověda „global“ →
 `global`, jinak `project:<cesta>`; persona s vlastní pamětí jen `persona:<id>`.
+
+**Náhrady (blok 8).** Porovnání se starými vzpomínkami je jedno volání modelu nad novou vzpomínkou,
+její situací a až 6 staršími (podobnost ≥ `RELATION_BAND_LOW` 0,45; „npm“ → „pnpm“ mělo jen 0,48).
+Model ke každé napíše nejdřív důvod a pak vztah; projdou se všechny, ne jen první shoda.
+- **Sloučení místo ztráty:** když nová informace mění jen část staré („32 GB RAM“ × „16 GB RAM a 8 GB
+  VRAM“), model vrátí `merged` – platné znění s nezměněnými částmi. Přijme se, jen když jsou všechny
+  jeho hodnoty ve zdrojích a nechybí v něm žádná hodnota, kterou přinesla až nová vzpomínka
+  (`grounded`); jinak platí nová vzpomínka tak, jak je.
+- **Přes scope:** projektová vzpomínka se porovná i s fakty ve scope `user` (enkodér tam občas uloží
+  údaj projektu); preferenci uživatele nahradí jen jiná preference, která nemluví o konkrétním
+  projektu (`ScopePolicy::comparable`). Údaj z odvedené práce a fakt o uživateli (nebo pravidlo
+  uživatele a údaj projektu) se porovnají jen při podobnosti ≥ 0,6 nebo se společnou hodnotou či
+  jménem (`same_subject`): noční záloha databáze projektu jinak zrušila „zálohy projektů na NAS“
+  a pravidlo o délce lekcí se slilo s nastavením renderu a skončilo v profilu. Sdělení uživatele
+  se to netýká, i když zazní ve složce projektu.
+- **Cizí znaky:** čínské a jiné znaky, které v rozhovoru nebyly, se z výstupu modelu vypustí
+  (`strip_foreign`).
+- **Dohnání:** vzpomínky zapsané bez porovnání (výpadek modelu, `memory remember`, import) mají
+  `provenance.compared` ≠ `true` a porovná je spánek (kap. 7), nejvýš 20 za noc.
+- **Salience „sdělení“:** oznámení uživatele o aspoň 4 slovech bez otázky a bez práce nástrojů se
+  taky posoudí („Zálohuju teď na NAS místo disku E:“ nemá žádné spouštěcí slovo).
+
 **Neautomatizuje se:** relace s nedůvěryhodným obsahem (`tainted` – web, e-mail…), veřejné persony
 (`policy_profile`), persony s `memory_scope = "none"` (paměť vůbec), eval (`without_memory`).
 Krátce žijící `golem -p` a TUI před koncem čekají na rozdělaný zápis (`flush`, max 120 / 60 s).
@@ -106,7 +131,8 @@ cue = poslední zpráva + cíl úlohy + aktivní soubory/entity + poslední chyb
    B_base = ln( Σ_j t_j^(−d) ),  d ≈ 0,5   (čas od každého přístupu)
 4. rerank top-20 cross-encoderem (bge-reranker-v2-m3) – NE v každém tahu: na CPU trvá sekundy;
    použije ho knowledge base / nástroj `memory search` (rozhodnutí F3)
-5. výběr top-k (3–7) s MMR diverzitou do rozpočtu 1,5K tokenů
+5. brána relevance, výběr top-k (0–7) s MMR diverzitou do rozpočtu 1,5K tokenů,
+   k nejlepším úsek původní epizody
 6. vložit na konec kontextu jako blok „Vzpomínky“ s id: [m:4821] …
 ```
 
@@ -118,6 +144,36 @@ zobrazuje bez bloku (`user_prompt_text`, desktop `userPromptText`).
 
 Rozpočet a k se řídí typem úlohy (debugging víc epizod, chat víc preferencí). Váhy `w1..w4`
 a `d` jsou parametry, které ladí RSI na paměťovém benchmarku.
+
+**Historie nahrazených (blok 7, `[memory] history`).** Nahrazená vzpomínka (`superseded`) se
+nevkládá, ale zůstává hledatelná: vlastní vektorový index nahrazených (`candidates_history`
+nejbližších s podobností ≥ `history_min_similarity` 0,5) a fulltext nad nimi (stará verze
+musí mít podobnost aspoň `min_similarity`; s nižšími prahy přiváděla historie hlavně šum). Shoda se starou verzí – typicky původní text chyby nebo stará
+hodnota, na kterou se uživatel ptá – přivede po řetězu `supersedes` k aktuální verzi (cesta
+`history`, podobnost = vyšší z obou). Aktuální verze, která něco nahradila, nese v bloku řádek
+„(dříve platilo, už neplatí: …)“ s obsahem poslední předchozí verze (nejvýš 180 znaků); od bloku 8
+i „ještě dřív: …“ s verzí z celého řetězu, která sedí na dotaz líp („jakou databázi měl sklad na
+začátku“). Náhrada
+tak neztratí ani chybu, ani její původní řešení. Archivace (forget) platí i pro nahrazenou verzi
+a odstraní ji z této historie.
+
+**Původní epizoda (blok 8).** Vzpomínka je výtah a ztrácí detaily (hodnoty, příkazy, verze). Ke každé
+se proto ukládá i epizoda, ze které vznikla. Slouží dvakrát: (1) dotaz hledá i v úsecích epizod
+(`candidates_episode`, cesta `episode`) a najde vzpomínku přes detail, který ve výtahu není; (2) k nejvýš
+`evidence_items` vybraným vzpomínkám se připojí nejpodobnější úsek (`evidence_min_similarity`), když ve
+vzpomínce už celý není: `| původní záznam 3. 11. 2026: „…“`. Když na dotaz sedí líp epizoda některé
+z nahrazených verzí (hledá se v celém řetězu `supersedes`), přidá se i ta. Hodnota, kterou mezitím něco nahradilo, je
+v úseku označená `[dříve]`, a úsek starší verze je uvozený „starší záznam, může být neplatný“.
+Rozpočet tokenů bloku platí i pro úseky.
+
+**Brána vložení (blok 8).** Dřív prošla každá fulltextová shoda a nejlepší z nich měla vždy skóre 1,0, i když
+s dotazem nesouvisela. Teď má každá vzpomínka **relevanci** = podobnost vektorů +
+`lexical_weight` × podíl slov dotazu, která obsahuje (vzácná slova váží víc). Oprava spojená
+s chybou příčinnou hranou dědí relevanci chyby × váhu hrany. Vloží se jen to, co
+(1) má relevanci aspoň `inject_min_relevance`, (2) není o víc než `inject_max_drop` horší než
+nejlepší (ta se počítá nejvýš jako 0,95, aby dotaz na dvě věci dostal obě) a (3) má aspoň `inject_strong_relevance`, nebo patří k `inject_k_min` nejlepším. Důležitost
+ani stáří rozhodují jen o pořadí, ne o vložení. Když neprojde nic, blok se nevloží.
+Bez embedding serveru rozhodují jen slova a platí samostatný nízký práh.
 
 ## 6. Zpětná vazba (učení paměti)
 
@@ -155,7 +211,8 @@ tématu 0,52–0,65); (3) shluk ≥ 3 → model (`prompts/memory/consolidate.md`
 `encode_profile`) → nejvýš 2 reflexe `kind = reflection` (tag = semantic/procedural/preference,
 jistota nejvýš 0,8) s hranami `derived_from`; reflexe z jediné vzpomínky, na sporném zdroji nebo
 skoro stejná jako jiná z téhož shluku (podobnost ≥ 0,75) se zahodí; zdroj se konsoliduje jen
-jednou; (4) rozpory → hrany `contradicts` a seznam v reportu (rozhodne uživatel); (5) rozklad:
+jednou; (4) rozpory → hrany `contradicts` a seznam v reportu (rozhodne uživatel); od bloku 8 navíc doplnění
+vektorů epizod a porovnání dosud neporovnaných vzpomínek se staršími (rozpor → náhrada); (5) rozklad:
 starší než `decay_min_age_days` 30, důležitost < 0,35, ACT-R aktivace (bez `retrieved`) < −7 →
 `archived`; nikdy připnuté, preference ani reflexe. Replay pro Trace2Skill zatím ne (F4/F5).
 
@@ -196,8 +253,8 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Nástroj `memory` | `search(query, scope, k)`, `remember(content, kind)`, `forget(id)` (potvrzení), `pin(id)` |
 | UI „Paměť“ | ✅ blok 4 (`apps/desktop/src/components/MemoryPanel.tsx`): metriky (aktivní podle druhu, podíl citovaných z vybavených za 7 dní, vazby, poslední konsolidace), časová osa nových vzpomínek po dnech, výpis s filtry (fulltext bez diakritiky, scope, druh, stav, připnuté) a stránkováním, detail (původ, důležitost/jistota/síla, entity, přístupy) s grafem sousedů (1 krok, vlastní SVG místo Sigma.js – bez nové závislosti; celý graf později), oprava (nová verze nahradí starou a převezme hrany), připnutí, archivace/obnovení, konsolidace teď i náhled; citace `[m:id]` v chatu otevřou detail. Trvalé mazání a export z UI zatím ne (export: `golem memory export`) |
 | API | ✅ WebSocket `memory` (`op`: overview, browse, show, pin, forget, restore, revise) a `memory_consolidate` (docs/13); ruční úpravy → event `memory.edited` |
-| Export/import | JSONL (uzly + hrany), kompatibilní mezi verzemi – ✅ `golem memory export [--all] [--scope] [-o]` / `import` (id se zachová, opakovaný import nic nezdvojí, vektory se neexportují a po importu se doplní) |
-| CLI | ✅ `golem memory [stats\|list\|search\|show\|forget\|pin [--off]\|consolidate [--dry-run]\|export\|import]` |
+| Export/import | JSONL (uzly + hrany + původní epizody), kompatibilní mezi verzemi – ✅ `golem memory export [--all] [--scope] [-o]` / `import` (id se zachová, opakovaný import nic nezdvojí, vektory se neexportují a po importu se doplní) |
+| CLI | ✅ `golem memory [stats\|list\|search\|show\|forget\|pin [--off]\|profile\|consolidate [--dry-run]\|export\|import\|bench]` |
 | Knowledge base | ✅ nástroj `kb` (search, read, list) a `golem kb [stats\|add <cesta\|url>… [--scope global\|project]\|list\|search\|show\|remove\|reembed]` (kap. 8) |
 
 ## 10. Metriky a cíle (paměťový benchmark `golem memory bench`)
@@ -229,3 +286,29 @@ Testovací scénáře: víceúrovňové relace s opakující se chybou, změna p
 5. ✅ UI paměti (blok 4), nástroj `memory` (✅ blok 2), ✅ export/import JSONL a `golem memory` (blok 3).
 6. ✅ Paměťový benchmark (`golem memory bench`, `eval/memory/timeline.toml`), ladění vah na dev,
    porovnání s „jen vektorový RAG“ – výsledek a otevřené body v [F3-blok6](../eval/reports/F3-blok6.md).
+7. ✅ Blok 7 ([F3-blok7](../eval/reports/F3-blok7.md)): rozšířená časová osa (143 epizod, 139 otázek),
+   historie nahrazených (kap. 5), profil uživatele (kap. 12), vícerelační úloha `memory/repeated-error`.
+8. ✅ Blok 8 ([F3-blok8](../eval/reports/F3-blok8.md)): původní epizody u vzpomínek (kap. 3 a 5), náhrady se
+   sloučením (kap. 4), brána relevance (kap. 5), nová neviděná osa `timeline-test`. Neviděný test:
+   NCM správně 88 %, vektorový RAG 95 % (rozdíl neprůkazný) – RAG neporáží.
+
+## 12. Profil uživatele („uživatelský model“, blok 7)
+
+Co GOLEM ví o uživateli napříč projekty (docs/05: Theory of mind, uživatelské profily). Není to
+nový zdroj pravdy, ale **pohled na paměť**: aktivní vzpomínky ve scope `user` (bez `working`
+a `episodic`), seřazené podle připnutí, důležitosti, preference a síly, nejvýš `profile_items`
+(15) do `profile_tokens` (600). Sestavuje se bez modelu (nic se nepřibásní) do oddílů „Jak chce
+pracovat a komunikovat“ (preference), „Fakta (počítač, prostředí, lidé)“ a „Postupy a ponaučení“,
+každá řádka s `[m:id]` – jde ověřit, opravit v UI i zapomenout.
+
+- **Kde:** `data/user-profile.md` (vedle databáze). Systémový prompt hlavního agenta ho přidá
+  jako oddíl `# Uživatel` (subagent, veřejná persona a persona s vlastní pamětí ne; eval ne).
+  Mění se jen po zápisu do paměti, takže stabilní prefix kvůli KV cache zůstává.
+- **Kdy se přepočítá:** po zápisu enkodéru, který vytvořil nebo nahradil vzpomínku; po
+  `remember`/`forget`/`pin` nástroje `memory`; po úpravě v UI; po konsolidaci; `golem memory
+  profile`; chybí-li soubor, při prvním vybavení v procesu.
+- **Výběr:** preference nejvýš 2/3 míst, zbytek fakta a postupy (bez kvóty zabraly preference vše).
+- **Měření:** varianta `ncm-p` paměťového benchmarku (NCM + profil v systémovém promptu): test
+  bloku 7 správně 90 % proti 86 % bez profilu, test bloku 8 naopak 86 % proti 88 % (obojí neprůkazné;
+  [F3-blok7](../eval/reports/F3-blok7.md), [F3-blok8](../eval/reports/F3-blok8.md)). Přínos profilu na
+  odpovědi tedy prokázaný není.
