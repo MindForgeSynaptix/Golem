@@ -1,8 +1,8 @@
 # GOLEM – vlastní lokální autonomní AI harness
 
-> *Golem: pražská legenda o umělé bytosti, kterou oživí slovo (šém). Náš golem ožívá promptem,
+> *Golem: pražská legenda o umělé bytosti, kterou oživí kulička (šém). Náš golem ožívá promptem,
 > pracuje sám, učí se z vlastní práce a nikdy nesmí odstranit vlastní pojistky.*
-> Pracovní název: přejmenování = jedno místo (`config/golem.toml` → `[app] name`) + prefix crate.
+> Pracovní název: Golem
 
 GOLEM je **rychlý, modulární, lokálně běžící agentní harness** postavený na Rust jádru,
 Python workerech pro AI/ML a C++/CUDA inferenčních enginech (llama.cpp, stable-diffusion.cpp,
