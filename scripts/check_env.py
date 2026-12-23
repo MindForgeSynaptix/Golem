@@ -127,7 +127,7 @@ def main() -> int:
         ver = " ".join((out.stdout + out.stderr).split())[:120]
         add("inference", "llama-server", OK, f"{server} | {ver or v}", "F0")
     else:
-        add("inference", "llama-server", FAIL, f"nenalezen: {server}", "F0")
+        add("inference", "llama-server", FAIL, f"nenalezen: {server} – python scripts/fetch_models.py main", "F0")
 
     backend = cfg.get("inference", {}).get("backend", "llama.cpp")
     add("inference", "zvolený backend", OK, f"{backend} ([inference] backend v config/golem.toml)", "F0")
@@ -145,7 +145,7 @@ def main() -> int:
             if len(parts) != total_parts:
                 add("model", "části modelu", FAIL, f"nalezeno {len(parts)} z {total_parts}", "F0")
     else:
-        add("model", "Qwen4 hlavní model", FAIL, f"nenalezen: {model}", "F0")
+        add("model", "Qwen4 hlavní model", FAIL, f"nenalezen: {model} – python scripts/fetch_models.py main", "F0")
     mp = resolve(m.get("mmproj", ""))
     add("model", "mmproj (vision)", OK if m.get("mmproj") and mp.exists() else WARN,
         f"{mp.stat().st_size / 1024**3:.2f} GB" if m.get("mmproj") and mp.exists() else "chybí – bez vidění", "F0")

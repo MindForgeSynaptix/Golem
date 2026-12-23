@@ -8,7 +8,7 @@
 | Node 24 + npm | ✅ | UI |
 | git, ffmpeg | ✅ | verze, média |
 | NVIDIA driver 621.47, RTX 4060 8 GB | ✅ | CUDA inference |
-| llama.cpp b13141 (CUDA 12.4) v `ProjectHermes/LocalAI/llamacpp` | ✅ | Qwen4 |
+| llama.cpp b13141 (CUDA 12.4) v `model/bin/llamacpp` | ✅ | Qwen4 |
 | Rust (rustup, cargo) | ✅ 1.100.1 (14. 12. 2026) | jádro – **F1** |
 | MSVC Build Tools 2022 (C++) | ✅ | Rust na Windows, Tauri |
 | pnpm | ❌ | UI – F2 |
@@ -25,7 +25,7 @@ python scripts\smoke_test.py             # v druhém okně
 python scripts\smoke_test.py --bench     # + měření prefill/generování
 ```
 
-`start_llm.py` čte `config/golem.toml` → `[llm.main]`, používá llama.cpp z `ProjectHermes/LocalAI/llamacpp`
+`start_llm.py` čte `config/golem.toml` → `[llm.main]`, používá llama.cpp z `model/bin/llamacpp`
 (cesta v configu) a model z `model/`. Port 7701 nekoliduje s Hermes Local AI (8080–8083).
 Neběží-li současně Hermes s načteným modelem (16 GB RAM nestačí na dva velké modely).
 
@@ -63,15 +63,18 @@ Je to nepovinná samostatná aplikace (AGPL-3.0). Trenažér GOLEMa ji nepotřeb
 
 ## 1c. Na jiném počítači (po `git clone`)
 
-V repozitáři nejsou velké a cizí soubory. Doplň je a cesty uprav v `config/golem.toml`
-(relativní ke kořeni repozitáře, u `[llm.strata] data_dir` i `~/…`):
+Potřebuješ Windows 11, Rust, Build Tools (kap. 2), Python 3.11+ a kartu NVIDIA s 8 GB. V repozitáři nejsou
+velké soubory. Stáhne je skript z oficiálních zdrojů a ověří otisky, nic v configu se měnit nemusí:
 
-| Co | Kam / nastavení | Bez toho |
+```powershell
+python scripts\fetch_models.py main memory
+```
+
+| Co | Kam | Bez toho |
 |---|---|---|
-| llama.cpp (Windows CUDA, build 13141+) | `[paths] llamacpp_dir` – výchozí `../ProjectHermes/…` je složka autora | nespustí se model |
-| hlavní model a mmproj (GGUF) | `model/` podle `[llm.main]` | nespustí se model |
-| embedding model (GGUF) | `model/embed/` podle `[llm.embed]` | paměť a knowledge base hledají jen fulltextem |
-| sdílené skilly, skener modelů | `[skills] external_dirs`, `[paths] security_scanner` | volitelné |
+| llama.cpp (Windows, CUDA 12.4), hlavní model a mmproj: skupina `main`, 29 GB | `model/bin/llamacpp`, `model/Q2`, `model/` | nespustí se model |
+| embedding a reranker: skupina `memory`, 1 GB | `model/embed`, `model/rerank` | paměť a knowledge base hledají jen fulltextem |
+| další složky se skilly | `[skills] external_dirs` | volitelné |
 | obrázky, hlas, hudba, PDF | kap. 6 | příslušné nástroje jsou vypnuté |
 
 `python scripts\check_env.py` vypíše, co chybí.
@@ -89,7 +92,7 @@ Po instalaci nové okno terminálu:
 
 ```powershell
 rustup default stable
-rustup component add clippy rustfmt rust-analyzer
+rustup component add clippy rustfmt rust-analyzer rust-src
 cargo install cargo-nextest cargo-deny just
 cargo check --workspace
 ```
@@ -152,7 +155,7 @@ cargo build --release                        # vedle golem.exe vznikne i golem-d
 Video potřebuje ffmpeg v PATH (`winget install --id Gyan.FFmpeg -e`), 3D modely nainstalovaný Blender.
 Co chybí, to se v aplikaci vypne a panel Konektory napíše proč.
 
-Každý nový GGUF: `python ..\ProjectHermes\LocalAI\model_security_scanner.py <soubor>`.
+GGUF odjinud než ze seznamu ber jen z oficiálního repozitáře a ověř SHA-256.
 
 ## 7. Struktura `data/` (vytvoří se při prvním startu, necommitovat)
 

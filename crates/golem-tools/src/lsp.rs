@@ -240,6 +240,10 @@ struct ServerState {
     progress: HashSet<String>,
     /// `experimental/serverStatus` (rust-analyzer): `Some(true)` = hotovo.
     quiescent: Option<bool>,
+    /// Kdy se `quiescent` naposledy změnilo; server ho při načítání projektu přepíná.
+    quiescent_at: Option<Instant>,
+    /// Potíž, kterou server sám hlásí (`health` jiné než `ok`): výsledky pak nejsou úplné.
+    trouble: Option<String>,
     last_event: Option<Instant>,
     exited: bool,
 }
@@ -531,7 +535,11 @@ impl LspClient {
                     return false;
                 }
                 match s.quiescent {
-                    Some(q) => q,
+                    Some(q) => {
+                        q && s
+                            .quiescent_at
+                            .is_none_or(|t| t.elapsed() > Duration::from_millis(500))
+                    }
                     None => {
                         let since = s.last_event.unwrap_or(self.started).elapsed();
                         s.progress.is_empty() && since > Duration::from_millis(700)
@@ -582,6 +590,10 @@ impl LspClient {
             Some(_) => {}
         }
         Ok(uri)
+    }
+
+    fn trouble(&self) -> Option<String> {
+        self.state.lock().ok().and_then(|s| s.trouble.clone())
     }
 
     fn publish_seq(&self) -> u64 {
@@ -744,7 +756,22 @@ fn handle_message(
                     }
                 }
                 "experimental/serverStatus" => {
-                    s.quiescent = msg["params"]["quiescent"].as_bool();
+                    let q = msg["params"]["quiescent"].as_bool();
+                    if s.quiescent != q {
+                        s.quiescent = q;
+                        s.quiescent_at = Some(Instant::now());
+                    }
+                    s.trouble = match msg["params"]["health"].as_str() {
+                        Some("ok") | None => None,
+                        Some(h) => Some(
+                            msg["params"]["message"]
+                                .as_str()
+                                .unwrap_or(h)
+                                .chars()
+                                .take(600)
+                                .collect(),
+                        ),
+                    };
                 }
                 _ => {}
             }
@@ -1243,7 +1270,14 @@ impl Tool for LspTool {
                     )
                 });
                 if shown.is_empty() {
-                    format!("{rel}: bez chyb a varování ({}).", client.server.name)
+                    match client.trouble() {
+                        None => format!("{rel}: bez chyb a varování ({}).", client.server.name),
+                        Some(t) => format!(
+                            "{rel}: {} nic nenašel, ale projekt nenačetl celý, takže chyby mohl \
+                             přehlédnout. Ověř to překladem. Hlásí: {t}",
+                            client.server.name
+                        ),
+                    }
                 } else {
                     let errors = shown
                         .iter()

@@ -53,7 +53,7 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
     m = cfg["llm"]["main"]
     server = resolve(cfg["paths"]["llamacpp_dir"]) / exe("llama-server")
     if not server.exists():
-        sys.exit(f"[CHYBA] llama-server nenalezen: {server}  (uprav [paths] llamacpp_dir v config/golem.toml)")
+        sys.exit(f"[CHYBA] llama-server nenalezen: {server}  (stáhni: python scripts/fetch_models.py main, nebo uprav [paths] llamacpp_dir)")
     model = resolve(m["model"])
     if not model.exists():
         sys.exit(f"[CHYBA] model nenalezen: {model}")

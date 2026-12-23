@@ -17,6 +17,7 @@ GOLEM běží. Co je hotové a co ne, vede [roadmapa](docs/14_ROADMAPA.md); ke k
 ## Rychlý start
 
 ```powershell
+python scripts\fetch_models.py main memory    # jazykový model a llama.cpp, asi 30 GB
 python scripts\check_env.py                  # kontrola nástrojů, GPU, modelu a llama.cpp
 cargo build --release                        # golem, golem-daemon a pomocné programy
 target\release\golem-daemon.exe              # spustí a hlídá model

@@ -1,6 +1,63 @@
 # Soubory ke stažení (`python scripts/fetch_models.py [skupina]`): zdroj, velikost a SHA-256 jsou pevné,
 # při neshodě se soubor zahodí. Cíl je relativní ke kořeni GOLEMu; složka `model/` není v gitu.
 
+[main]
+about = "jazykový model a llama.cpp (NVIDIA, CUDA 12.4) – bez nich GOLEM neběží, asi 29 GB"
+
+[[main.file]]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b13141/llama-b13141-bin-win-cuda-12.4-x64.zip"
+size = 377355324
+sha256 = "d86be9e222ca81682d3a0f7b82263ed04a65d60cba4e4e46ecb647c87549db03"
+path = "model/bin/llamacpp"
+unzip = true
+license = "MIT"
+
+[[main.file]]
+url = "https://github.com/ggml-org/llama.cpp/releases/download/b13141/cudart-llama-bin-win-cuda-12.4-x64.zip"
+size = 391443627
+sha256 = "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+path = "model/bin/llamacpp"
+unzip = true
+license = "NVIDIA CUDA EULA (knihovny runtime)"
+
+[[main.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+size = 16161538144
+sha256 = "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406"
+path = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+license = "Apache-2.0"
+
+[[main.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
+size = 11520258240
+sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+path = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
+license = "Apache-2.0"
+
+[[main.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf"
+size = 899283200
+sha256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+path = "model/mmproj-F16.gguf"
+license = "Apache-2.0"
+
+[memory]
+about = "hledání v paměti a dokumentech podle významu, 1 GB"
+
+[[memory.file]]
+url = "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf"
+size = 639150592
+sha256 = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+path = "model/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
+license = "Apache-2.0"
+
+[[memory.file]]
+url = "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/3093af03b1a635e67b084b1d8c03c5f5e020fd05/bge-reranker-v2-m3-Q4_K_M.gguf"
+size = 438376864
+sha256 = "e186a244ed455b4ab66ec64339ce7427a6ae13f5c0b5e544de96e50f0f8b3673"
+path = "model/rerank/bge-reranker-v2-m3-Q4_K_M.gguf"
+license = "Apache-2.0"
+
 [image]
 about = "generování a úpravy obrázků (docs/10 kap. 3)"
 

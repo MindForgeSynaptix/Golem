@@ -1,6 +1,6 @@
 # GOLEM – hlavní konfigurace
-# Cesty jsou relativní ke kořeni repozitáře; `../ProjectHermes` je složka autora vedle repozitáře
-# a na GitHubu není – na jiném PC nastav v [paths] vlastní umístění (docs/15 kap. 1c).
+# Cesty jsou relativní ke kořeni repozitáře. Modely a programy ve složce `model/` nejsou v gitu,
+# stáhne je `python scripts/fetch_models.py main memory` (docs/15 kap. 1c).
 # Čte: scripts/start_llm.py, scripts/check_env.py, scripts/smoke_test.py (už teď)
 #      golem-daemon (od F1). Priority přepisů: viz docs/13_DATA_A_API.md kap. 6.
 
@@ -10,9 +10,8 @@ language = "cs"            # jazyk UI, hlasu a výchozích odpovědí
 data_dir = "data"
 
 [paths]
-llamacpp_dir  = "../ProjectHermes/LocalAI/llamacpp"          # b13141+, CUDA 12.4
+llamacpp_dir  = "model/bin/llamacpp"          # b13141+, CUDA 12.4
 models_dir    = "model"
-security_scanner = "../ProjectHermes/LocalAI/model_security_scanner.py"
 
 [server]
 host = "127.0.0.1"
@@ -379,7 +378,7 @@ max_files = 2000              # nejvýš tolik souborů z jedné složky
 
 [skills]
 dirs = ["skills"]
-external_dirs = ["../ProjectHermes/shared_skills"]
+external_dirs = ["../ProjectHermes/shared_skills"]   # další složky se skilly; chybějící se přeskočí
 generated_dir = "data/skills-generated"
 auto_approve_generated = false
 

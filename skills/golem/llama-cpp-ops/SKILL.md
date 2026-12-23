@@ -26,6 +26,6 @@ zapnuto `{"enable_thinking": true, "reasoning_effort": "high"}`. Samotné `reaso
 
 ## Chyby
 - `unknown pre-tokenizer type: 'qwen4'` → starý llama.cpp; aktualizace přes
-  `ProjectHermes/LocalAI/novy_model.py` (nebo ruční výměna složky `llamacpp`).
+  `golem update` (stáhne nový build vedle), pak změna `[paths] llamacpp_dir`.
 - Pomalé první požadavky po startu = studená page cache (mmap); druhý běh je rychlejší.
-- Nový GGUF vždy proskenuj `model_security_scanner.py`.
+- Nový GGUF jen z oficiálního repozitáře a s ověřeným SHA-256.

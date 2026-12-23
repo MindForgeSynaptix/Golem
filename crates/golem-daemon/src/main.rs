@@ -169,7 +169,7 @@ async fn run() -> anyhow::Result<()> {
         let c = llama::build(&cfg, &root, &overrides, Some(&help)).map_err(anyhow::Error::msg)?;
         if !c.program.exists() {
             anyhow::bail!(
-                "llama-server nenalezen: {} (uprav [paths] llamacpp_dir)",
+                "llama-server nenalezen: {} (stáhni: python scripts/fetch_models.py main, nebo uprav [paths] llamacpp_dir)",
                 c.program.display()
             );
         }
