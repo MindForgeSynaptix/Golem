@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -265,6 +265,9 @@ pub struct LspClient {
     stderr_tail: Arc<std::sync::Mutex<Vec<String>>>,
     _child: std::sync::Mutex<Box<dyn process_wrap::tokio::ChildWrapper>>,
     started: Instant,
+    /// Projekt je načtený. rust-analyzer se umí ohlásit jako hotový dřív, než projekt načte,
+    /// a do té doby by u každého souboru hlásil „bez chyb“.
+    loaded: AtomicBool,
 }
 
 fn write_frame(v: &Value) -> Vec<u8> {
@@ -287,6 +290,8 @@ impl LspClient {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
+        #[cfg(test)]
+        cmd.env("RA_LOG", "rust_analyzer=info,project_model=info");
         let mut wrap = process_wrap::tokio::CommandWrap::from(cmd);
         #[cfg(windows)]
         {
@@ -387,6 +392,9 @@ impl LspClient {
             stderr_tail,
             _child: std::sync::Mutex::new(child),
             started: Instant::now(),
+            loaded: AtomicBool::new(
+                server.name != "rust-analyzer" || !root.join("Cargo.toml").is_file(),
+            ),
         });
         let root_uri = path_to_uri(root);
         let name = root
@@ -525,6 +533,8 @@ impl LspClient {
     /// `$/progress` aspoň 700 ms). Vrací `false` při vypršení času.
     async fn wait_ready(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
+        let mut empty_since: Option<Instant> = None;
+        let mut reloaded = false;
         loop {
             let ready = {
                 let s = match self.state.lock() {
@@ -547,7 +557,25 @@ impl LspClient {
                 }
             };
             if ready {
-                return true;
+                if self.loaded.load(Ordering::Relaxed)
+                    || self.trouble().is_some()
+                    || self.has_workspace().await
+                {
+                    self.loaded.store(true, Ordering::Relaxed);
+                    return true;
+                }
+                // hotový, ale bez projektu: chvíli počkat, pak si o načtení jednou říct
+                let since = *empty_since.get_or_insert_with(Instant::now);
+                if !reloaded && since.elapsed() > Duration::from_secs(3) {
+                    reloaded = true;
+                    let _ = self
+                        .request(
+                            "rust-analyzer/reloadWorkspace",
+                            Value::Null,
+                            Duration::from_secs(10),
+                        )
+                        .await;
+                }
             }
             if Instant::now() >= deadline {
                 return false;
@@ -590,6 +618,19 @@ impl LspClient {
             Some(_) => {}
         }
         Ok(uri)
+    }
+
+    /// Má rust-analyzer načtený nějaký projekt? Když neodpoví, bere se, že ano.
+    async fn has_workspace(&self) -> bool {
+        self.request(
+            "rust-analyzer/analyzerStatus",
+            json!({}),
+            Duration::from_secs(5),
+        )
+        .await
+        .ok()
+        .and_then(|v| v.as_str().map(|t| !t.starts_with("No workspaces")))
+        .unwrap_or(true)
     }
 
     fn trouble(&self) -> Option<String> {
@@ -1577,23 +1618,18 @@ mod tests {
         let out = tool("lsp_diagnostics")
             .run(json!({"path": "src/main.rs"}), &mut ctx)
             .await
-            .unwrap()
-            .as_text();
+            .map(|o| o.as_text())
+            .unwrap_or_else(|e| e.to_string());
         if !out.contains("src/main.rs:6:") {
-            let path = dir.join("src/main.rs");
-            let client = hub.client_for(&path).await.unwrap();
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            let again = client.diagnostics(&path, Duration::from_secs(10)).await;
-            let status = client
-                .request(
-                    "rust-analyzer/analyzerStatus",
-                    json!({}),
-                    Duration::from_secs(10),
-                )
-                .await;
+            let client = hub.client_for(&dir.join("src/main.rs")).await.unwrap();
+            let (quiescent, progress) = {
+                let s = client.state.lock().unwrap();
+                (s.quiescent, s.progress.clone())
+            };
             panic!(
-                "{out}\nza 5 s: {again:?}\nstav: {status:?}\nstderr: {:?}",
-                client.stderr_tail.lock().unwrap()
+                "{out}\nquiescent {quiescent:?}, běží {progress:?}, potíž {:?}\n{}",
+                client.trouble(),
+                client.stderr_tail.lock().unwrap().join("\n")
             );
         }
         assert!(out.contains("chyba"), "{out}");
