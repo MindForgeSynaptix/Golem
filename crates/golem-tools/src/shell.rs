@@ -426,7 +426,13 @@ mod tests {
             .arg("python")
             .output()
             .unwrap();
-        if !String::from_utf8_lossy(&which.stdout).contains("WindowsApps") {
+        // spustí se první nalezený; alias až na dalším místě nic nedokazuje
+        let first = String::from_utf8_lossy(&which.stdout);
+        if !first
+            .lines()
+            .next()
+            .is_some_and(|l| l.contains("WindowsApps"))
+        {
             eprintln!("přeskočeno: python není alias z WindowsApps");
             return;
         }
