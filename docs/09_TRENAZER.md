@@ -169,7 +169,7 @@ REAP, vzdálený worker a Qwen4 na cloudu (potřebuje pronajatou GPU a účet).
 ## 10. Implementační kroky (F7), původní plán
 
 0. (Rychlá cesta, volitelně) vyzkoušet trénink v Unsloth Desktop/Studio ručně – UI, presety a
-   časy pro tento notebook poslouží jako reference pro náš Studio UI a VRAM estimátor.
+   časy pro testovací notebook poslouží jako reference pro náš Studio UI a VRAM estimátor.
 1. Job spec schéma + Rust orchestrátor + fronta + registry.
 2. Python worker: SFT/QLoRA malého modelu lokálně end-to-end (dataset → trénink → GGUF → llama-server `--lora`).
 3. UI Studio (průvodce, živé grafy, porovnání běhů).

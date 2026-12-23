@@ -1,117 +1,214 @@
-# GOLEM – vlastní lokální autonomní AI harness
+<div align="center">
 
-> *Golem: pražská legenda o umělé bytosti, kterou oživí kulička (šém). Náš golem ožívá promptem,
-> pracuje sám, učí se z vlastní práce a nikdy nesmí odstranit vlastní pojistky.*
-> Pracovní název: Golem
+<img src="apps/desktop/src/assets/golem.webp" alt="Logo GOLEM" width="220">
 
-GOLEM je **rychlý, modulární, lokálně běžící agentní harness** postavený na Rust jádru
-a C++/CUDA enginech (llama.cpp, stable-diffusion.cpp, audio.cpp, sherpa-onnx); Python je jen v trenažéru. Základní model je **Qwen4-35B-A3B UD-Q2_K_XL + vision projektor**
-ze složky `model/`. Umí vše, co dnešní špičkové harnessy (Claude Code, Codex, OpenCode,
-Hermes Agent) – a navíc **NCM paměť, Ctx2Skill/Trace2Skill, řízené RSI a manuální
-i autonomní Trenažér modelů**.
+# GOLEM
 
-GOLEM běží. Co je hotové a co ne, vede [roadmapa](docs/14_ROADMAPA.md); ke každé části je měření v `eval/reports/`.
+**Autonomní AI agent, který běží celý na vašem počítači.**
+
+[![CI](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml/badge.svg)](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
+![Platforma](https://img.shields.io/badge/platforma-Windows%2011-0078D6.svg)
+![Rust](https://img.shields.io/badge/jádro-Rust-DEA584.svg)
+
+[Funkce](#funkce) · [Instalace](#instalace) · [Použití](#použití) · [Výkon](#výkon) · [Stav projektu](#stav-projektu) · [Dokumentace](#dokumentace)
+
+</div>
 
 ---
 
-## Rychlý start
+GOLEM je agent pro programování, práci s dokumenty a tvorbu médií. Jazykový model i všechny ostatní modely běží
+lokálně, bez cloudu a bez poplatků za tokeny. Je navržený pro běžný herní notebook s 8 GB grafické paměti.
+
+Jádro je napsané v Rustu a modely spouští [llama.cpp](https://github.com/ggml-org/llama.cpp). Výchozím modelem je
+Qwen4-35B-A3B. Rozhraní i výchozí jazyk odpovědí jsou české.
+
+## Funkce
+
+| Oblast | Co GOLEM umí |
+|---|---|
+| **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
+| **Rozhraní** | Desktopová aplikace, terminál, Telegram, API kompatibilní s OpenAI a protokol MCP. |
+| **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. |
+| **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
+| **Obraz, zvuk a video** | Generování a úpravy obrázků, čtení obrázků, hudba, zvukové efekty, skládání videa s titulky a komentářem. |
+| **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží jen na procesoru. |
+| **Ovládání počítače** | Práce v oknech aplikací pro Windows. Každý krok schvaluje uživatel. |
+| **Učení dovedností** | Z dokumentace vytvoří dovednost a před schválením změří její přínos. |
+| **Sebezlepšování** | Navrhuje změny vlastních pokynů a nastavení. Do schválení se dostane jen změna s prokázaným přínosem. |
+| **Trenažér** | Dotrénuje malý specializovaný model, od přípravy dat po export do GGUF. |
+
+## Požadavky
+
+| | Minimum | Testováno |
+|---|---|---|
+| Systém | Windows 11 | Windows 11 Pro |
+| Grafika | NVIDIA, 8 GB VRAM | GeForce RTX 4060 Laptop, 8 GB |
+| Paměť | 16 GB RAM, doporučeno 32 GB | 32 GB DDR5 |
+| Procesor | x86-64 | Intel Core i5-12450H |
+| Místo na disku | 30 GB pro základní modely | plus 24 GB pro obrázky, zvuk a hlas |
+
+K sestavení jsou potřeba [Rust](https://rustup.rs), Visual Studio Build Tools (C++), Python 3.11 nebo novější
+a pro desktopovou aplikaci Node.js 22 nebo novější.
+
+## Instalace
 
 ```powershell
-python scripts\fetch_models.py main memory    # jazykový model a llama.cpp, asi 30 GB
-python scripts\check_env.py                  # kontrola nástrojů, GPU, modelu a llama.cpp
-cargo build --release                        # golem, golem-daemon a pomocné programy
-target\release\golem-daemon.exe              # spustí a hlídá model
-target\release\golem.exe                     # agent v terminálu; -p "úloha" jednorázově
+git clone https://github.com/MindForgeSynaptix/Golem.git
+cd Golem
+python scripts\fetch_models.py main memory   # llama.cpp a základní modely, asi 30 GB
+python scripts\check_env.py                  # kontrola, že nic nechybí
+cargo build --release
 ```
 
-Okno aplikace: `cd apps\desktop`, `npm install`, `npx tauri build --no-bundle`, pak
-`src-tauri\target\release\golem-desktop.exe`. Modely na obrázky, hlas a hudbu stáhne `scripts\fetch_models.py`.
-Celý postup: [docs/15_INSTALACE.md](docs/15_INSTALACE.md).
+Skript stahuje z oficiálních zdrojů a u každého souboru ověří SHA-256. Cesty se nastavovat nemusí, všechny jsou
+relativní ke složce projektu.
 
-## Co umí
+<details>
+<summary><b>Desktopová aplikace</b></summary>
 
-| Oblast | Stav |
+```powershell
+cd apps\desktop
+npm install
+npx tauri build --no-bundle
+src-tauri\target\release\golem-desktop.exe
+```
+
+</details>
+
+<details>
+<summary><b>Obrázky, hudba, hlas a PDF</b></summary>
+
+```powershell
+python scripts\fetch_models.py image    # obrázky, asi 14 GB
+python scripts\fetch_models.py audio    # hudba a efekty, asi 9 GB
+python scripts\fetch_models.py voice    # hlas, asi 0,7 GB
+python scripts\fetch_models.py docs     # čtení PDF, 4 MB
+python scripts\build_voice.py           # sestaví hlasový modul
+```
+
+Video navíc potřebuje [ffmpeg](https://ffmpeg.org) v `PATH`. Funkce, které něco postrádají, se samy vypnou.
+
+</details>
+
+Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
+
+## Použití
+
+Nejdřív spusťte démona, který načte a hlídá model:
+
+```powershell
+target\release\golem-daemon.exe
+```
+
+Potom v jiném okně:
+
+```powershell
+golem                                         # agent v terminálu, v aktuální složce
+golem -p "Najdi a oprav padající test"        # jedna úloha bez interaktivního rozhraní
+golem image "mountain lake at dawn"           # obrázek podle popisu, anglicky vychází lépe
+golem kb add D:\dokumenty                     # dokumenty pro agenta
+golem skill learn --help                      # učení dovednosti z dokumentace
+golem status                                  # stav démona, modelů a grafiky
+```
+
+Program `golem.exe` je po sestavení v `target\release`. Všechny příkazy vypíše `golem --help`. Nastavení je
+v souboru [`config/golem.toml`](config/golem.toml).
+
+## Výkon
+
+Měřeno na notebooku s GeForce RTX 4060 Laptop (8 GB VRAM), Intel Core i5-12450H a 32 GB RAM. Výsledky na jiném
+hardwaru se budou lišit.
+
+| Úloha | Výsledek | Podrobnosti |
+|---|---|---|
+| Generování textu, Qwen4-35B-A3B | 25–26 tokenů/s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
+| Čtení dlouhého zadání, 25 000 tokenů | 894 tokenů/s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
+| První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
+| Obrázek 1024 × 1024, FLUX.2 klein | 10–12 s | [obrázky](eval/reports/F4-obrazky.md) |
+| Píseň dlouhá 60 s, s textem | 24 s | [zvuk](eval/reports/F4-zvuk.md) |
+| Hlasová odpověď, od konce řeči po první zvuk | 3,8–5,5 s | [hlas](eval/reports/F4-hlas.md) |
+
+Kvalita na vlastních testovacích sadách:
+
+| Oblast | Výsledek | Podrobnosti |
+|---|---|---|
+| Programování a práce agenta | 26 z 35 úloh, Hermes Agent se stejným modelem 25 z 35 | [srovnání](eval/reports/F2-akceptace.md) |
+| Naučené dovednosti | o 23 až 87 procentních bodů víc správných řešení | [dovednosti](eval/reports/F5-dovednosti.md) |
+| Dotrénovaný třídič požadavků | přesnost z 21 % na 89 % | [trenažér](eval/reports/F7-trenazer.md) |
+
+Rychlost nejvíc ovlivňuje volná operační paměť. Na stejném notebooku s 16 GB RAM, z nichž zbýval volný asi 1 GB,
+kleslo generování na 7–11 tokenů/s ([základní měření](eval/reports/F0-baseline.md)).
+
+## Stav projektu
+
+GOLEM je funkční a ve vývoji. Známá omezení:
+
+- Podporovaný je jen Windows 11 s grafikou NVIDIA.
+- Hlasová odezva nedosahuje cíle 1,5 s.
+- Dlouhodobá paměť zatím neodpovídá přesněji než prosté vektorové vyhledávání. Do kontextu ale vkládá méně textu
+  a méně zastaralých údajů ([měření](eval/reports/F3-blok8.md)).
+- Sebezlepšování má ověřený mechanismus, dlouhodobý přínos zatím doložený není
+  ([měření](eval/reports/F6-sebezlepsovani.md)).
+- Dotrénovaný třídič požadavků ještě není zapojený do agenta.
+
+Co je hotové a co se chystá, popisuje [roadmapa](docs/14_ROADMAPA.md).
+
+## Architektura
+
+```
+ Desktop · Terminál · Telegram · API
+                 │
+          golem-daemon ─────── pravidla, schvalování, audit
+                 │
+   ┌─────────────┼──────────────┬───────────────┐
+ agent        paměť          nástroje     správa grafiky
+ subagenti    dokumenty      sandbox      střídání modelů
+                 │
+   llama.cpp · stable-diffusion.cpp · audio.cpp · sherpa-onnx
+```
+
+Každý model běží ve vlastním procesu, takže jeho pád neshodí agenta. Na grafiku s 8 GB se všechny modely najednou
+nevejdou, proto je GOLEM podle potřeby střídá a rozpracovaný kontext ukládá na disk. Podrobnosti jsou
+v [popisu architektury](docs/01_ARCHITEKTURA.md).
+
+| Složka | Obsah |
 |---|---|
-| Agent | terminál, okno, Telegram, OpenAI API; subagenti, týmy, plánované úlohy, prohlížeč, LSP, návrat změn |
-| Bezpečnost | pravidla, schvalování, sandbox, audit s hash řetězem; agent nemůže změnit vlastní pojistky |
-| Paměť a dokumenty | vzpomínky s původem, konsolidace, knowledge base s citacemi. Prostý vektorový RAG paměť [neporáží](eval/reports/F3-blok8.md) |
-| Obrázky, zvuk, video | generování a úpravy obrázků, hudba, efekty, titulky a střih, čtení obrázků a dokumentů |
-| Hlas | hovor česky i anglicky; odezva 3,8–5,5 s, [cíl 1,5 s nesplněný](eval/reports/F4-hlas.md) |
-| Ovládání počítače | okna Windows přes jejich prvky, se schválením |
-| Učení dovedností | z dokumentace i z vlastní práce, přínos se měří před schválením |
-| Sebezlepšování | zkouší změny vlastních pokynů a nastavení; nasazuje je člověk |
-| Trenažér | malý specialista od dat po GGUF; [třídič požadavků 21 → 89 %](eval/reports/F7-trenazer.md) |
+| `crates/` | jádro v Rustu |
+| `apps/desktop/` | desktopová aplikace (Tauri 2, React 19) |
+| `python/` | trénování modelů |
+| `config/`, `prompts/`, `schemas/` | nastavení, systémové pokyny a datové formáty |
+| `skills/` | dovednosti agenta |
+| `eval/` | testovací úlohy a zprávy z měření |
+| `scripts/`, `tools/` | instalace, kontroly a pomocné programy |
+| `docs/` | návrh a dokumentace |
 
----
+Složky `model/` (modely) a `data/` (databáze, relace, záznamy) vzniknou až na vašem počítači a do gitu nepatří.
 
-## Mapa dokumentace
+## Dokumentace
 
-| # | Dokument | O čem |
-|---|---|---|
-| 00 | [Vize a principy](docs/00_VIZE_A_PRINCIPY.md) | Cíle, nefunkční požadavky, 12 principů návrhu |
-| 01 | [Architektura](docs/01_ARCHITEKTURA.md) | **Vylepšená struktura** z poznámky „Moderní AI program STRUKTURA“, vrstvy, procesy, toky |
-| 02 | [Technologický stack](docs/02_TECH_STACK.md) | Jazyky, knihovny, verze, proč právě ty |
-| 03 | [Model a inference](docs/03_MODEL_A_INFERENCE.md) | Qwen4 na RTX 4060 8 GB, llama-server, rychlost, router modelů |
-| 04 | [Agentní runtime](docs/04_AGENT_RUNTIME.md) | Agentní smyčka, nástroje, subagenti, hooky, kontext, projekty, coding |
-| 05 | [Matice funkcí](docs/05_FUNKCE_MATICE.md) | Všech ~230 funkcí ze `Seznam funkcí.txt` → modul + fáze |
-| 06 | [NCM paměť](docs/06_NCM_PAMET.md) | Neuromorfní kognitivní paměť: model dat, kódování, vybavování, konsolidace |
-| 07 | [RSI](docs/07_RSI.md) | Řízené rekurzivní sebezlepšování s ověřitelným signálem |
-| 08 | [Skilly, Ctx2Skill, Trace2Skill](docs/08_SKILLY_CTX2SKILL.md) | Skill systém a automatická tvorba dovedností |
-| 09 | [Trenažér](docs/09_TRENAZER.md) | Manuální + autonomní trénink, fine-tuning, export do GGUF |
-| 10 | [Multimodalita](docs/10_MULTIMODALITA.md) | Hlas, vidění, obrázky, zvuky, hudba, video, computer use |
-| 11 | [Bezpečnost](docs/11_BEZPECNOST.md) | Oprávnění, sandbox, policy, audit, nezměnitelné jádro |
-| 12 | [UI/UX](docs/12_UI_UX.md) | Desktop (Tauri), TUI, CLI, web, Telegram, hlasové rozhraní |
-| 13 | [Data a API](docs/13_DATA_A_API.md) | Úložiště, eventy, protokoly, formáty souborů |
-| 14 | [Roadmapa](docs/14_ROADMAPA.md) | Fáze 0–8, výstupy a akceptační kritéria |
-| 15 | [Instalace](docs/15_INSTALACE.md) | Krok za krokem pro tento notebook |
-| 16 | [Eval a benchmarky](docs/16_EVAL_A_BENCHMARKY.md) | golem-bench – signál pro RSI, skilly i trenažér |
-| 17 | [Strata a Unsloth](docs/17_STRATA_A_UNSLOTH.md) | Co přebíráme: rychlý engine Strata, trénink Unsloth, nápady ze Unsloth Studia |
-| ADR | [Rozhodnutí](docs/ADR.md) | Architektonická rozhodnutí s alternativami |
-| ZDR | [Zdroje](docs/ZDROJE.md) | Odkazy na projekty, papery a dokumentaci |
+| Téma | Dokumenty |
+|---|---|
+| Začínáme | [Instalace](docs/15_INSTALACE.md) · [Roadmapa](docs/14_ROADMAPA.md) · [Přehled funkcí](docs/05_FUNKCE_MATICE.md) |
+| Návrh | [Vize a principy](docs/00_VIZE_A_PRINCIPY.md) · [Architektura](docs/01_ARCHITEKTURA.md) · [Technologie](docs/02_TECH_STACK.md) · [Rozhodnutí](docs/ADR.md) |
+| Agent | [Běh agenta](docs/04_AGENT_RUNTIME.md) · [Bezpečnost](docs/11_BEZPECNOST.md) · [Rozhraní](docs/12_UI_UX.md) · [Data a API](docs/13_DATA_A_API.md) |
+| Modely | [Model a inference](docs/03_MODEL_A_INFERENCE.md) · [Multimodalita](docs/10_MULTIMODALITA.md) · [Trenažér](docs/09_TRENAZER.md) · [Strata a Unsloth](docs/17_STRATA_A_UNSLOTH.md) |
+| Učení | [Paměť](docs/06_NCM_PAMET.md) · [Dovednosti](docs/08_SKILLY_CTX2SKILL.md) · [Sebezlepšování](docs/07_RSI.md) · [Měření](docs/16_EVAL_A_BENCHMARKY.md) |
+| Podklady | [Zdroje](docs/ZDROJE.md) · [Zprávy z měření](eval/reports) |
 
-## Struktura repozitáře
+## Vývoj
 
-```
-Golem/
-├─ README.md                ← jsi tady
-├─ CLAUDE.md                ← instrukce pro AI asistenty, kteří GOLEM staví
-├─ GOLEM.md                 ← instrukce projektu pro samotného GOLEMa (dogfooding)
-├─ Cargo.toml, justfile     ← Rust workspace, opakované úkoly (`just smoke`, `just check`…)
-├─ docs/                    ← blueprint (viz mapa výše)
-├─ config/                  ← golem.toml, policy, agenti, persony, presety llama.cpp, MCP
-├─ prompts/                 ← systémové prompty, komprese, paměť, Ctx2Skill role, RSI, judge
-├─ schemas/                 ← JSON Schema kontrakty (eventy, nástroje, paměť, skilly, joby)
-├─ crates/                  ← Rust workspace (jádro)
-├─ apps/desktop/            ← okno aplikace: Tauri 2 + React 19
-├─ python/                  ← trénovací worker (uv)
-├─ eval/                    ← golem-bench: úlohy, verifikátory, fixtures
-├─ skills/                  ← vlastní skilly GOLEMa (+ externí: ProjectHermes/shared_skills)
-├─ scripts/                 ← check_env, start_llm, smoke_test, setup
-├─ model/                   ← Qwen4-35B-A3B UD-Q2_K_XL + mmproj (+ volitelný LoRA adaptér)
-├─ poznámky/                ← původní podklady
-└─ data/                    ← runtime data (DB, vektory, bloby, logy) – necommitovat
+```powershell
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+python scripts\validate_eval.py --check-reference   # potřebuje pytest
+python scripts\smoke_test.py                        # potřebuje běžící model
 ```
 
-## Klíčová čísla (naměřeno na tomto notebooku)
-
-| Co | Hodnota | Zdroj |
-|---|---|---|
-| GPU / CPU / RAM | RTX 4060 Laptop 8 GB / i5-12450H / 32 GB DDR5 (původně 16 GB) | `nvidia-smi`, LocalAI |
-| llama.cpp | b13141 (umí `qwen4exp`, router, MCP, embeddings, rerank) | `llama-server --version` |
-| Qwen4 Q2 generování | 19–24 tok/s (bez MTP, bez LoRA) | LocalAI logy 10.–12. 12. 2026 |
-| Qwen4 Q2 prefill | s 16 GB RAM ~180 tok/s (42 875 tokenů = 236 s), s 32 GB RAM 894 tok/s (25 000 tokenů) | LocalAI log, [F0-backend-ab](eval/reports/F0-backend-ab.md) |
-| S LoRA adaptérem | 11–13 tok/s | NOVY_MODEL_NAVOD.md |
-| Obrázek 512² do vision | ~8 s | NOVY_MODEL_NAVOD.md |
-| GOLEM F0 smoke test | **10/10** (chat, přemýšlení, tool calling, JSON, vision, prefix cache) | [eval/reports/F0-baseline.md](eval/reports/F0-baseline.md) |
-| … při ~1 GB volné RAM | jen 7–11 tok/s – volná RAM je hlavní páka na rychlost | tamtéž |
-| A/B llama.cpp vs Strata (32 GB RAM) | agentní tah TTFT 3,7 s vs 6,4 s, pět tahů 21 s vs 36 s → **llama.cpp** | [eval/reports/F0-backend-ab.md](eval/reports/F0-backend-ab.md) |
-
-**Z toho plyne nejdůležitější návrhové pravidlo:** prefill je drahý (desítky sekund až minuty na velký kontext),
-proto GOLEM drží **stabilní prefix kontextu, znovupoužívá KV cache a ukládá ji na disk**
-(viz [03](docs/03_MODEL_A_INFERENCE.md) a [04](docs/04_AGENT_RUNTIME.md)).
+Stejné kontroly kromě poslední běží na GitHubu při každé změně větve `main`.
 
 ## Licence
 
-GOLEM je licencovaný pod [Apache License 2.0](LICENSE) (viz též [NOTICE](NOTICE)).
-Modely, jejich váhy a externí nástroje (llama.cpp, Strata, Unsloth, ACE-Step …) mají vlastní licence
-a nejsou součástí tohoto repozitáře.
+GOLEM je dostupný pod licencí [Apache 2.0](LICENSE), viz také [NOTICE](NOTICE). Modely a externí nástroje mají
+vlastní licence a nejsou součástí repozitáře. Licenci každého stahovaného souboru uvádí
+[`config/downloads.toml`](config/downloads.toml).

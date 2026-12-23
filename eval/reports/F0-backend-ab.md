@@ -5,7 +5,7 @@ Plán: [docs/17 kap. 5](../../docs/17_STRATA_A_UNSLOTH.md#5-rozhodovací-benchma
 
 ## Výsledek: **výchozím backendem zůstává llama.cpp**
 
-Na tomto notebooku (RTX 4060 Laptop 8 GB, 16 GB RAM) je Strata v agentní práci **zhruba 2× pomalejší
+Na testovacím notebooku (RTX 4060 Laptop 8 GB, 16 GB RAM) je Strata v agentní práci **zhruba 2× pomalejší
 v prvním tokenu navazujícího tahu** a výrazně pomalejší ve čtení dlouhého promptu. Rychlejší je jen
 v prvním tokenu krátkého dotazu. Důvod je paměť: Strata pinuje do RAM jen ~6,4 GB, takže **40–47 %
 expertů a celá PLE tabulka zůstávají na disku**. Její výhoda (adaptivní cache expertů) se projeví až

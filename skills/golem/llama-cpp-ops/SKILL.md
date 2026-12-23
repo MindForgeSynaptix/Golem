@@ -11,7 +11,7 @@ origin: human
 - `python scripts/smoke_test.py --bench` – funkční testy + rychlost. Logy: `data/logs/llama-main-*.log`.
 - Neběží-li současně Hermes Local AI (port 8080) – dva velké modely se do 16 GB RAM nevejdou.
 
-## Rychlost – co platí na tomto notebooku (měřeno)
+## Rychlost – měřeno na notebooku s RTX 4060 8 GB
 1. **Volná RAM je největší páka.** Při ~1 GB volné RAM 7–11 tok/s, při volnější paměti 19–24 tok/s
    (experti MoE se jinak čtou z NVMe). Před měřením zavřít náročné aplikace.
 2. Prefill je drahý (~140–260 tok/s) → neměnit začátek kontextu; Qwen4 obnovuje prefix po blocích ~ubatch.

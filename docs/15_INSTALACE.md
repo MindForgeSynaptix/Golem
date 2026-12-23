@@ -1,6 +1,6 @@
-# 15 – Instalace a spuštění (Windows 11, tento notebook)
+# 15 – Instalace a spuštění (Windows 11)
 
-## 0. Stav k 12. 12. 2026 (`python scripts/check_env.py`)
+## 0. Testovací notebook, stav k 12. 12. 2026 (`python scripts/check_env.py`)
 
 | Nástroj | Stav | Potřeba pro |
 |---|---|---|

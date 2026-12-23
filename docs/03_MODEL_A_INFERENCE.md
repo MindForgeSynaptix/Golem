@@ -27,7 +27,7 @@
 > sandbox a schvalování vynucuje kód (policy engine), ne model. Adaptér je proto jen volitelný
 > profil; výchozí je základní model (rychlejší a bez změn vah).
 
-## 2. Paměťový rozpočet na tomto notebooku
+## 2. Paměťový rozpočet na testovacím notebooku
 
 ```
 VRAM 8 GB:  attention + sdílený expert + část routovaných expertů (--fit, rezerva 1 GB)

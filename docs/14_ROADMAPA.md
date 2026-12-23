@@ -12,7 +12,7 @@ fáze, multimodalita až na stabilním jádru. Odhady jsou pro jednoho vývojá�
 | Benchmark matice ([03 kap. 11](03_MODEL_A_INFERENCE.md)) | tabulka v `eval/reports/F0-baseline.md` |
 | golem-bench seed (30–50 úloh, verifikátory) | `eval/tasks` validní dle schématu, baseline skóre |
 | ✅ **A/B llama.cpp vs Strata** (14. 12. 2026 a znovu 23. 12. 2026 s 32 GB RAM: vyhrál llama.cpp) | `eval/reports/F0-backend-ab.md`, rozhodnutí `[inference] backend` ([17 kap. 5](17_STRATA_A_UNSLOTH.md#5-rozhodovací-benchmark-f0)) |
-| Výběr souboru modelu (UD-Q2_K_XL / Strata Compact / GSQ-RCO-IQ2_S) | kvalita na golem-bench + rychlost na tomto notebooku |
+| Výběr souboru modelu (UD-Q2_K_XL / Strata Compact / GSQ-RCO-IQ2_S) | kvalita na golem-bench + rychlost na testovacím notebooku |
 | Git repozitář, CI kostra (✅ git; ✅ CI `.github/workflows/ci.yml`: clippy, testy, UI, evaly – 22. 12. 2026) | `cargo check` workspace, lint |
 
 ## F1 – Jádro a MVP coding agent (≈ 4–6 týdnů)
