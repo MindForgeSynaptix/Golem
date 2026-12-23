@@ -1539,6 +1539,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-lsp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
+        // kořen projektu má v provozu plnou cestu, dočasná složka může být zkrácená (`RUNNER~1`)
+        let full = dir.canonicalize().unwrap();
+        let text = full.to_string_lossy();
+        let dir = PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text));
         std::fs::write(
             dir.join("Cargo.toml"),
             "[package]\nname = \"mini\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
@@ -1575,10 +1579,24 @@ mod tests {
             .await
             .unwrap()
             .as_text();
-        assert!(
-            out.contains("src/main.rs:6:") && out.contains("chyba"),
-            "{out}"
-        );
+        if !out.contains("src/main.rs:6:") {
+            let path = dir.join("src/main.rs");
+            let client = hub.client_for(&path).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let again = client.diagnostics(&path, Duration::from_secs(10)).await;
+            let status = client
+                .request(
+                    "rust-analyzer/analyzerStatus",
+                    json!({}),
+                    Duration::from_secs(10),
+                )
+                .await;
+            panic!(
+                "{out}\nza 5 s: {again:?}\nstav: {status:?}\nstderr: {:?}",
+                client.stderr_tail.lock().unwrap()
+            );
+        }
+        assert!(out.contains("chyba"), "{out}");
 
         let out = tool("lsp_symbols")
             .run(json!({"path": "src/lib.rs"}), &mut ctx)
