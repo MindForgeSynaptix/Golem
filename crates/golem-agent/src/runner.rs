@@ -108,10 +108,11 @@ pub fn user_prompt_text(text: &str) -> String {
         }
     }
     // skilly a vzpomínky: od prvního bloku `<skill name=` / `<vzpomínky>` dál
-    if let Some(i) = blocks
-        .iter()
-        .position(|b| ["<skill name=", "<vzpomínky>", "<hlas>", "<obrázky>"].iter().any(|t| b.starts_with(t)))
-    {
+    if let Some(i) = blocks.iter().position(|b| {
+        ["<skill name=", "<vzpomínky>", "<hlas>", "<obrázky>"]
+            .iter()
+            .any(|t| b.starts_with(t))
+    }) {
         blocks.truncate(i);
     }
     if blocks.last().is_some_and(|b| b.starts_with("(Skill @")) {
@@ -659,8 +660,7 @@ impl AgentRuntime {
         if !images.is_empty() {
             said["images"] = json!(images);
         }
-        self.emit(session, "message.user", said, true)
-            .await;
+        self.emit(session, "message.user", said, true).await;
         let mut stop_blocks = 0u32;
 
         let mut loops = LoopGuard::default();
@@ -1638,8 +1638,7 @@ impl AgentRuntime {
                 if !images.is_empty() {
                     done["images"] = json!(images);
                 }
-                self.emit(session, "tool.call.finished", done, true)
-                .await;
+                self.emit(session, "tool.call.finished", done, true).await;
                 (output.ok, text)
             }
             Err(e) => {
@@ -1739,16 +1738,26 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-obrazky-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.png"), b"\x89PNG\r\n\x1a\n\0data").unwrap();
-        let turns = vec![vec![call("c1", "read", json!({"path": "a.png"})), Ok(Delta::Done)]];
+        let turns = vec![vec![
+            call("c1", "read", json!({"path": "a.png"})),
+            Ok(Delta::Done),
+        ]];
         let (rt, llm, _) = runtime(turns, &dir).await;
         let mut s = Session::new("systém".into(), ToolContext::new(&dir));
         s.tool_ctx.vision = Some(dir.join("blobs"));
-        s.attachments = vec![ContentPart::Image { blob: "b3:x".into(), mime: "image/png".into() }];
+        s.attachments = vec![ContentPart::Image {
+            blob: "b3:x".into(),
+            mime: "image/png".into(),
+        }];
         rt.run(&mut s, "Porovnej", &cfg(PermissionMode::Ask)).await;
         let images = |m: &Message| m.content.iter().filter_map(image_blob).count();
         let seen = llm.seen.lock().unwrap();
         assert_eq!(images(&seen[0].messages[1]), 1, "obrázek od uživatele");
-        let tool = seen[1].messages.iter().find(|m| m.role == Role::Tool).unwrap();
+        let tool = seen[1]
+            .messages
+            .iter()
+            .find(|m| m.role == Role::Tool)
+            .unwrap();
         assert_eq!(images(tool), 1, "obrázek z nástroje");
         assert!(s.attachments.is_empty() && s.estimated_tokens() >= 1000);
         drop(seen);
@@ -2954,11 +2963,19 @@ mod tests {
 
     /// 3 worktree subagenti paralelně (každý svůj slot), změny se přenesou bez kolizí; zápis
     /// do chráněného jádra projde ve worktree, ale `subagent_merge` ho do projektu nepustí.
+    /// Plná cesta bez zkrácených názvů (`RUNNER~1`); kořen projektu ji má v provozu vždy.
+    fn long(dir: &std::path::Path) -> std::path::PathBuf {
+        let full = dir.canonicalize().unwrap();
+        let text = full.to_string_lossy();
+        text.strip_prefix(r"\\?\").unwrap_or(&text).into()
+    }
+
     #[tokio::test]
     async fn parallel_worktree_subagents_merge_without_collisions() {
         let dir = std::env::temp_dir().join(format!("golem-par-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = long(&dir);
         let golem = golem_tools::normalize_path(std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../.."
@@ -3126,6 +3143,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-taint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let dir = long(&dir);
         std::fs::write(dir.join("a.txt"), "ahoj\n").unwrap();
         for args in [
             vec!["init", "-q", "-b", "main"],

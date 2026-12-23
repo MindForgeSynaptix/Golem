@@ -218,7 +218,10 @@ mod tests {
         let p = std::env::temp_dir().join(format!("golem-shiso-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
-        p
+        // kořen projektu má v provozu plnou cestu, dočasná složka může být zkrácená (`RUNNER~1`)
+        let full = p.canonicalize().unwrap();
+        let text = full.to_string_lossy();
+        text.strip_prefix(r"\\?\").unwrap_or(&text).into()
     }
 
     /// sandbox-yolo: příkaz běží v kontejneru – projekt ano, cizí soubor a síť ne;
