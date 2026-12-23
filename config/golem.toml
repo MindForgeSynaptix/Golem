@@ -11,8 +11,6 @@ data_dir = "data"
 
 [paths]
 llamacpp_dir  = "../ProjectHermes/LocalAI/llamacpp"          # b13141+, CUDA 12.4
-sdcpp_dir     = "../ProjectHermes/LocalAI/imagegen/bin"      # stable-diffusion.cpp (Vulkan)
-sd_models_dir = "../ProjectHermes/LocalAI/imagegen/models"
 models_dir    = "model"
 security_scanner = "../ProjectHermes/LocalAI/model_security_scanner.py"
 
@@ -35,7 +33,7 @@ queue_timeout_s = 600                # jak dlouho čekat, když agent pracuje ji
 # ---------------------------------------------------------------------------------------------
 # Inferenční backend hlavního modelu (docs/03 kap. 2a, docs/17, ADR-015)
 #   "llama.cpp" – výchozí: vyhrál A/B F0 14. 12. 2026 (agentní tah 4,4 s vs 8,4 s na Stratě, eval/reports/F0-backend-ab.md)
-#   "strata"    – nainstalovaná a funkční; na 16 GB RAM čte 40–47 % expertů z disku. Znovu změřit při 32 GB RAM.
+#   "strata"    – nainstalovaná a funkční; v agentní práci pomalejší i s 32 GB RAM (F0-backend-ab, 23. 12. 2026).
 # Pomocné modely (embeddings, rerank) a gramatikou vynucený JSON běží vždy na llama.cpp.
 # ---------------------------------------------------------------------------------------------
 [inference]
@@ -135,13 +133,15 @@ stop = ["<tool_call>", "<function="]
 chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
 
 [llm.profiles.voice]
-temperature = 0.7
-top_p = 0.8
+temperature = 0.3                # klidnější než `fast`: bez přemýšlení počítal špatně (14/20 → 20/20
+top_p = 0.9                      # i díky pokynu psát čísla číslicemi, viz eval/reports/F4-hlas.md)
 top_k = 20
-min_p = 0.0
-presence_penalty = 1.5
-max_tokens = 300
-chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+min_p = 0.05
+presence_penalty = 0.0
+max_tokens = 1500                # krátkost hlídá pokyn u zprávy; nižší strop by usekl volání nástroje
+thinking_budget = 0              # nepřemýšlí; šablona ale musí být jako u `think`, jinak by se při
+                                 # přepnutí psaní ↔ hlas četl celý začátek chatu znovu (~18 s)
+chat_template_kwargs = { enable_thinking = true, reasoning_effort = "high" }
 
 # Backend B: Strata (https://github.com/Niko1221/Strata, MIT). Instaluje se jejím instalátorem
 # (docs/15 kap. 1a) – GOLEM ji jen spouští a řídí přes `strata launch`. Volby ověřit `strata launch --help`.
@@ -176,12 +176,15 @@ args = ["--embedding", "--pooling", "last", "--n-gpu-layers", "99", "--ctx-size"
 query_instruction = "Given a question or situation from an AI coding agent's work, retrieve memories that help with it"
 dims = 0                   # 0 = plný rozměr; menší (např. 512) = Matryoshka zkrácení, menší RAM index
 
-[llm.rerank]               # F3
-enabled = false
+[llm.rerank]               # přesnější řazení v knowledge base (docs/06 kap. 8); bez modelu se přeskočí
+# gpustack/bge-reranker-v2-m3-GGUF, Q4_K_M, 438 MB, SHA-256 e186a244…8b3673
+enabled = true
 model = "model/rerank/bge-reranker-v2-m3-Q4_K_M.gguf"
 port = 7703
-args = ["--rerank", "--n-gpu-layers", "0", "--ctx-size", "8192"]
-sleep_idle_seconds = 300
+# GPU: 20 úseků ~0,4 s, na CPU ~32 s (eval/reports/F3-blok10). Bere ~320 MB VRAM, po 30 s nečinnosti
+# se uspí (~100 MB); první dotaz pak trvá ~2 s. Vedle hlavního modelu se vejde.
+args = ["--rerank", "--n-gpu-layers", "99", "--ctx-size", "4096", "--batch-size", "1024", "--ubatch-size", "1024",
+        "--parallel", "1", "--threads", "4", "--sleep-idle-seconds", "30"]
 
 # Volitelné cloud backendy (klíče ve Windows Credential Manager, služba "golem", účet = name)
 [[llm.cloud]]
@@ -201,6 +204,7 @@ daily_budget_usd = 2.0
 # ---------------------------------------------------------------------------------------------
 [supervisor]                           # golem-daemon hlídá hlavní LLM (docs/01 kap. 3, docs/11 kap. 6)
 start_llm = true                       # spustit llama-server z [llm.main] (běžící server jen převezme k hlídání)
+warm_prompt = true                     # po startu modelu připravit začátek chatů (první zpráva nečeká ~20 s)
 ctx_size = 0                           # 0 = podle [llm.main]; menší okno = rychlejší start, méně RAM
 vision = true                          # false = bez mmproj (ušetří ~0,9 GB)
 startup_timeout_s = 900
@@ -290,6 +294,11 @@ headless = true                        # false = okno prohlížeče je vidět
 max_chars = 8000                       # znaků textu stránky na jeden výpis (dál přes offset)
 timeout_s = 30
 
+[screen]                               # docs/10 kap. 8 – ovládání programů ve Windows (nástroje screen_*)
+enabled = true                         # ptá se na každou akci; relace začíná výběrem povolených programů
+blocked = []                           # další zakázané programy ("banka", "outlook*"); terminály, prohlížeče,
+                                       # správci hesel, nastavení Windows a GOLEM sám jsou zakázané vždy
+
 [lsp]                                  # docs/04 kap. 8 – nástroje lsp_* a diagnostika po edit/write
 enabled = true                         # použijí se jen nainstalované servery: rust-analyzer, pyright,
                                        # typescript-language-server, gopls, clangd
@@ -361,6 +370,8 @@ enabled = true                # agent v ní hledá nástrojem `kb` (jen když ho
 chunk_tokens = 350            # největší úsek; dělí se podle nadpisů / bloků kódu / odstavců
 search_k = 5                  # výchozí počet výsledků
 per_doc = 3                   # nejvýš tolik úseků z jednoho dokumentu ve výsledku
+rerank_candidates = 20        # kolik nejlepších kandidátů přečte reranker, když je zapnutý ([llm.rerank]); 0 = nikdy
+rerank_timeout_ms = 5000      # nestihne-li to, platí pořadí bez něj
 token_budget = 2500           # rozpočet tokenů výsledku nástroje
 max_file_kb = 1024            # větší soubory import přeskočí
 max_files = 2000              # nejvýš tolik souborů z jedné složky
@@ -372,49 +383,133 @@ external_dirs = ["../ProjectHermes/shared_skills"]
 generated_dir = "data/skills-generated"
 auto_approve_generated = false
 
-[ctx2skill]
-iterations = 6
-tasks_per_iteration = 16
-replay_buffer = 64
+[ctx2skill]                            # docs/08 kap. 2 – `golem skill learn`
+iterations = 4
+tasks_per_iteration = 12
+replay_buffer = 16                     # úlohy ze všech kol, na kterých se vybírá nejlepší verze
+test_tasks = 30                        # závěrečné A/B; učení tyhle úlohy nevidí
+max_chars = 12000                      # největší dovednost (~4 000 tokenů)
+part_chars = 7000                      # podklad se dělí na části
+parallel = 3                           # kolik dotazů naráz (sloty 1–3)
+profile = "precise"                    # profil řešitele úloh
 
 [evolve]                               # RSI – kritéria přijetí jsou v config/policy/evolve-gate.toml (nezměnitelné)
 enabled = false
 schedule_cron = "0 1 * * *"
-max_evaluations_per_night = 40
+max_evaluations_per_night = 200        # pokusů úloh za kolo; celá vývojová sada jich má asi 60
+max_hours = 6
+idle_min = 15                          # kolik minut musí agent nepracovat, než noční kolo začne; práce uživatele ho přeruší
+                                       # bez skryté sady (eval/holdout) se nic nenasadí samo, jen se navrhne
 auto_promote_levels = ["R1", "R2", "R3"]
 
-[trainer]
-backend = "unsloth-core"               # unsloth-core (python/trainer, Apache-2.0) | unsloth-studio (externí aplikace přes MCP, AGPL – nic nekopírujeme)
-retrain_drafter_after_finetune = true  # po fine-tunu přetrénovat MTP drafter, jinak zmizí spekulativní zrychlení
-early_stopping = true                  # ponechat váhy nejlepšího vyhodnocení
-local_enabled = true
-remote_workers = []                    # [{ name = "runpod-a100", url = "https://…", token_account = "golem-runpod" }]
-default_preset = "qlora-small-local"
+[trainer]                              # golem train: Transformers + PEFT + TRL (ADR-019), nastavení úlohy je v config/trainer/*.toml
+dir = "data/training"                  # datasety, běhy a natrénované modely
+python = "python/.venv/Scripts/python.exe"
+convert_dir = "data/tools/llama.cpp"   # převod do GGUF (python scripts/fetch_models.py trainer)
+hf_dir = "model/hf"                    # stažené základní modely (Hugging Face)
+vram_mib = 6000                        # kolik VRAM smí trénink použít
 
 [gpu]
 vram_total_mib = 8188
 # Pořadí uvolňování VRAM pro média/trénink (ADR-017): elastická expert cache (jen Strata) → vision na CPU
 # → uložit KV sloty a uspat LLM → vypnout LLM
 release_order = ["vram_elastic", "vision_cpu", "kv_save_sleep", "stop"]
-keep_warm_idle_s = 0                   # >0 = uvolnit model po N s nečinnosti (běžící stream se nepřeruší)
+keep_warm_idle_s = 0                   # >0 = uvolnit model po N s nečinnosti (běžící stream se nepřeruší; KV se ztratí)
 reserve_mib = 512
-lease_timeout_s = 900
+lease_timeout_s = 900                  # nejdelší čekání na GPU a na odložený model
 
 [voice]
-enabled = false                        # F4
-stt = "parakeet-tdt-0.6b-v3"
-stt_fallback = "whisper-large-v3-turbo"
-tts_cs = "piper-cs_CZ"
-tts_en = "kokoro-82m"
-wake_word = "golem"
-push_to_talk = "Ctrl+Alt+Space"
-barge_in = true
+# Přepis řeči a mluvení na procesoru (docs/10 kap. 1). Modely: python scripts/fetch_models.py voice,
+# program: python scripts/build_voice.py. Dokud chybí, UI mikrofon neukáže.
+enabled = true
+exe = "target/voice/release/golem-voice"
+stt = "model/voice/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
+vad = "model/voice/silero_vad.onnx"
+tts = "model/voice/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
+steps = 5                              # víc = čistší řeč a delší čekání
+threads = 3                            # víc vláken přepis i řeč zpomalilo
+silence_s = 0.5                        # ticho po hotové větě; bez tečky na konci se čeká dvakrát tolik
+idle_s = 600                           # po nečinnosti program skončí a uvolní paměť
+default_voice = "golem"
+wake_word = "golem"                    # oslovení v režimu poslechu („Goleme, …“)
+push_to_talk = "Ctrl+F9"               # musí být volná v celých Windows
+barge_in = true                        # skočení do řeči Golema umlčí
+
+[voice.voices]
+golem = { sid = 6, about = "hluboký mužský" }
+klidny = { sid = 8, about = "klidný mužský" }
+mlady = { sid = 5, about = "mladý mužský" }
+zena = { sid = 1, about = "ženský" }
+zena2 = { sid = 2, about = "ženský, hlubší" }
+
+[docs]                                 # čtení PDF, DOCX, XLSX a PPTX (read, web, znalostní báze); převádí program golem-doc
+pdfium = "model/bin/pdfium/bin/pdfium.dll"   # python scripts/fetch_models.py docs
 
 [media]
-image_backend = "sd-server"
-image_port = 7710
-image_default_model = "sd_xl_turbo_1.0_q8_0.gguf"
-media_worker_port = 7720
+dir = "data/media"                     # knihovna hotových souborů, vedle každého je .json s parametry
+
+# Obrázky: `sd-cli` spuštěný pro každý obrázek zvlášť, GPU si půjčí od arbitra (docs/10 kap. 3).
+# Soubory stáhne `python scripts/fetch_models.py image`. Nástroj agenta: `image_generate`.
+[media.image]
+enabled = true
+exe = "model/bin/sdcpp/sd-cli.exe"
+default_model = "zimage"                # úpravy předlohy udělá vždy klein (zimage je neumí)
+timeout_s = 600
+
+[media.image.models.klein]
+about = "FLUX.2 klein 4B: rychlý náčrt (10 s) a úpravy předlohy (17 s)"
+steps = 4
+cfg_scale = 1.0
+vram_mib = 6400
+edit = true
+args = ["--offload-to-cpu", "--attn-type", "off,diffusion=flash"]
+[media.image.models.klein.files]
+diffusion-model = "model/image/flux-2-klein-4b-Q8_0.gguf"
+llm = "model/image/Qwen3-4B-UD-Q4_K_XL.gguf"
+vae = "model/image/flux2-vae.safetensors"
+
+[media.image.models.zimage]
+about = "Z-Image Turbo 6B: nejlépe drží zadání i nápisy (22 s)"
+steps = 8
+cfg_scale = 1.0
+vram_mib = 6200
+args = ["--offload-to-cpu", "--attn-type", "off,diffusion=flash"]
+[media.image.models.zimage.files]
+diffusion-model = "model/image/z_image_turbo-Q6_K.gguf"
+llm = "model/image/Qwen3-4B-UD-Q4_K_XL.gguf"
+vae = "model/image/flux1-vae.safetensors"
+
+# Hudba a zvukové efekty: `audiocpp_cli` spuštěný pro každou nahrávku zvlášť, GPU si půjčí (docs/10
+# kap. 4 a 5). Soubory stáhne `python scripts/fetch_models.py audio`. Nástroje: `music_generate`,
+# `sfx_generate`.
+[media.video]                          # rozbor (`video_look`) a skládání videa (`video_make`), jen procesor
+enabled = true
+ffmpeg_dir = ""                        # složka s ffmpeg a ffprobe; prázdné = PATH
+font = ""                              # písmo titulků (TTF); prázdné = systémové
+timeout_s = 1800
+
+[media.audio]
+enabled = true
+exe = "model/bin/audiocpp/audiocpp_cli.exe"
+timeout_s = 900
+
+[media.audio.music]
+name = "ace-step-1.5-turbo"
+about = "ACE-Step 1.5 Turbo: skladby i písně s textem"
+family = "ace_step"
+file = "model/audio/ace-step-1.5-turbo-q8_0.gguf"
+vram_mib = 6700
+max_s = 240
+args = ["--backend", "cuda", "--task-route", "text2music", "--session-option", "ace_step.mem_saver=true"]
+
+[media.audio.sfx]
+name = "stable-audio-3-small-sfx"
+about = "Stable Audio 3 Small: krátké efekty a ruchy"
+family = "stable_audio"
+file = "model/audio/stable-audio-3-small-sfx-q8_0.gguf"
+vram_mib = 3000
+max_s = 60
+args = ["--backend", "cuda", "--session-option", "stable_audio.mem_saver=true"]
 
 # Telegram (běží v golem-daemonu): chat s agentem, schvalování akcí tlačítky, výsledky `golem cron`.
 # Nastavení: bot u @BotFather → `golem telegram token` (Credential Manager) → napiš botovi →
@@ -449,7 +544,7 @@ toast = true                           # systémová notifikace Windows
 sound = true
 telegram = false                       # přeposlat vlastníkovi bota ([connectors.telegram]); schvalování a cron úlohy posílá bot sám
 min_run_s = 30                         # konec úlohy agenta hlásit až od této délky
-kinds = []                             # jen tyto druhy (prázdné = všechny): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed
+kinds = []                             # jen tyto druhy (prázdné = všechny): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed, evolve.proposed
 
 # Aktualizace: démon jednou za interval_h zkontroluje nové commity GOLEMu (git fetch) a nové
 # vydání llama.cpp (GitHub API) a dá vědět. Sám nic nestahuje ani neinstaluje (docs/11 kap. 7).

@@ -84,7 +84,7 @@ v `config/golem.toml`). Podrobná analýza a zdroje čísel: [17_STRATA_A_UNSLOT
 llama.cpp v agentním tahu (TTFT 4,4 s vs 8,2–8,6 s), v relaci 5 tahů (28 s vs 48 s) a v prefillu 25K tokenů
 (~790 vs ~435 tok/s); Strata vede jen v prvním tokenu krátkého dotazu (0,6 s vs 3 s) a generování chatu
 (17 vs 14,5 tok/s). Strata pinuje do RAM jen ~6,4 GB → 40–47 % expertů a PLE tabulka zůstávají na disku.
-Znovu změřit při 32 GB RAM.
+S 32 GB RAM změřeno 23. 12. 2026, výsledek stejný.
 
 **Pravidlo:** hlavní chat/agent běží na rychlejším backendu podle benchmarku F0 (kap. 11);
 llama.cpp zůstává vždy pro embeddings, reranking, gramatikou vynucené výstupy a LoRA profily.
@@ -290,6 +290,20 @@ Pořadí uvolňování VRAM (od nejlevnějšího): 1) elastická expert cache (S
 3) uložit KV sloty na disk a uspat LLM, 4) vypnout LLM. Po skončení leasu opačně: vrátit VRAM
 (`{"reserve_mib": null}`), obnovit KV slot. Volitelně **keep-warm TTL**: model se po N minutách
 nečinnosti uvolní sám, běžící stream se nikdy nepřeruší.
+
+**Stav (F4, `golem-gpu/src/arbiter.rs`, měření `eval/reports/F4-gpu-arbiter.md`):** ✅ pro llama.cpp.
+Arbiter běží v démonu a půjčuje GPU procesům přes `/api/gpu` a `golem gpu run`.
+
+- Uvolní jen tolik, kolik je potřeba: když stačí embedding a reranker, hlavní model běží dál. Jinak
+  počká na konec rozepsané odpovědi, uloží KV sloty a proces zastaví (~2 s). Po poslední úloze ve
+  frontě se modely vrátí i s KV (~11 s).
+- Uspaný model (`--sleep-idle-seconds`) se počítá, jako by místo držel, protože by se mohl probudit.
+- Cizí proces ani server spuštěný mimo démona se nikdy nezastaví. Když se úloha nevejde, žádost skončí chybou
+  a jmenuje procesy na GPU.
+- Požadavky na model během půjčky nespadnou, ale počkají (nejdéle `[gpu] lease_timeout_s`).
+- Lease bez obnovy propadne (`ttl_s`, výchozí 60 s), takže spadlý worker GPU nezablokuje.
+- `keep_warm_idle_s` se předává llama-serveru jako `--sleep-idle-seconds`. Při uspání se KV ztratí.
+- Kroky `vram_elastic` a `vision_cpu` na llama.cpp za běhu nejdou, zůstávají pro Stratu.
 
 ## 10. Upgrade cesty
 

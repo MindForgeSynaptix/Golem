@@ -1,0 +1,204 @@
+{
+  "label": "A4-llamacpp-q2",
+  "url": "http://127.0.0.1:7701",
+  "model": "golem-main",
+  "ts": "2026-12-23 09:29:33",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.63,
+      "total_s": 8.415,
+      "out_tokens": 200,
+      "gen_tok_s": 25.56,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 39,
+        "prompt_ms": 624.631,
+        "prompt_per_token_ms": 16.016179487179485,
+        "prompt_per_second": 62.43686272375211,
+        "predicted_n": 200,
+        "predicted_ms": 7785.231,
+        "predicted_per_token_ms": 39.12176381909548,
+        "predicted_per_second": 25.56121969919711
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "1. Mixture-of-Experts (MoE) je architektura neuronové sítě, která nahrazuje některé vrstvy modelu sadou specializovaných podsítek zvaných „experti\".\n\n2. Každý expert je samostatná feed-forward síť (FFN), které se věnuje určitému typu vstupních dat nebo problémů.\n\n3. Místo aby celý model zpracovával "
+    },
+    "p4k": {
+      "ttft_s": 7.431,
+      "total_s": 8.661,
+      "out_tokens": 32,
+      "gen_tok_s": 25.19,
+      "prompt_tokens": 6406,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 6393,
+        "prompt_ms": 7398.524,
+        "prompt_per_token_ms": 1.1572851556389803,
+        "prompt_per_second": 864.091270096576,
+        "predicted_n": 32,
+        "predicted_ms": 1230.633,
+        "predicted_per_token_ms": 39.69783870967742,
+        "predicted_per_second": 25.190288250030676
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Text představuje dlouhý, nesouvislý seznam českých slov a frází souvisejících s oblastí umělé inteligence a vý"
+    },
+    "p16k": {
+      "ttft_s": 28.311,
+      "total_s": 29.554,
+      "out_tokens": 32,
+      "gen_tok_s": 24.94,
+      "prompt_tokens": 25343,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 25330,
+        "prompt_ms": 28221.747,
+        "prompt_per_token_ms": 1.114162929332807,
+        "prompt_per_second": 897.5347982532762,
+        "predicted_n": 32,
+        "predicted_ms": 1242.043,
+        "predicted_per_token_ms": 40.06590322580645,
+        "predicted_per_second": 24.95887823529459
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Zadaný text je náhodnou sekvencí slov souvisejících s infrastrukturou a provozem jazykových modelů (jako"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 3.977,
+          "total_s": 4.513,
+          "out_tokens": 14,
+          "gen_tok_s": 24.28,
+          "prompt_tokens": 3241,
+          "server_timings": {
+            "cache_n": 271,
+            "prompt_n": 2970,
+            "prompt_ms": 3750.625,
+            "prompt_per_token_ms": 1.2628367003367003,
+            "prompt_per_second": 791.8680219963339,
+            "predicted_n": 14,
+            "predicted_ms": 534.855,
+            "predicted_per_token_ms": 41.14269230769231,
+            "predicted_per_second": 24.30565293397276
+          },
+          "cached_tokens": 271,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **grafika**."
+        },
+        {
+          "ttft_s": 3.628,
+          "total_s": 4.124,
+          "out_tokens": 13,
+          "gen_tok_s": 24.17,
+          "prompt_tokens": 6165,
+          "server_timings": {
+            "cache_n": 3254,
+            "prompt_n": 2911,
+            "prompt_ms": 3619.287,
+            "prompt_per_token_ms": 1.2433139814496736,
+            "prompt_per_second": 804.3020628096087,
+            "predicted_n": 13,
+            "predicted_ms": 495.957,
+            "predicted_per_token_ms": 41.32975,
+            "predicted_per_second": 24.19564599350347
+          },
+          "cached_tokens": 3254,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.71,
+          "total_s": 4.191,
+          "out_tokens": 13,
+          "gen_tok_s": 24.94,
+          "prompt_tokens": 9059,
+          "server_timings": {
+            "cache_n": 6177,
+            "prompt_n": 2882,
+            "prompt_ms": 3699.515,
+            "prompt_per_token_ms": 1.2836623872310895,
+            "prompt_per_second": 779.0210338382193,
+            "predicted_n": 13,
+            "predicted_ms": 480.433,
+            "predicted_per_token_ms": 40.03608333333333,
+            "predicted_per_second": 24.977468242189858
+          },
+          "cached_tokens": 6177,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.781,
+          "total_s": 4.253,
+          "out_tokens": 13,
+          "gen_tok_s": 25.43,
+          "prompt_tokens": 11968,
+          "server_timings": {
+            "cache_n": 9071,
+            "prompt_n": 2897,
+            "prompt_ms": 3768.891,
+            "prompt_per_token_ms": 1.300963410424577,
+            "prompt_per_second": 768.6611260447702,
+            "predicted_n": 13,
+            "predicted_ms": 471.212,
+            "predicted_per_token_ms": 39.26766666666666,
+            "predicted_per_second": 25.466244492924627
+          },
+          "cached_tokens": 9071,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.801,
+          "total_s": 4.272,
+          "out_tokens": 13,
+          "gen_tok_s": 25.48,
+          "prompt_tokens": 14849,
+          "server_timings": {
+            "cache_n": 11980,
+            "prompt_n": 2869,
+            "prompt_ms": 3787.79,
+            "prompt_per_token_ms": 1.3202474729871034,
+            "prompt_per_second": 757.4337542471994,
+            "predicted_n": 13,
+            "predicted_ms": 470.221,
+            "predicted_per_token_ms": 39.18508333333333,
+            "predicted_per_second": 25.51991510374909
+          },
+          "cached_tokens": 11980,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        }
+      ],
+      "ttft_s_median": 3.7455,
+      "gen_tok_s_median": 24.94,
+      "total_s": 21.35
+    },
+    "tool": {
+      "ttft_s": 0.875,
+      "total_s": 1.589,
+      "out_tokens": 26,
+      "gen_tok_s": 35.01,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 271,
+        "prompt_n": 38,
+        "prompt_ms": 519.09,
+        "prompt_per_token_ms": 13.660263157894738,
+        "prompt_per_second": 73.20503188271783,
+        "predicted_n": 26,
+        "predicted_ms": 958.946,
+        "predicted_per_token_ms": 38.35784,
+        "predicted_per_second": 26.070289672202605
+      },
+      "cached_tokens": 271,
+      "tool_call_chunks": 6,
+      "text": ""
+    }
+  }
+}

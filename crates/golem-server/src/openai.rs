@@ -25,6 +25,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use golem_bus::EventStore;
+use golem_llm::GateWait;
 use golem_types::{Event, Role};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -274,15 +275,28 @@ async fn chat(State(st): State<OpenAiState>, headers: HeaderMap, body: Bytes) ->
 async fn proxy(st: &OpenAiState, path: &str, body: Bytes, req: &Value, flavor: Flavor) -> Response {
     let url = format!("{}{path}", st.hub.llm_url().trim_end_matches('/'));
     let stream = req["stream"].as_bool().unwrap_or(false);
-    let resp = match st
-        .http
-        .post(url)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("anthropic-version", "2023-06-01")
-        .body(body)
-        .send()
-        .await
-    {
+    let send = || {
+        st.http
+            .post(&url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("anthropic-version", "2023-06-01")
+            .body(body.clone())
+            .send()
+    };
+    let mut resp = send().await;
+    // model odložený kvůli jiné úloze na GPU: počkat a zkusit znovu
+    let down = match &resp {
+        Ok(r) => r.status().as_u16() == 503,
+        Err(e) => e.is_connect(),
+    };
+    if down {
+        match st.hub.wait_model().await {
+            GateWait::Ready => resp = send().await,
+            GateWait::GaveUp(why) => return flavor.error(StatusCode::SERVICE_UNAVAILABLE, why),
+            GateWait::NotPaused => {}
+        }
+    }
+    let resp = match resp {
         Ok(r) => r,
         Err(e) => {
             return flavor.error(StatusCode::BAD_GATEWAY, format!("model neodpovídá: {}", e.without_url()));

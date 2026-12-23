@@ -4,14 +4,18 @@
 //! - F3: LanceDB (vektory + FTS) pro NCM a knowledge base.
 
 pub mod eval;
+pub mod gaps;
 pub mod sessions;
+pub mod skills;
 pub mod snapshot;
 pub mod sqlite;
 pub mod tasks;
+pub mod traces;
 
 pub use eval::EvalResultRow;
 pub use sessions::{SessionRecord, SessionSummary};
 pub use sqlite::SqliteStore;
+pub use traces::SessionTrace;
 pub use tasks::{Executor, TaskRecord, TaskRun, TaskSpec};
 
 use std::fs;

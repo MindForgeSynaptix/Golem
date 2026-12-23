@@ -1,12 +1,17 @@
-{# Ctx2Skill – Proposer. Profil "think". Z výsledků iterace navrhne změny skillů. #}
-Analyzuj výsledky řešitele v této iteraci (úspěchy i neúspěchy, režimy selhání od Judge).
-Navrhni změny DOVEDNOSTÍ, které by pomohly vyřešit neúspěšné úlohy a neuškodily úspěšným:
-- konkrétní postupy, pravidla, kontrolní seznamy, časté pasti a jak se jim vyhnout,
-- obecně platné pro kontext – NE odpovědi na konkrétní úlohy (to by bylo podvádění),
-- každý návrh: {"action": "add|modify|remove", "skill": jméno, "section", "content", "rationale", "fixes_tasks": [id]}.
+Agent řešil úlohy jen s pomocí DOVEDNOSTI (krátké příručky). Některé nezvládl. Zjisti, co v příručce chybí, co je nejasné nebo co agenta svedlo, a navrhni nejvýš {{count}} úprav.
+- Piš obecná pravidla, která pomůžou u celé skupiny podobných úloh, ne odpověď na jednu otázku.
+- Drž se PODKLADU, nic nepřidávej z hlavy.
+- Když už to v příručce je a agent to přehlédl, navrhni to napsat zřetelněji.
 
-AKTUÁLNÍ DOVEDNOSTI:
-{{ skills }}
+PODKLAD:
+<<<
+{{context}}
+>>>
 
-VÝSLEDKY ITERACE:
-{{ results }}
+DOVEDNOST TEĎ:
+<<<
+{{skill}}
+>>>
+
+NEZVLÁDNUTÉ ÚLOHY:
+{{failures}}

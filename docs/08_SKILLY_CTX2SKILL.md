@@ -127,6 +127,36 @@ návrh (ctx2skill | trace2skill | rsi | člověk)
   → aktivní (index) → telemetrie → evoluce (RSI) → vyřazení (negativní delta, nepoužívaný)
 ```
 
+### Co je naprogramované (F5, 23. 12. 2026)
+
+```
+golem skill learn <jméno> <soubory|složky|adresy…> --topic "…"   # Ctx2Skill
+golem skill trace <jméno> --topic "…" [--eval] [--only …] [--exclude …]   # Trace2Skill
+golem skill bench <jméno> --task …     # A/B na úlohách golem-benche
+golem skill check | ab | show | approve | retire | gaps
+```
+
+V aplikaci je to obrazovka **Dovednosti**. Naučená dovednost leží v `data/skills-generated/`
+a agent ji nevidí, dokud ji uživatel neschválí. Bez doloženého přínosu (dolní mez 95% intervalu
+nad nulou) chce schválení potvrdit podruhé.
+
+Odchylky od článků:
+
+- **Řešitel nikdy nevidí podklad.** Měří se, co přidá samotná dovednost; model s podkladem
+  v kontextu by úlohy vyřešil i bez ní.
+- **Závěrečné A/B má vlastní úlohy.** Vzniknou před učením a učení je nevidí. Úloha, kterou model
+  nevyřeší ani s podkladem, se zahodí.
+- **Podklad se dělí na části podle nadpisů** a dovednost má oddíly, protože se do kontextu nevejde
+  celý. První verze vznikne z podkladu, další kola opravují oddíly podle chyb.
+- **Názvy, které v podkladu nejsou, program odstraní** (parametry, funkce, cesty).
+- **Každý řádek se před měřením porovná s podkladem.** Oprava projde, jen když věta, o kterou se opírá, v podkladu
+  doslova je. Hotovou dovednost zkontroluje `golem skill check <jméno> <podklady…>` a rovnou ji znovu změří.
+- **Podklad víc než 6× větší než dovednost vyvolá upozornění.** Rozsáhlá referenční dokumentace patří do knowledge
+  base, dovednost je na užší téma.
+- **Trace2Skill měří na úlohách, ze kterých se neučil** (`--exclude`).
+- Odpovědi modelu se ukládají, přerušené učení naváže. Běží ve slotech 1–3, slot 0 zůstává chatu.
+- Porovnání s oficiálními implementacemi v Pythonu jsme nedělali.
+
 ## 5. Startovní knihovna
 
 - Externí: `ProjectHermes/shared_skills` (safe-file-editing, work-loop, post-code-verification,

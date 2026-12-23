@@ -24,12 +24,14 @@ pub struct FsSkill {
     pub source: SkillSource,
 }
 
-/// Načtené skilly (snímek – nové skilly se projeví v další relaci).
+/// Načtené skilly. Index v promptu je snímek ze startu relace, tělo se najde i u později přidaných.
 #[derive(Debug, Clone, Default)]
 pub struct FsSkills {
     pub skills: Vec<FsSkill>,
     /// Problémy při načítání (chybí name/description, popis > 160 znaků…) – pro `golem status`/log.
     pub warnings: Vec<String>,
+    sources: Vec<(PathBuf, SkillSource)>,
+    agent: String,
 }
 
 /// Rozdělí `SKILL.md` na frontmatter a tělo.
@@ -133,7 +135,11 @@ fn find_skill_files(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 impl FsSkills {
     /// Načte skilly ze zdrojů v pořadí priority; `agent` filtruje podle `agents:`.
     pub fn scan(sources: &[(PathBuf, SkillSource)], agent: &str) -> Self {
-        let mut out = FsSkills::default();
+        let mut out = FsSkills {
+            sources: sources.to_vec(),
+            agent: agent.into(),
+            ..Default::default()
+        };
         for (root, source) in sources {
             let mut files = Vec::new();
             find_skill_files(root, 1, &mut files);
@@ -206,12 +212,20 @@ impl FsSkills {
 
     /// Tělo skillu (bez frontmatteru) + seznam doprovodných souborů (čtou se až podle potřeby).
     pub fn load_body(&self, name: &str) -> Result<String, String> {
-        let skill = self.get(name).ok_or_else(|| {
-            format!(
-                "skill {name:?} neexistuje; dostupné: {}",
-                self.names().join(", ")
-            )
-        })?;
+        // seznam vznikl při startu relace; dovednost mohla mezitím přibýt nebo se přesunout
+        let fresh;
+        let skill = match self.get(name).filter(|s| s.meta.path.is_file()) {
+            Some(s) => s,
+            None => {
+                fresh = Self::scan(&self.sources, &self.agent);
+                fresh.get(name).ok_or_else(|| {
+                    format!(
+                        "skill {name:?} neexistuje; dostupné: {}",
+                        fresh.names().join(", ")
+                    )
+                })?
+            }
+        };
         let text = std::fs::read_to_string(&skill.meta.path)
             .map_err(|e| format!("{}: {e}", skill.meta.path.display()))?;
         let (_, body) = split_frontmatter(&text);
@@ -366,6 +380,18 @@ mod tests {
         assert_eq!(s.warnings.len(), 1);
         assert!(s.index(1000).contains("- py: Use when python"));
         assert!(s.index(20).contains("a dalších"));
+        // schválená až za běhu a přesunutá jinam
+        write(
+            &root.join("g/generated/nova/SKILL.md"),
+            "---\nname: nova\ndescription: Use when new\n---\nNOVÁ\n",
+        );
+        std::fs::rename(root.join("e/code/py"), root.join("e/py")).unwrap();
+        assert!(s.load_body("nova").unwrap().contains("NOVÁ"));
+        assert!(
+            s.load_body("py")
+                .unwrap()
+                .contains("e/py/references/api.md")
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

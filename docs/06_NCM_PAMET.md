@@ -131,7 +131,7 @@ cue = poslední zpráva + cíl úlohy + aktivní soubory/entity + poslední chyb
 3. skóre:  A = B_base(ACT-R) + S_spread + w1·sim + w2·importance + w3·scope_match
                + w4·valence_bonus(chyby+opravy při debuggingu) − superseded − nízká confidence
    B_base = ln( Σ_j t_j^(−d) ),  d ≈ 0,5   (čas od každého přístupu)
-4. rerank top-20 cross-encoderem (bge-reranker-v2-m3) – NE v každém tahu: na CPU trvá sekundy;
+4. rerank top-20 cross-encoderem (bge-reranker-v2-m3) – NE v každém tahu: na CPU trvá desítky sekund;
    použije ho knowledge base / nástroj `memory search` (rozhodnutí F3)
 5. brána relevance, výběr top-k (0–7) s MMR diverzitou do rozpočtu 1,5K tokenů,
    k nejlepším úsek původní epizody
@@ -204,6 +204,8 @@ vyčetl ze souboru. Teď zůstane v původním znění, bez volání modelu (jen
 - **Nepoužité, ale vložené** → mírné snížení „retrieval prioru“ (ne mazání).
 - **Uživatelská korekce** („to není pravda“) → `confidence` dolů, kandidát na `superseded`.
 
+Okno aplikace každou citaci ověří proti paměti; smyšlenou nebo smazanou ukáže jako „neověřená vzpomínka“.
+
 Stav F3 blok 2: citace `[m:xxxxxx]` (posledních 6 znaků ULID) v odpovědích běhu se porovnají
 s vloženými vzpomínkami → přístup `used`, posílení, `coactivation` mezi společně citovanými
 (+0,1, start 0,3); event `memory.reinforced`. Vložené a necitované dostanou postih
@@ -259,13 +261,15 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Chunking | ✅ Markdown podle nadpisů (cesta nadpisů = kontext, bloky kódu se netrhají, samotný nadpis zůstane u obsahu), kód podle bloků na nejvyšší úrovni (symbol = kontext), text podle odstavců; limit `chunk_tokens`, malé sousední úseky se slučují. **Odchylka:** kód heuristikou (prázdný řádek + řádek v 1. sloupci), ne podle AST – tree-sitter by byla nová závislost |
 | Contextual retrieval | ✅ levná varianta: „Název › Nadpis“ se přidá k textu pro embedding a je ve fulltextu (bez volání modelu) |
 | Verze | ✅ stejný zdroj + scope s jiným obsahem (nebo jiným dělením – `CHUNKER_VERSION`, `chunk_tokens`) → nové úseky, `version + 1`; stejný obsah = beze změny |
-| Vyhledávání | ✅ vektory (Qwen3-Embedding, vlastní instrukce dotazu `[kb] query_instruction`) ∪ BM25 → RRF (k = 60) → nejvýš `per_doc` úseků z dokumentu → `k` do `token_budget` |
+| Vyhledávání | ✅ vektory (Qwen3-Embedding, vlastní instrukce dotazu `[kb] query_instruction`) ∪ BM25 ∪ přesné názvy a čísla jako fráze → RRF (k = 60) → reranker → nejvýš `per_doc` úseků z dokumentu → `k` do `token_budget` |
 | Citace | ✅ `[kb:<posledních 6 znaků id>]` + „Název › Nadpis (zdroj:řádky)“; v nástroji cesta relativně k projektu |
 | Důvěryhodnost | ✅ základ: `trust` = `local` / `web`; výsledek s obsahem z webu označí výstup nástroje jako nedůvěryhodný (taint → zpřísněná policy). Hodnocení spolehlivosti zdrojů zatím ne |
 | Scope | ✅ `global` (výchozí) nebo `project:<cesta>`; agent vidí globální + svého projektu |
 | Nástroj `kb` | ✅ `op`: search, read (úsek se sousedy), list; jen čtení. Agent ho dostane, když policy povolí `kb search` bez ptaní – pravidlo `kb-read` (schváleno uživatelem 17. 12. 2026) |
 | Spánek | ✅ konsolidace doplní chybějící vektory KB (výpadek embeddingu) |
-| Později | reranker (model ke stažení), query expansion, multi-hop, GraphRAG, `about` hrany NCM → KB, knowledge gap detection, crawl, PDF, UI |
+| Reranker | ✅ bge-reranker-v2-m3 na GPU (`[llm.rerank]`, 7703): přeřadí 20 nejlepších kandidátů; 1. místo 30 → 49 %, MRR 0,46 → 0,62, hledání ~0,4 s; při výpadku nebo bez modelu platí RRF ([F3-blok10](../eval/reports/F3-blok10.md)) |
+| Měření | ✅ `golem kb bench` (`eval/kb/questions.toml`) |
+| Později | query expansion, multi-hop, GraphRAG, `about` hrany NCM → KB, knowledge gap detection, crawl, PDF, UI |
 
 ## 9. Rozhraní
 

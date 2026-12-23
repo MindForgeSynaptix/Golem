@@ -64,6 +64,8 @@ pub struct WebConfig {
     /// Kolik znaků obsahu vrátí jedno volání (`offset` pro pokračování).
     pub max_chars: usize,
     pub user_agent: String,
+    /// Čtečka PDF a dokumentů Office.
+    pub docs: Option<crate::doc::DocReader>,
 }
 
 impl Default for WebConfig {
@@ -80,6 +82,7 @@ impl Default for WebConfig {
                 "Mozilla/5.0 (compatible; GOLEM/{}; local agent)",
                 env!("CARGO_PKG_VERSION")
             ),
+            docs: None,
         }
     }
 }
@@ -434,9 +437,31 @@ async fn fetch_page(client: &reqwest::Client, cfg: &WebConfig, raw: &str) -> Res
             markdown,
         });
     }
+    let ext = document_ext(&mime, &final_url, &bytes);
+    if let (Some(ext), Some(docs)) = (ext, cfg.docs.clone()) {
+        let markdown = tokio::task::spawn_blocking(move || docs.text_of_bytes(&bytes, ext))
+            .await
+            .map_err(|e| e.to_string())??;
+        return Ok(Page { links: urls_in_text(&markdown), url: final_url, title: None, markdown });
+    }
     Err(format!(
-        "typ obsahu {mime:?} nástroj web nečte (jen HTML a text; PDF a obrázky zatím ne)"
+        "typ obsahu {mime:?} nástroj web nečte (jen HTML, text, PDF a dokumenty Office)"
     ))
+}
+
+/// Přípona dokumentu podle typu obsahu, adresy a začátku dat (servery typ často neuvádějí).
+fn document_ext(mime: &str, url: &str, bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"%PDF") {
+        return Some("pdf");
+    }
+    if !bytes.starts_with(b"PK") {
+        return None;
+    }
+    let path = url.split(['?', '#']).next().unwrap_or("").to_lowercase();
+    [("docx", "wordprocessingml"), ("xlsx", "spreadsheetml"), ("pptx", "presentationml")]
+        .into_iter()
+        .find(|(ext, kind)| mime.contains(kind) || path.ends_with(&format!(".{ext}")))
+        .map(|(ext, _)| ext)
 }
 
 // ---------------------------------------------------------------------------------------------

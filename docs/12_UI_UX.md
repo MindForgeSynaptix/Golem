@@ -14,25 +14,29 @@
 
 ## 2. Rozložení desktopu
 
+> Přepracováno 23. 12. 2026 podle zadání uživatele: rozložením jako Claude Code, česky.
+
 ```
-┌───────────────┬──────────────────────────────────────────┬──────────────────────┐
-│ PROJEKTY      │  Relace: „Oprava parseru“   [větev ▾]   │ PRAVÝ PANEL (záložky)│
-│ ▸ GOLEM       │                                          │ Soubory · Diff       │
-│ ▸ LocalAI     │  👤 Oprav padající test…                 │ Terminál · Náhled    │
-│               │  🤖 Přemýšlení ▸ (sbaleno)               │ Paměť · Plán/Todo    │
-│ RELACE        │     ⚙ grep "parse_tool" … 12 shod  ✓     │ Agenti · Úlohy       │
-│ • Oprava …    │     ✎ edit src/parser.rs  [diff ▾] ✓     │                      │
-│ • Hudba …     │     ▶ cargo test … 48/48 ✓               │                      │
-│               │  Hotovo: …                               │                      │
-│ AGENTI (2)    │                                          │                      │
-│ ◷ reviewer    │ ┌──────────────────────────────────────┐ │                      │
-│               │ │ Napiš zprávu…  @soubor /příkaz  🎤   │ │                      │
-│ ⚙ Nastavení   │ └──────────────────────────────────────┘ │                      │
-├───────────────┴──────────────────────────────────────────┴──────────────────────┤
-│ Qwen4-35B Q2 · think · 21 tok/s · ctx 38K/128K ▓▓▓░░ · VRAM 6.9/8 GB · RAM 13/16 │
-│ GPU: llm-main · paměť: 3 vzpomínky · režim: ask · RSI: nečinné                     │
-└──────────────────────────────────────────────────────────────────────────────────┘
+┌────────────────────┬──────────────────────────────────────────┬─────────────────────┐
+│ ○ Nová relace      │ ≡ Oprava parseru   projekt               │ Postup · Procesy ·  │
+│ + Vytvořit       › │                                          │ Kontext · Konektory │
+│   ┌──────────────┐ │        Oprav padající test… (uživatel)   │ · Média (tlačítka)  │
+│   │ Nový projekt │ │ ● Přemýšlení ›                           ├─────────────────────┤
+│   │ Rutina       │ │ ● Hledání  parse_tool                    │ zapnuté panely      │
+│   └──────────────┘ │ ● Úprava   src/parser.rs                 │ pod sebou           │
+│ Projekty           │ ● Příkaz   cargo test                    │                     │
+│ ▸ golem            │ ● Hotovo: …                              │                     │
+│     Oprava…    teď │ ┌──────────────────────────────────────┐ │                     │
+│     Hudba…    2 h  │ │ Napiš, co dál                        │ │                     │
+│                    │ │ Ptát se ▾          kontext 📎 🎤 ⫶ ↑ │ │                     │
+│ (logo) Golem v1.0  │ └──────────────────────────────────────┘ │                     │
+└────────────────────┴──────────────────────────────────────────┴─────────────────────┘
 ```
+
+- Nabídka „Vytvořit“ se otevře po najetí myší i z klávesnice. Chaty jsou pod svým projektem.
+- Tlačítka vpravo nahoře ukazují a skrývají panely; na úzkém okně panely překryjí chat.
+- Schvalovací karta je nad polem pro zprávu, ne v okně přes obrazovku.
+- Paměť, monitoring a nastavení se otevírají z nabídky u loga.
 
 ## 3. Obrazovky
 
@@ -41,12 +45,13 @@
 | Chat / relace | streamovaný Markdown, sbalitelné přemýšlení, karty nástrojů (vstup, výstup, čas, stav), inline diffy, přílohy (obrázky, audio přehrávač), větve, editace, regenerace, citace vzpomínek `[m:id]` (klik = detail) |
 | Schvalovací dialog | co, kde, proč, riziko, diff/příkaz; „povolit jednou / v této relaci / vždy (pravidlo)“ |
 | Projekty | seznam, instrukce `GOLEM.md`, backlog, relace, paměť projektu, index |
+| Dokumenty | ✅ knowledge base: přidání souborů, složek a stránek, hledání stejné jako u agenta, odebrání |
 | Agenti | běžící subagenti, jejich kontext, stav, zrušení; definice agentů (editor) |
 | Úlohy | background a plánované úlohy, workflow, cron, historie běhů |
 | Paměť | graf asociací, časová osa, filtry, editace, metriky paměti – ✅ F3 blok 4 (graf zatím sousedé jedné vzpomínky; docs/06 kap. 9) |
-| Skilly | knihovna, metriky (A/B delta, použití), Ctx2Skill běhy, schvalování návrhů |
-| Studio (Trenažér) | průvodce jobem (výběr metody, kvantizace, REAP, export – inspirace Unsloth Studio), VRAM estimátor, živé grafy loss/lr, porovnání běhů, registry modelů, Data Recipes (dataset z PDF/CSV/DOCX/repozitáře) |
-| Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač |
+| Skilly | knihovna, metriky (A/B delta, použití), Ctx2Skill běhy, schvalování návrhů – ✅ „Dovednosti“: učení z podkladů, přínos s intervalem, schválení, mezery ve znalostech |
+| Studio (Trenažér) | průvodce jobem (výběr metody, kvantizace, REAP, export – inspirace Unsloth Studio), VRAM estimátor, živé grafy loss/lr, porovnání běhů, registry modelů, Data Recipes (dataset z PDF/CSV/DOCX/repozitáře) – ✅ „Trénink“: příprava dat, trénink, křivka učení, srovnání s původním i hlavním modelem, schválení |
+| Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač – ✅ „Zlepšování“: varianty s výsledkem a diffem, spuštění kola, nasazení, zkouška na části chatů, vrácení |
 | Média | galerie obrázků, audio/hudba knihovna, generování s parametry |
 | Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty). F2 ✅ panel Monitoring (dlaždice s průběhem, měřáky, tabulky Agent a Nástroje), VRAM/teplota ve stavovém řádku, `golem monitor` – [F2-monitoring](../eval/reports/F2-monitoring.md) |
 | Nastavení | modely a profily, oprávnění, hlas, persony, MCP servery, pluginy, zálohy (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |

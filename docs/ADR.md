@@ -91,7 +91,8 @@ označit „nahrazeno“.
 - **Alternativy:** zůstat jen u llama.cpp (jistota, pomalejší); fork Straty (neudržitelné tempo vydání).
 - **Důsledky:** dvě sady parametrů a testů; smoke test a golem-bench musí běžet proti oběma.
 - **Výsledek A/B (14. 12. 2026):** výchozí zůstává llama.cpp – na 16 GB RAM je Strata v agentním tahu ~1,9×
-  pomalejší (40–47 % expertů z disku). Strata zůstává nainstalovaná jako druhý backend; opakovat při 32 GB RAM.
+  pomalejší (40–47 % expertů z disku). Strata zůstává nainstalovaná jako druhý backend.
+- **Opakování s 32 GB RAM (23. 12. 2026):** llama.cpp dál vede, agentní relace 21 s proti 36 s.
 
 ## ADR-016 Unsloth: Core v trenažéru, Studio jen jako inspirace a volitelná aplikace (14. 12. 2026)
 - **Kontext:** Unsloth Core je Apache-2.0, Unsloth Studio/Desktop (kompletní harness s tréninkem v UI) je AGPL-3.0.
@@ -113,3 +114,12 @@ označit „nahrazeno“.
   UD-Q2_K_XL (16,2 GB); PLE tabulka se nestahuje znovu (hardlink / `--model-path`). Volba podle F0.
 - **Upřesnění po instalaci:** Strata UD-Q2_K_XL neumí a buildy `.strata` mají vlastní PLE tabulku (Compact v3 =
   15,3 GB + 11,5 GB). Naši tabulku znovu použije jen GGUF build Unsloth (UD-IQ3_XXS 17,2 GB).
+
+## ADR-019 Trenažér malých modelů bez Unsloth (23. 12. 2026)
+- **Kontext:** Unsloth vyžaduje `torchao` a to nemá pro PyTorch cu130 balíček pro Windows. Lokálně trénujeme jen
+  modely do pár miliard parametrů, kde jeho úspory paměti nerozhodují.
+- **Rozhodnutí:** `python/trainer` používá Transformers, PEFT, TRL a bitsandbytes. Mění to ADR-016 v části „Core
+  v trenažéru“; pro Qwen4 na pronajaté GPU s Linuxem zůstává Unsloth první volbou.
+- **Důsledky:** worker není MCP server, ale proces nad složkou jobu (`job.json`, data, `events.jsonl`). Složka je
+  soběstačná, takže stejný job půjde spustit i na jiném stroji. Stahování cizího kódu z Hugging Face (hub kernels)
+  je vypnuté.

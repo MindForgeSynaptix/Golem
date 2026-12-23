@@ -1,0 +1,140 @@
+# Soubory ke stažení (`python scripts/fetch_models.py [skupina]`): zdroj, velikost a SHA-256 jsou pevné,
+# při neshodě se soubor zahodí. Cíl je relativní ke kořeni GOLEMu; složka `model/` není v gitu.
+
+[image]
+about = "generování a úpravy obrázků (docs/10 kap. 3)"
+
+[[image.file]]
+url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1288-addada6/sd-master-addada6-bin-win-cuda12-x64.zip"
+sha256 = "dd6fa12bf31e89e6a4fb663f4626191d761faff46563eabad4dac5bbdd4a4a1e"
+path = "model/bin/sdcpp"
+unzip = true
+license = "MIT"
+
+[[image.file]]
+url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1288-addada6/cudart-sd-bin-win-cu12-x64.zip"
+sha256 = "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"
+path = "model/bin/sdcpp"
+unzip = true
+license = "NVIDIA CUDA EULA (knihovny runtime)"
+
+[[image.file]]
+url = "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-UD-Q4_K_XL.gguf"
+size = 2546341152
+sha256 = "f6e3fb6c2cdc869d16e66c719e94f2c02095d195967230e759a2d77fe814c71f"
+path = "model/image/Qwen3-4B-UD-Q4_K_XL.gguf"
+license = "Apache-2.0"
+
+[[image.file]]
+url = "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q8_0.gguf"
+size = 4300629440
+sha256 = "0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28"
+path = "model/image/flux-2-klein-4b-Q8_0.gguf"
+license = "Apache-2.0"
+
+[[image.file]]
+url = "https://huggingface.co/Comfy-Org/flux2-klein-4B/resolve/main/split_files/vae/flux2-vae.safetensors"
+size = 336211292
+sha256 = "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"
+path = "model/image/flux2-vae.safetensors"
+license = "Apache-2.0"
+
+[[image.file]]
+url = "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/c61c0e422dc8b541b7548cf33a4ef8302b0f8085/z_image_turbo-Q6_K.gguf"
+size = 5263239104
+sha256 = "319f627beac8059b7546f36a7b4d5097b7f4ee6a1fc37585d0f75ca1d12d01af"
+path = "model/image/z_image_turbo-Q6_K.gguf"
+license = "Apache-2.0"
+
+[[image.file]]
+url = "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors"
+size = 335304388
+sha256 = "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+path = "model/image/flux1-vae.safetensors"
+license = "Apache-2.0"
+
+[docs]
+about = "Čtení PDF (knihovna z Chromu)"
+
+[[docs.file]]
+url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8218/pdfium-win-x64.tgz"
+size = 4178921
+sha256 = "b2618ee0062c49b784d42457f8ec9a7fa600f2068f3a3da29abed81966eae6ec"
+path = "model/bin/pdfium"
+unzip = true
+license = "BSD-3-Clause / Apache-2.0"
+
+[voice]
+about = "Hlas: přepis řeči (Parakeet, i česky) a mluvení (Supertonic), vše na procesoru"
+
+[[voice.file]]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
+size = 488251891
+sha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"
+path = "model/voice"
+unzip = true
+license = "CC-BY-4.0 (NVIDIA)"
+
+[[voice.file]]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+size = 643854
+sha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+path = "model/voice/silero_vad.onnx"
+license = "MIT"
+
+[[voice.file]]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2"
+size = 128774318
+sha256 = "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"
+path = "model/voice"
+unzip = true
+license = "OpenRAIL-M (Supertone)"
+
+# Jen pro sestavení pomocného programu golem-voice (tools/golem-voice).
+[[voice.file]]
+url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2"
+sha256 = "c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07"
+path = "model/bin/sherpa"
+unzip = true
+license = "Apache-2.0"
+
+[audio]
+about = "Hudba (ACE-Step 1.5) a zvukové efekty (Stable Audio 3 Small SFX)"
+
+[[audio.file]]
+url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-bin-windows-x64-cuda13.3.zip"
+sha256 = "fa125a53e4218e71927d7aaa2e879e0c619fa911a4f56adf2c680632992cd3f0"
+path = "model/bin/audiocpp"
+unzip = true
+license = "Apache-2.0"
+
+[[audio.file]]
+url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-cudart-windows-x64-cuda13.3.zip"
+sha256 = "a93baa4b3807e32eac5aa7024fbaff2a7a4091d1b65cfac15b84e91382375c89"
+path = "model/bin/audiocpp"
+unzip = true
+license = "NVIDIA CUDA EULA (knihovny runtime)"
+
+[[audio.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/6746e8cdff91c04c61290d52d6b115f07b61c6ff/ACE-Step1.5-GGUF/turbo/ace-step-1.5-turbo-q8_0.gguf"
+size = 6185468096
+sha256 = "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+path = "model/audio/ace-step-1.5-turbo-q8_0.gguf"
+license = "MIT"
+
+[[audio.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/6746e8cdff91c04c61290d52d6b115f07b61c6ff/Stable-Audio-3-Small-SFX-GGUF/stable-audio-3-small-sfx-q8_0.gguf"
+size = 1683576512
+sha256 = "bfe435d2c5841868a7025433929ee250e51e491be369a279f341221539c71841"
+path = "model/audio/stable-audio-3-small-sfx-q8_0.gguf"
+license = "Stability AI Community License (zdarma do 1 mil. USD ročních příjmů)"
+
+[trainer]
+about = "převod natrénovaných modelů do GGUF (docs/09); PyTorch a spol. instaluje uv, viz python/pyproject.toml"
+
+[[trainer.file]]
+git = "https://github.com/ggml-org/llama.cpp"
+commit = "759d43c1ea14b12bcc18b1dc4405da3a8d46ed69"  # b13141, stejný build jako llama-server
+path = "data/tools/llama.cpp"
+files = ["/convert_hf_to_gguf.py", "/convert_lora_to_gguf.py", "/conversion/", "/gguf-py/", "/LICENSE"]
+license = "MIT"

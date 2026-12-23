@@ -1,17 +1,16 @@
-{# RSI – návrh mutace varianty. Profil "think-deep". #}
-Navrhni JEDNU cílenou změnu artefaktu „{{ artifact_name }}“ (úroveň {{ level }}), která řeší
-popsané slabé místo. Pravidla:
-- změna musí být malá a vysvětlitelná; žádné změny bezpečnostních pravidel, auditu, evaluace ani oprávnění,
-- nesmí „učit na test“ (žádné konkrétní odpovědi z evaluačních úloh),
-- uveď hypotézu, jak změna zlepší metriku, a jaké riziko regrese hrozí.
-
-Vrať JSON: {"hypothesis", "risk", "diff" (unified diff artefaktu), "expected_effect"}.
+Navrhni JEDNU malou změnu, která odstraní popsané slabé místo agenta GOLEM.
 
 SLABÉ MÍSTO:
-{{ weakness }}
+{{weakness}}
 
-RODIČOVSKÁ VARIANTA ({{ parent_id }}, skóre {{ parent_score }}):
-{{ artifact }}
+ROZBOR:
+{{analysis}}
 
-REFLEXE NAD SELHÁNÍMI RODIČE:
-{{ reflections }}
+CO SE UŽ ZKOUŠELO:
+{{history}}
+
+Měníš: {{target}}
+{{rules}}
+
+SOUČASNÉ ZNĚNÍ:
+{{artifact}}

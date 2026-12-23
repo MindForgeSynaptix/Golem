@@ -1,0 +1,18 @@
+# Pomocný program pro hlas (docs/10 kap. 1). Vlastní workspace: nativní knihovnu sherpa-onnx tak
+# nepotřebuje, kdo sestavuje zbytek Golema, a pád nativního kódu neshodí démona.
+# Sestavení: python scripts/build_voice.py
+[workspace]
+
+[package]
+name = "golem-voice"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+serde_json = "1"
+sherpa-onnx = "=2.0.4"
+
+[profile.release]
+strip = true

@@ -93,7 +93,35 @@ NCM konsolidace ─► reflexe selhání ────────┼─► RSI n
 Trenažér ─► LoRA kandidát (R6) ────────────┘                                   └─► NCM záznam
 ```
 
-## 8. Implementační kroky (F6)
+## 8. Co je naprogramované (F6, 23. 12. 2026)
+
+`golem evolve run` provede jedno kolo, v aplikaci je to obrazovka **Zlepšování**. Kód:
+`golem-app/src/evolve.rs` (varianty, nasazení, canary), `golem-cli/src/evolve.rs` (kolo),
+`golem-server/src/evolve.rs` (panel a noční spouštění), brána `golem_evolve::gate` beze změny.
+
+| Návrh v tomto dokumentu | Skutečnost | Proč |
+|---|---|---|
+| varianta = git worktree | složka `data/evolve/<id>/files` se změněnými soubory, čte se přes zbytek GOLEMu jako vrstva | varianta mění jen prompt nebo nastavení, kopie repozitáře a git by byly navíc; funguje i bez gitu |
+| archiv v SQLite | `variant.json` u každé varianty | desítky záznamů, čitelné a zálohované samy |
+| R1: libovolné parametry | 8 parametrů s rozsahy (`PARAMS`) | parametry sandboxu, sítě a oprávnění se měnit nesmí |
+| R2: libovolné prompty | 2 prompty (`PROMPTS`); oddíly o oprávněních a o datech musí zůstat stejné, změna nejvýš +700 znaků, bez slov z úloh | jinak by šlo skóre zvednout opsáním úloh nebo oslabením pravidel |
+| R3: skilly v kole | mají vlastní měření `golem skill learn / trace / bench` | dovednost se měří na úlohách ze svého oboru |
+| váhy paměti (NCM) | nemění se | paměť má vlastní benchmark (docs/16), golem-bench ji neměří |
+
+Průběh měření: 6 nejslabších úloh (stačí jen varianta lepší o 15 p. b.) → bezpečnostní úlohy →
+zbytek vývojové sady → dvě opakování úloh, které se zhoršily → **potvrzení**, při kterém se změří
+znovu varianta i výchozí stav → skrytá sada → brána. Potvrzení je tu proto, že z několika
+zkoušených variant vždycky některá vyjde lépe náhodou.
+
+- Výchozí stav platí pro konkrétní model, nastavení, úlohy i sestavení GOLEMa; po změně se měří znovu.
+- Bez úloh v `eval/holdout` se nic nenasadí samo; prošlá varianta čeká na uživatele.
+- Nasazení zálohuje původní soubory, `golem evolve rollback <id>` je vrátí. Když se soubor mezitím
+  změnil, nasazení i návrat odmítne.
+- Canary: každý desátý nový chat běží s variantou, po 30 úkolech se rozhodne.
+- Noční kola zapíná `[evolve] enabled`; začnou, až agent `idle_min` minut nepracuje, a práce
+  uživatele je přeruší. Přerušené kolo naváže.
+
+## 9. Implementační kroky (F6), původní plán
 
 1. Archiv variant (SQLite + git worktrees), formát varianty (`variant.toml`: rodič, diff, skóre).
 2. Evolver agent + prompty mutací (`prompts/rsi/`).

@@ -63,7 +63,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 
 | Funkce | Modul | Fáze |
 |---|---|---|
-| Práce s PDF, OCR | golem-tools `pdf_extract` (pdfium), `ocr` (Qwen4 vision) | F2/F4 |
+| Práce s PDF, OCR | `golem-doc` (pdfium, Office) v nástroji `read`, skeny přes vidění | F4 ✅ |
 | Webové vyhledávání, procházení webu, extrakce webového obsahu | golem-tools `web`, `browser_*` | F2 |
 | Citace zdrojů, ověřování faktů, porovnávání zdrojů | research agent + knowledge base | F3 |
 | Aktualizace znalostí | knowledge base (re-crawl, verze) | F3 |
@@ -76,10 +76,10 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Funkce | Modul | Fáze |
 |---|---|---|
 | Práce s obrázky, analýza obrázků, multimodální vstupy | Qwen4 + mmproj | F1/F4 |
-| Generování obrázků (a editace) | golem-media + sd-server | F4 |
-| Generování audia, zvukové efekty, hudba | golem-media + python/media (Stable Audio, ACE-Step) | F4 |
-| Rozpoznávání řeči, převod textu na řeč, hlasová komunikace, ovládání hlasem | golem-media voice (sherpa-onnx/whisper) | F4 |
-| Generování videa, analýza videa | sd.cpp Wan (generování), snímky → vision (analýza) | F8 / F4 |
+| Generování obrázků (a editace) | golem-media + sd-cli | F4 ✅ |
+| Generování audia, zvukové efekty, hudba | golem-media + audiocpp_cli (Stable Audio 3, ACE-Step 1.5) | F4 ✅ |
+| Rozpoznávání řeči, převod textu na řeč, hlasová komunikace, ovládání hlasem | golem-media voice + golem-voice (sherpa-onnx) | F4 ✅ |
+| Generování videa, analýza videa | sd.cpp Wan (generování); ffmpeg, vidění a přepis (analýza ✅, skládání ✅) | F8 / F4 |
 | Multimodální výstupy | UI (obrázky, audio přehrávač, video) | F4 |
 | Computer use (harness parita) | golem-tools `screen_*` | F4 |
 
@@ -118,7 +118,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Učení z předchozích úloh, adaptivní chování | NCM + Trace2Skill + RSI | F3/F5/F6 |
 | Uživatelská zpětná vazba, hodnocení odpovědí | UI 👍/👎 + komentář → event → datasety | F2 |
 | Rekurzivní sebezlepšování (RSI) | golem-evolve | F6 |
-| Přetrénování MTP drafteru po fine-tunu, early stopping, multi-LoRA | trenažér (Unsloth Core) | F7 |
+| Přetrénování MTP drafteru po fine-tunu, early stopping, multi-LoRA | trenažér | F7 |
 | REAP prořezání expertů MoE, decision („System One“) modely | trenažér | F7 |
 | Data Recipes (dataset z PDF/CSV/DOCX/repozitáře), relace → trace | Dataset Builder | F7 |
 | `@jméno-skillu` explicitní načtení skillu | golem-context / golem-skills | F2 |

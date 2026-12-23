@@ -1,0 +1,11 @@
+id = "reasoning/discount-order"
+family = "reasoning"
+split = "dev"
+difficulty = 3
+timeout_s = 420
+profile = "think"
+prompt_file = "discount-order.prompt.md"
+
+[verifier]
+kind = "regex"
+pattern = '(?i)rozdíl:\**\s*`?\s*79\s*Kč'

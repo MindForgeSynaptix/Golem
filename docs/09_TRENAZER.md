@@ -22,12 +22,9 @@ python/trainer worker ── Unsloth · TRL · PEFT · Optuna · datasets · lla
 Události jobu (`train.progress`: krok, loss, lr, grad norm, tok/s, VRAM, ETA) jdou event busem
 do UI (živé grafy) a do experiment trackingu.
 
-**Backend tréninku je vyměnitelný** (`[trainer] backend`):
-
-| Backend | Co to je | Kdy |
-|---|---|---|
-| `unsloth-core` (výchozí) | náš `python/trainer` worker s knihovnou Unsloth (Apache-2.0), TRL, PEFT | vždy – plná kontrola, autonomní režim, vzdálený worker |
-| `unsloth-studio` (volitelný) | nainstalovaná aplikace Unsloth Desktop/Studio řízená přes její MCP (`start_training`, `list_training_runs`) a API | když chceš hotové UI Studia; GOLEM jen zadá job a čte výsledky. Studio je AGPL-3.0 – jen jako samostatná aplikace, žádný jeho kód v GOLEMu |
+**Čím se trénuje:** worker `python/trainer` nad Transformers, PEFT, TRL a bitsandbytes (ADR-019). Složka jobu je
+soběstačná, takže stejný job půjde spustit i na jiném stroji; pro Qwen4 na pronajaté GPU s Linuxem je první volbou
+Unsloth. Unsloth Studio (AGPL-3.0) by šlo připojit jen jako samostatnou aplikaci přes její MCP, zatím se nepoužívá.
 
 ## 2. Realita hardwaru (důležité)
 
@@ -142,7 +139,34 @@ train/val → verze datasetu (BLAKE3 hash, datasheet).
 - Artefakty (adaptér/GGUF) zpět přes rsync/HTTP, ověření hashe, registrace.
 - Cenový limit a automatické vypnutí instance po dokončení / při nečinnosti.
 
-## 9. Implementační kroky (F7)
+## 9. Co je naprogramované (F7, 23. 12. 2026)
+
+Lokální větev: malý specialista od dat po schválený model.
+
+```
+config/trainer/<jméno>.toml           popis: základní model, zadání, kategorie, [hyper]
+golem train data <jméno>              hlavní model napíše příklady, zkontrolují se a vyčistí
+golem train run <jméno>               odhad VRAM → volba metody a dávky → GPU lease → trénink → GGUF
+golem train eval <jméno> [--with-main]   proti původnímu modelu na ručně psané sadě
+golem train approve | archive | resume | stop
+```
+
+V aplikaci je to obrazovka **Trénink**. Kód: `golem-app/src/train.rs` (joby, registr, měření),
+`golem-trainer` (odhad VRAM a plán), `python/trainer` (trénink a převod), `golem-server/src/train.rs`.
+
+- **Data:** každá dávka má jiný styl a téma. Vyřadí se kopie, příklady podobné měřicí sadě a ty,
+  u kterých se model při slepé kontrole neshodl s vlastním zadáním. Texty s hesly nebo klíči neprojdou.
+- **Měření:** původní i dotrénovaný model dostanou stejné zadání, kvantizaci a gramatiku, která
+  dovolí jen názvy kategorií. Rozdíl má párový 95% interval; bez dolní meze nad nulou chce schválení
+  potvrdit podruhé.
+- **Trénink:** LoRA nebo QLoRA (podle VRAM), nejlepší checkpoint podle loss na odložených datech,
+  early stopping, navázání po přerušení. GPU se vrací hlavnímu modelu hned po posledním kroku.
+- **Schválený model zatím nic neřídí.** Zapojení do routeru je samostatný krok.
+
+Neuděláno: DPO přes `golem train` (worker ho umí, ověřeno na miniaturním modelu; chybí preferenční data), GRPO, Optuna, multi-LoRA, drafter,
+REAP, vzdálený worker a Qwen4 na cloudu (potřebuje pronajatou GPU a účet).
+
+## 10. Implementační kroky (F7), původní plán
 
 0. (Rychlá cesta, volitelně) vyzkoušet trénink v Unsloth Desktop/Studio ručně – UI, presety a
    časy pro tento notebook poslouží jako reference pro náš Studio UI a VRAM estimátor.

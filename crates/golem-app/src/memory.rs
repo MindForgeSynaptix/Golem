@@ -74,28 +74,32 @@ fn looks_like_debugging(text: &str) -> bool {
     .any(|w| t.contains(w))
 }
 
+/// Zapnutý pomocný server `[llm.<section>]` (`embed`, `rerank`): adresa a název modelu.
+pub(crate) fn aux_server(env: &GolemEnv, section: &str) -> Option<(String, String)> {
+    let e = env.get(&["llm", section])?;
+    if !e.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let host = e
+        .get("host")
+        .and_then(|v| v.as_str())
+        .unwrap_or("127.0.0.1");
+    let port = e.get("port").and_then(|v| v.as_integer())?;
+    let model = e
+        .get("model")
+        .and_then(|v| v.as_str())
+        .and_then(|p| Path::new(p).file_stem())
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| section.into());
+    Some((format!("http://{host}:{port}"), model))
+}
+
 /// `[llm.embed]`: (URL serveru, id modelu, instrukce dotazu, rozměr); `None` = vypnutý.
 pub(crate) fn embed_settings(
     env: &GolemEnv,
 ) -> Option<(String, String, Option<String>, Option<usize>)> {
-    env.get(&["llm", "embed"]).and_then(|e| {
-        if !e.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
-            return None;
-        }
-        let host = e
-            .get("host")
-            .and_then(|v| v.as_str())
-            .unwrap_or("127.0.0.1");
-        let port = e.get("port").and_then(|v| v.as_integer())?;
-        let model = e
-            .get("model")
-            .and_then(|v| v.as_str())
-            .and_then(|p| {
-                Path::new(p)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-            })
-            .unwrap_or_else(|| "embed".into());
+    let (url, model) = aux_server(env, "embed")?;
+    env.get(&["llm", "embed"]).map(|e| {
         let instruction = e
             .get("query_instruction")
             .and_then(|v| v.as_str())
@@ -105,7 +109,7 @@ pub(crate) fn embed_settings(
             .and_then(|v| v.as_integer())
             .filter(|d| *d > 0)
             .map(|d| d as usize);
-        Some((format!("http://{host}:{port}"), model, instruction, dims))
+        (url, model, instruction, dims)
     })
 }
 

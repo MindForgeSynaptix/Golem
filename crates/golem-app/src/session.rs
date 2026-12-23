@@ -110,7 +110,10 @@ pub async fn open(
             }
         }
         None => {
-            let mut s = Session::new(env.system_prompt(project, mode_name)?, tool_ctx(env, project));
+            let mut s = Session::new(
+                env.system_prompt(project, mode_name)?,
+                tool_ctx(env, project),
+            );
             s.persona = env.persona.as_ref().map(|p| p.id.clone());
             let record = SessionRecord {
                 id: s.id.to_string(),
@@ -134,6 +137,8 @@ pub fn tool_ctx(env: &GolemEnv, project: &Path) -> ToolContext {
     ctx.checkpoints = Some(golem_tools::checkpoint::FileCheckpoints::new(
         env.data_dir().join("blobs"),
     ));
+    ctx.docs = env.docs();
+    ctx.vision = env.vision().then(|| env.data_dir().join("blobs"));
     ctx
 }
 
@@ -156,12 +161,20 @@ pub fn checkpoint_list(s: &Session) -> String {
                 cp.files
                     .iter()
                     .take(3)
-                    .map(|f| f.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())
+                    .map(|f| f
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default())
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
         };
-        out.push_str(&format!("\n {:>2}. {when} „{}“ – {files}", n - i, cp.prompt));
+        out.push_str(&format!(
+            "\n {:>2}. {when} „{}“ – {files}",
+            n - i,
+            cp.prompt
+        ));
     }
     out
 }
@@ -193,7 +206,12 @@ pub fn rewind_summary(r: &golem_agent::RewindReport, project: &Path) -> String {
         };
         out.push_str(&format!("\n  {} – {what}", rel(p)));
     }
-    if r.files.iter().any(|(_, x)| matches!(x, FileRestore::Restored { .. } | FileRestore::Deleted { .. })) {
+    if r.files.iter().any(|(_, x)| {
+        matches!(
+            x,
+            FileRestore::Restored { .. } | FileRestore::Deleted { .. }
+        )
+    }) {
         out.push_str("\n  (stav před vrácením je v blob store, viz událost session.rewound; změny přes shell se nevracejí)");
     }
     out
@@ -220,7 +238,7 @@ pub async fn branch(
         ..Default::default()
     };
     rec.compactions = s.compactions;
-    rec.state = session_state(s);
+    rec.state = next_state(&record.state, s);
     store.save_session(&rec, &s.messages).await?;
     audit_rewind(store, s, &report).await;
     let ev = golem_types::Event::draft(
@@ -241,11 +259,15 @@ pub async fn sessions_tree(
 ) -> anyhow::Result<String> {
     let list = store.list_sessions(&project.to_string_lossy(), 50).await?;
     if list.is_empty() {
-        return Ok(format!("Projekt {} nemá uložené relace.", project.display()));
+        return Ok(format!(
+            "Projekt {} nemá uložené relace.",
+            project.display()
+        ));
     }
     let ids: std::collections::HashSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
-    let mut out =
-        String::from("Relace projektu (nejnovější nahoře; přepnutí: /switch <id> nebo --resume <id>):");
+    let mut out = String::from(
+        "Relace projektu (nejnovější nahoře; přepnutí: /switch <id> nebo --resume <id>):",
+    );
     fn walk(
         out: &mut String,
         list: &[golem_store::SessionSummary],
@@ -254,7 +276,11 @@ pub async fn sessions_tree(
         current: Option<&str>,
     ) {
         let when = chrono::DateTime::parse_from_rfc3339(&node.updated_at)
-            .map(|t| t.with_timezone(&chrono::Local).format("%d.%m. %H:%M").to_string())
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%d.%m. %H:%M")
+                    .to_string()
+            })
             .unwrap_or_default();
         let branch = node
             .branch_turn
@@ -262,13 +288,21 @@ pub async fn sessions_tree(
             .unwrap_or_default();
         out.push_str(&format!(
             "\n{}{}{} {when} · {} tahů{branch} · {}",
-            if current == Some(node.id.as_str()) { "→ " } else { "  " },
+            if current == Some(node.id.as_str()) {
+                "→ "
+            } else {
+                "  "
+            },
             "   ".repeat(depth) + if depth > 0 { "↳ " } else { "" },
             node.id,
             node.user_messages,
             node.title.as_deref().unwrap_or("(bez názvu)")
         ));
-        for child in list.iter().rev().filter(|c| c.parent_id.as_deref() == Some(&node.id)) {
+        for child in list
+            .iter()
+            .rev()
+            .filter(|c| c.parent_id.as_deref() == Some(&node.id))
+        {
             walk(out, list, child, depth + 1, current);
         }
     }
@@ -329,7 +363,7 @@ pub async fn persist(
         record.title = first_user_text(&session.messages);
     }
     record.compactions = session.compactions;
-    record.state = session_state(session);
+    record.state = next_state(&record.state, session);
     store.save_session(record, &session.messages).await?;
     Ok(kv)
 }
@@ -346,9 +380,39 @@ fn first_user_text(messages: &[Message]) -> Option<String> {
         })
         .map(|t| {
             // první řádek za blokem prostředí
-            let body = t.rsplit("\n\n").next().unwrap_or(&t).to_string();
-            body.lines().next().unwrap_or("").chars().take(80).collect()
+            title_from(t.rsplit("\n\n").next().unwrap_or(&t))
         })
+}
+
+/// Název relace ze zprávy: první neprázdný řádek, nejvýš 60 znaků, nedělí slovo.
+pub fn title_from(text: &str) -> String {
+    const MAX: usize = 60;
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.chars().count() <= MAX {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(MAX).collect();
+    let cut = match cut.rfind(char::is_whitespace) {
+        Some(i) if i >= cut.len() / 2 => &cut[..i],
+        _ => &cut,
+    };
+    format!(
+        "{}…",
+        cut.trim_end_matches([' ', ',', '.', ':', ';', '–', '-', '('])
+    )
+}
+
+/// Nový stav relace; zkoušenou variantu sebezlepšování relace nezná, drží ji jen záznam.
+fn next_state(old: &serde_json::Value, s: &Session) -> serde_json::Value {
+    let mut state = session_state(s);
+    if let Some(v) = old.get("variant") {
+        state["variant"] = v.clone();
+    }
+    state
 }
 
 /// Stav relace mimo zprávy: viděné soubory (pravidlo „přečti než přepíšeš“) a taint.
@@ -403,4 +467,23 @@ pub fn restore_state(s: &mut Session, state: &serde_json::Value) {
         .get("tainted")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::title_from;
+
+    #[test]
+    fn title_is_first_line_cut_at_word() {
+        assert_eq!(title_from("\n  Oprav testy \ndruhý řádek"), "Oprav testy");
+        let t = title_from(
+            "Spusť testy (python -m pytest -q), najdi chybu a oprav ji. Postup si napiš do todo.",
+        );
+        assert_eq!(
+            t,
+            "Spusť testy (python -m pytest -q), najdi chybu a oprav ji…"
+        );
+        assert_eq!(title_from(&"ž".repeat(100)).chars().count(), 61);
+        assert_eq!(title_from(""), "");
+    }
 }

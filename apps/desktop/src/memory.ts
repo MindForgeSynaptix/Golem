@@ -98,7 +98,7 @@ export interface MemoryFilter {
   pinned: boolean;
 }
 
-type Pending = "overview" | "browse" | "more" | "node" | "edit" | "forget_record";
+type Pending = "overview" | "browse" | "more" | "node" | "edit" | "forget_record" | "cite";
 
 /** Hodnota filtru Stav, která místo vzpomínek vypíše záznamy rozhovorů. */
 export const RECORDS = "records";
@@ -114,6 +114,9 @@ interface MemoryState {
   records: MemoryRecord[];
   record: MemoryRecord | null;
   error: string | null;
+  /** Citace z odpovědí: `false` = taková vzpomínka v paměti není. */
+  cites: Record<string, boolean>;
+  checkCite: (id: string) => void;
   consolidating: "dry" | "run" | null;
   consolidation: { ok: boolean; report: ConsolidationReport | null; error?: string } | null;
   refresh: () => void;
@@ -134,6 +137,7 @@ interface MemoryState {
 const EMPTY: MemoryFilter = { text: "", scope: "", kind: "", status: "active", pinned: false };
 let seq = 0;
 const pending = new Map<number, Pending>();
+const citing = new Map<number, string>();
 let lastBrowse = 0;
 let textTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -173,6 +177,11 @@ export const useMemory = create<MemoryState>((set, get) => ({
   detail: null,
   records: [],
   record: null,
+  cites: {},
+  checkCite: (id) => {
+    if (id in get().cites || [...citing.values()].includes(id)) return;
+    citing.set(request("cite", { op: "show", id }), id);
+  },
   error: null,
   consolidating: null,
   consolidation: null,
@@ -252,6 +261,13 @@ export const useMemory = create<MemoryState>((set, get) => ({
     const kind = pending.get(m.req);
     pending.delete(m.req);
     const r = m.result ?? {};
+    if (kind === "cite") {
+      const id = citing.get(m.req);
+      citing.delete(m.req);
+      // jiná chyba než „neexistuje“ o citaci nic neříká
+      if (id && (!r.error || /neexistuje/.test(r.error))) set({ cites: { ...get().cites, [id]: !r.error } });
+      return;
+    }
     if (r.error) {
       set({ error: r.error, loading: kind === "browse" ? false : get().loading });
       return;
@@ -297,7 +313,7 @@ export const useMemory = create<MemoryState>((set, get) => ({
 
 /** Otevře panel Paměť (volitelně rovnou na vzpomínce – klik na citaci `[m:id]`). */
 export function openMemory(id?: string) {
-  useGolem.getState().setMemoryOpen(true);
+  useGolem.getState().setView("memory");
   if (id) useMemory.getState().select(id);
 }
 

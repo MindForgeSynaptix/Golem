@@ -4,9 +4,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
-use golem_llm::{Embedder, HttpEmbedder};
+use golem_llm::{Embedder, HttpEmbedder, HttpReranker, Reranker};
 use golem_memory::kb::{DocFormat, title_of};
 use golem_memory::{AddOutcome, KbConfig, KnowledgeBase, NewDocument};
 use golem_tools::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec, parse_args};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
 
-use crate::memory::{embed_settings, project_scope};
+use crate::memory::{aux_server, embed_settings, project_scope};
 use crate::setup::GolemEnv;
 
 /// Instrukce dotazu pro Qwen3-Embedding (asymetrický model): hledají se pasáže dokumentů.
@@ -38,10 +39,14 @@ pub struct KbSettings {
     pub db: PathBuf,
     pub cfg: KbConfig,
     embed: Option<(String, String, Option<String>, Option<usize>)>,
+    /// `[llm.rerank]`: adresa, model, limit jednoho volání.
+    rerank: Option<(String, String, Duration)>,
     /// Větší soubory se při importu přeskočí.
     pub max_file_kb: u64,
     /// Nejvýš tolik souborů z jedné složky.
     pub max_files: usize,
+    /// Čtečka PDF a dokumentů Office.
+    docs: Option<golem_tools::doc::DocReader>,
 }
 
 impl KbSettings {
@@ -78,7 +83,19 @@ impl KbSettings {
             db: env.data_dir().join("golem.db"),
             cfg,
             embed,
+            // bez staženého modelu server neběží a každé hledání by na něj marně čekalo
+            rerank: aux_server(env, "rerank")
+                .filter(|_| {
+                    env.get(&["llm", "rerank", "model"])
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|m| env.root.join(m).exists())
+                })
+                .map(|(url, model)| {
+                    let ms = int("rerank_timeout_ms", 5000) as u64;
+                    (url, model, Duration::from_millis(ms))
+                }),
             max_file_kb: int("max_file_kb", 1024) as u64,
+            docs: env.docs(),
             max_files: int("max_files", 2000) as usize,
         })
     }
@@ -90,29 +107,37 @@ impl KbSettings {
             .map(|e| Arc::new(e.with_query_instruction(instruction).with_dims(dims)) as _)
     }
 
+    fn reranker(&self) -> Option<Arc<dyn Reranker>> {
+        let (url, model, timeout) = self.rerank.clone()?;
+        HttpReranker::new(url, model, timeout)
+            .ok()
+            .map(|r| Arc::new(r) as _)
+    }
+
     /// Sdílená KB procesu; při chybě otevření `None`.
     pub async fn open(&self) -> Option<Arc<KnowledgeBase>> {
         shared_cell(&self.db)
-            .get_or_init(|| async {
-                let store = match golem_store::SqliteStore::open(&self.db).await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        tracing::warn!("kb: databázi {} nejde otevřít: {e}", self.db.display());
-                        return None;
-                    }
-                };
-                match KnowledgeBase::open(store.pool().clone(), self.embedder(), self.cfg.clone())
-                    .await
-                {
-                    Ok(k) => Some(Arc::new(k)),
-                    Err(e) => {
-                        tracing::warn!("kb se nepodařilo načíst: {e}");
-                        None
-                    }
-                }
-            })
+            .get_or_init(|| self.open_fresh())
             .await
             .clone()
+    }
+
+    /// Vlastní instance s právě tímhle nastavením (měření).
+    pub async fn open_fresh(&self) -> Option<Arc<KnowledgeBase>> {
+        let store = match golem_store::SqliteStore::open(&self.db).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("kb: databázi {} nejde otevřít: {e}", self.db.display());
+                return None;
+            }
+        };
+        match KnowledgeBase::open(store.pool().clone(), self.embedder(), self.cfg.clone()).await {
+            Ok(k) => Some(Arc::new(k.with_reranker(self.reranker()))),
+            Err(e) => {
+                tracing::warn!("kb se nepodařilo načíst: {e}");
+                None
+            }
+        }
     }
 }
 
@@ -207,7 +232,12 @@ impl ImportReport {
 }
 
 /// Přečte soubor jako dokument; `Err` = důvod přeskočení.
-fn read_document(path: &Path, scope: &str, max_bytes: u64) -> Result<NewDocument, String> {
+pub(crate) fn read_document(
+    path: &Path,
+    scope: &str,
+    max_bytes: u64,
+    docs: Option<&golem_tools::doc::DocReader>,
+) -> Result<NewDocument, String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -215,10 +245,32 @@ fn read_document(path: &Path, scope: &str, max_bytes: u64) -> Result<NewDocument
     if is_sensitive(&name) {
         return Err("citlivý soubor (klíče, tajemství)".into());
     }
-    let format = DocFormat::from_name(&name).ok_or("nepodporovaný formát")?;
+    let docs = docs.filter(|_| golem_tools::doc::is_document(path));
+    let format = match docs {
+        Some(_) => DocFormat::Markdown,
+        None => DocFormat::from_name(&name).ok_or("nepodporovaný formát")?,
+    };
+    // dokumenty nesou obrázky a písma, text v nich je mnohem menší
+    let max_bytes = if docs.is_some() {
+        max_bytes * 50
+    } else {
+        max_bytes
+    };
     let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if len > max_bytes {
         return Err(format!("větší než {} kB", max_bytes / 1024));
+    }
+    if let Some(docs) = docs {
+        let text = docs.text(path)?;
+        return Ok(NewDocument {
+            source: file_source(path),
+            source_kind: "file".into(),
+            scope: scope.to_string(),
+            title: name,
+            format,
+            text,
+            trust: "local".into(),
+        });
     }
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     if bytes.iter().take(8192).any(|&b| b == 0) {
@@ -281,7 +333,11 @@ pub async fn import_path(
             ));
             continue;
         }
-        match read_document(&f, scope, max_bytes) {
+        let (file, place, docs) = (f.clone(), scope.to_string(), settings.docs.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            read_document(&file, &place, max_bytes, docs.as_ref())
+        });
+        match read.await? {
             Ok(doc) => {
                 taken += 1;
                 rep.record(
@@ -563,7 +619,9 @@ mod tests {
             db: base.join("golem.db"),
             cfg: KbConfig::default(),
             embed: None,
+            rerank: None,
             max_file_kb: 1024,
+            docs: None,
             max_files: 100,
         };
         let kb = settings.open().await.unwrap();

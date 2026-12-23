@@ -92,12 +92,18 @@ pub struct GolemEnv {
     pub mcp: Option<Arc<golem_mcp::McpHub>>,
     /// Sdílený prohlížeč nástrojů `browser_*` (vznikne při prvním `tool_registry`).
     pub browser: Arc<std::sync::OnceLock<Option<Arc<golem_tools::browser::BrowserHub>>>>,
+    /// Ovládání oken Windows (`screen_*`); jeden pomocný program pro všechny relace.
+    pub screen: Arc<std::sync::OnceLock<Option<Arc<golem_tools::screen::ScreenHub>>>>,
     /// Jazykové servery podle projektu (nástroje `lsp_*`, diagnostika po editu).
     pub lsp:
         Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<golem_tools::lsp::LspHub>>>>,
+    /// Hlas (`voice()`), jeden program na proces.
+    pub(crate) voice: Arc<std::sync::OnceLock<Option<golem_media::VoiceEngine>>>,
     /// Zvolená persona (`with_persona`): prompt, nástroje, policy profil. `None` = bez persony
     /// (eval – měří harness a model, ne osobnost).
     pub persona: Option<Arc<crate::persona::Persona>>,
+    /// Vrstva souborů varianty RSI (`evolve`): co v ní je, má přednost před kořenem.
+    pub layer: Option<Arc<PathBuf>>,
 }
 
 /// Stav jednoho souboru s MCP servery.
@@ -111,7 +117,10 @@ pub struct McpFileStatus {
 
 impl GolemEnv {
     pub fn load() -> anyhow::Result<Self> {
-        let root = golem_root()?;
+        Self::load_from(golem_root()?)
+    }
+
+    pub fn load_from(root: PathBuf) -> anyhow::Result<Self> {
         let config_text = std::fs::read_to_string(root.join("config/golem.toml"))?;
         let config: toml::Value = toml::from_str(&config_text)?;
         Ok(Self {
@@ -120,9 +129,33 @@ impl GolemEnv {
             config,
             mcp: None,
             browser: Arc::new(std::sync::OnceLock::new()),
+            screen: Arc::new(std::sync::OnceLock::new()),
             lsp: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            voice: Arc::default(),
             persona: None,
+            layer: None,
         })
+    }
+
+    /// Kopie prostředí, která soubory z `dir` čte místo souborů v kořeni.
+    pub fn with_layer(&self, dir: &Path) -> anyhow::Result<Self> {
+        let mut env = self.clone();
+        let config = dir.join("config/golem.toml");
+        if config.is_file() {
+            env.config_text = std::fs::read_to_string(&config)?;
+            env.config = toml::from_str(&env.config_text)?;
+        }
+        env.layer = Some(Arc::new(dir.to_path_buf()));
+        Ok(env)
+    }
+
+    /// Cesta k souboru GOLEMu: z vrstvy varianty, jinak z kořene.
+    pub fn layered(&self, rel: &str) -> PathBuf {
+        self.layer
+            .as_ref()
+            .map(|l| l.join(rel))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| self.root.join(rel))
     }
 
     /// Persony z `config/personas` a varování k vadným souborům.
@@ -205,6 +238,15 @@ impl GolemEnv {
 
     /// Klient hlavního modelu; ověří, že profil existuje a server odpovídá.
     pub async fn llm(&self, url: &str, profiles_needed: &[&str]) -> anyhow::Result<OpenAiClient> {
+        let llm = self.llm_client(url, profiles_needed)?;
+        if !llm.health().await.unwrap_or(false) && !llm.wait_ready().await? {
+            bail!("model na {url} neběží – spusť: python scripts/start_llm.py --detach");
+        }
+        Ok(llm)
+    }
+
+    /// Klient modelu bez ověření, že model běží (otevření historie ho nepotřebuje).
+    pub fn llm_client(&self, url: &str, profiles_needed: &[&str]) -> anyhow::Result<OpenAiClient> {
         let profiles = profiles_from_toml(&self.config_text)?;
         for p in profiles_needed {
             if !profiles.contains_key(*p) {
@@ -214,11 +256,24 @@ impl GolemEnv {
                 );
             }
         }
-        let llm = OpenAiClient::new("llm-main", url, profiles)?;
-        if !llm.health().await.unwrap_or(false) {
-            bail!("model na {url} neběží – spusť: python scripts/start_llm.py --detach");
+        let mut llm = OpenAiClient::new("llm-main", url, profiles)?.with_blobs(self.data_dir().join("blobs"));
+        if url == self.llm_url(None) {
+            llm = llm.with_gate(std::sync::Arc::new(crate::gate::DaemonGate::from_env(self)));
         }
         Ok(llm)
+    }
+
+    /// Čtečka PDF a dokumentů Office (`golem-doc` vedle programu).
+    pub fn docs(&self) -> Option<golem_tools::doc::DocReader> {
+        let dll = self.get(&["docs", "pdfium"]).and_then(|v| v.as_str()).unwrap_or("model/bin/pdfium/bin/pdfium.dll");
+        golem_tools::doc::DocReader::beside_exe(self.root.join(dll))
+    }
+
+    /// Hlavní model vidí obrázky (má stažený projektor a démon ho s ním spouští).
+    pub fn vision(&self) -> bool {
+        let on = self.get(&["supervisor", "vision"]).and_then(|v| v.as_bool()).unwrap_or(true);
+        let file = self.get(&["llm", "main", "mmproj"]).and_then(|v| v.as_str());
+        on && file.is_some_and(|f| self.root.join(f).is_file())
     }
 
     /// Stabilní prefix relace: systémový prompt + instrukce projektu.
@@ -252,7 +307,7 @@ impl GolemEnv {
         tools: &[String],
         role: Option<(&str, &str)>,
     ) -> anyhow::Result<String> {
-        let template = std::fs::read_to_string(self.root.join("prompts/system/golem.md"))?;
+        let template = std::fs::read_to_string(self.layered("prompts/system/golem.md"))?;
         // persona jen hlavnímu agentovi; subagent dostane její jazyk
         let persona = self.persona.as_deref();
         let mut system = render_system_prompt(
@@ -388,7 +443,7 @@ impl GolemEnv {
             .and_then(|v| v.as_str())
             .unwrap_or("summary")
             .to_string();
-        let prompt = std::fs::read_to_string(self.root.join("prompts/context/compaction.md"))
+        let prompt = std::fs::read_to_string(self.layered("prompts/context/compaction.md"))
             .ok()
             .and_then(|t| render_template(&t, &[("target_tokens", target.to_string())]).ok());
         ContextLimits {
@@ -490,6 +545,25 @@ impl GolemEnv {
             .clone()
     }
 
+    /// Ovládání oken z `[screen]` (`None` = vypnuté nebo chybí program `golem-screen`).
+    pub fn screen_hub(&self) -> Option<Arc<golem_tools::screen::ScreenHub>> {
+        if self.get(&["screen", "enabled"]).and_then(|v| v.as_bool()) == Some(false) {
+            return None;
+        }
+        self.screen
+            .get_or_init(|| {
+                let blocked = self
+                    .get(&["screen", "blocked"])
+                    .and_then(|v| v.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect();
+                golem_tools::screen::ScreenHub::beside_exe(blocked)
+            })
+            .clone()
+    }
+
     /// Nastavení nástroje `web` z `[web]`; `None` = vypnutý.
     pub fn web_config(&self) -> Option<golem_tools::web::WebConfig> {
         use golem_tools::web::{SearchProvider, WebConfig};
@@ -542,6 +616,7 @@ impl GolemEnv {
             max_bytes: int("max_mb")
                 .map(|n| n as usize * 1024 * 1024)
                 .unwrap_or(d.max_bytes),
+            docs: self.docs(),
             ..d
         })
     }
@@ -663,6 +738,24 @@ impl GolemEnv {
         if kb_allowed && let Some(k) = crate::kb::KbSettings::from_env(self) {
             tools.add(Arc::new(crate::kb::KbTool::new(k)));
         }
+        // `image_generate`, když je model stažený. Ptá se podle policy (výchozí `ask`); v evalu není.
+        if let Some(images) = crate::media::Images::from_env(self)
+            && images.engine.available()
+        {
+            tools.add(Arc::new(crate::media::ImageTool::new(Arc::new(images), self.vision())));
+        }
+        for t in crate::sounds::Sounds::from_env(self).map(|s| s.tools()).unwrap_or_default() {
+            tools.add(t);
+        }
+        let voice = self.voice().filter(|v| v.config().missing().is_empty());
+        if let Some(engine) = crate::video::from_env(self) {
+            for t in crate::video::tools(engine, voice.clone(), self.vision()) {
+                tools.add(t);
+            }
+        }
+        if let Some(voice) = voice {
+            tools.add(Arc::new(crate::voice::SpeakTool::new(self, voice)));
+        }
         if let Some(hub) = self.lsp_hub(project) {
             for t in golem_tools::lsp::lsp_tools(hub.clone()) {
                 tools.add(t);
@@ -673,6 +766,11 @@ impl GolemEnv {
         }
         if let Some(hub) = self.browser_hub() {
             for t in golem_tools::browser::browser_tools(hub) {
+                tools.add(t);
+            }
+        }
+        if let Some(hub) = self.screen_hub() {
+            for t in golem_tools::screen::screen_tools(hub) {
                 tools.add(t);
             }
         }
@@ -1145,7 +1243,23 @@ impl GolemEnv {
             if let Some(k) = kb.as_table_mut() {
                 k.insert("enabled".into(), toml::Value::Boolean(false));
             }
+            // ani sahat na okna uživatele
+            if let Some(s) = t.get_mut("screen").and_then(|s| s.as_table_mut()) {
+                s.insert("enabled".into(), toml::Value::Boolean(false));
+            }
+            // a média: eval nesmí odkládat měřený model kvůli GPU ani měnit sadu nástrojů
+            for part in ["image", "audio", "video"] {
+                if let Some(i) = t.get_mut("media").and_then(|m| m.get_mut(part))
+                    && let Some(i) = i.as_table_mut()
+                {
+                    i.insert("enabled".into(), toml::Value::Boolean(false));
+                }
+            }
+            if let Some(v) = t.get_mut("voice").and_then(|v| v.as_table_mut()) {
+                v.insert("enabled".into(), toml::Value::Boolean(false));
+            }
         }
+        env.voice = Arc::default();
         env
     }
 }

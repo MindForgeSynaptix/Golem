@@ -24,6 +24,9 @@ use crate::GolemEnv;
 
 /// Osiřelý slot mladší než tohle se nemaže (relace se možná právě ukládá).
 const ORPHAN_GRACE: Duration = Duration::from_secs(3600);
+/// Uložené začátky chatů (démon, `Hub::load_prefix`); k žádné relaci nepatří.
+pub const PREFIX: &str = "zacatek-";
+const KEEP_PREFIXES: usize = 3;
 const GB: f64 = 1_073_741_824.0;
 
 #[derive(Debug, Clone)]
@@ -135,6 +138,12 @@ pub async fn scan(cfg: &KvSlotsConfig, store: Option<&SqliteStore>) -> Vec<SlotF
         })
         .collect();
     v.sort_by_key(|f| std::cmp::Reverse(f.modified));
+    // poslední začátky chatů úklid nevidí, starší smaže jako osiřelé
+    let mut kept = 0;
+    v.retain(|f| {
+        kept += usize::from(f.name.starts_with(PREFIX));
+        !f.name.starts_with(PREFIX) || kept > KEEP_PREFIXES
+    });
     v
 }
 

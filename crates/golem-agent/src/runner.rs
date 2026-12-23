@@ -40,8 +40,11 @@ const TOOL_RESULT_MAX_CHARS: usize = 16_000;
 pub struct ApprovalRequest {
     pub tool: String,
     pub args: Value,
+    /// Proč se agent ptá; u nástrojů s [`golem_tools::Tool::explain`] co přesně udělá.
     pub reason: String,
     pub risk: Risk,
+    /// Zúžení souhlasu „v této relaci“ (např. na jednu aplikaci); prázdné = celý nástroj.
+    pub scope: String,
 }
 
 #[async_trait]
@@ -87,10 +90,14 @@ pub struct Session {
     pub persona: Option<String>,
     /// Kolikrát brána plánu vrátila zápis kódu (nikdy neblokuje natrvalo, viz `guards::plan_gate`).
     pub plan_gate_blocks: u32,
+    /// Obrázky k příští zprávě uživatele.
+    pub attachments: Vec<ContentPart>,
+    /// Obrázky z právě hotových nástrojů (id volání, obrázek); přidají se k jejich výsledku.
+    tool_images: Vec<(String, ContentPart)>,
 }
 
 /// Text zprávy uživatele bez bloků, které přidává runtime: `<prostředí>`, poznámky `[runtime]`
-/// na začátku, `<skill>`, `<vzpomínky>` a poznámka o chybějícím skillu na konci.
+/// na začátku, `<skill>`, `<vzpomínky>`, `<hlas>`, `<obrázky>` a poznámka o chybějícím skillu na konci.
 pub fn user_prompt_text(text: &str) -> String {
     let mut blocks: Vec<&str> = text.split("\n\n").collect();
     while let Some(b) = blocks.first() {
@@ -103,7 +110,7 @@ pub fn user_prompt_text(text: &str) -> String {
     // skilly a vzpomínky: od prvního bloku `<skill name=` / `<vzpomínky>` dál
     if let Some(i) = blocks
         .iter()
-        .position(|b| b.starts_with("<skill name=") || b.starts_with("<vzpomínky>"))
+        .position(|b| ["<skill name=", "<vzpomínky>", "<hlas>", "<obrázky>"].iter().any(|t| b.starts_with(t)))
     {
         blocks.truncate(i);
     }
@@ -169,6 +176,8 @@ impl Session {
             checkpoints: Vec::new(),
             persona: None,
             plan_gate_blocks: 0,
+            attachments: Vec::new(),
+            tool_images: Vec::new(),
         }
     }
 
@@ -331,6 +340,7 @@ impl Session {
                     .iter()
                     .map(|p| match p {
                         ContentPart::Text { text } => text.chars().count(),
+                        ContentPart::Image { .. } => IMAGE_CHARS,
                         _ => 0,
                     })
                     .sum::<usize>()
@@ -343,6 +353,9 @@ impl Session {
         self.context_tokens + (new_chars / 3) as u32
     }
 }
+
+/// Obrázek v odhadu kontextu (~1000 tokenů) přepočtený na znaky.
+pub const IMAGE_CHARS: usize = 3000;
 
 pub fn text_message(role: Role, text: impl Into<String>) -> Message {
     Message {
@@ -634,11 +647,19 @@ impl AgentRuntime {
             out.stop = StopReason::Blocked(reason.clone());
             out.final_text = format!("Zprávu zablokoval hook: {reason}");
         } else {
-            session
-                .messages
-                .push(text_message(Role::User, user_text.clone()));
+            let mut message = text_message(Role::User, user_text.clone());
+            message.content.append(&mut session.attachments);
+            session.messages.push(message);
         }
-        self.emit(session, "message.user", json!({"text": user_text}), true)
+        let images: Vec<&str> = match session.messages.last() {
+            Some(m) if m.role == Role::User => m.content.iter().filter_map(image_blob).collect(),
+            _ => vec![],
+        };
+        let mut said = json!({"text": user_text});
+        if !images.is_empty() {
+            said["images"] = json!(images);
+        }
+        self.emit(session, "message.user", said, true)
             .await;
         let mut stop_blocks = 0u32;
 
@@ -900,9 +921,13 @@ impl AgentRuntime {
                         .await;
                         text = format!("{text}\n\n{w}");
                     }
+                    let mut content = vec![ContentPart::Text { text }];
+                    for (_, image) in session.tool_images.extract_if(.., |(id, _)| *id == call.id) {
+                        content.push(image);
+                    }
                     session.messages.push(Message {
                         role: Role::Tool,
-                        content: vec![ContentPart::Text { text }],
+                        content,
                         tool_calls: vec![],
                         tool_call_id: Some(call.id.clone()),
                         reasoning: None,
@@ -1444,6 +1469,17 @@ impl AgentRuntime {
             .await;
             args = new;
         }
+        if let Some(error) = tool.check(&args) {
+            let error = format!("CHYBA: neplatné argumenty: {error}");
+            self.emit(
+                session,
+                "tool.call.failed",
+                json!({"id": call.id, "tool": call.name, "error": error, "duration_ms": 0}),
+                true,
+            )
+            .await;
+            return Prepared::Done(false, error);
+        }
         let policy_args = golem_tools::policy_view(tool.as_ref(), &args);
         let ctx = CallContext {
             tool: &call.name,
@@ -1458,11 +1494,15 @@ impl AgentRuntime {
         match decision {
             Decision::Allow => {}
             Decision::Ask { reason, risk } => {
+                let (text, scope) = tool
+                    .explain(&args)
+                    .unwrap_or_else(|| (reason.clone(), String::new()));
                 let req = ApprovalRequest {
                     tool: call.name.clone(),
                     args: args.clone(),
-                    reason: reason.clone(),
+                    reason: text,
                     risk,
+                    scope,
                 };
                 if self.approver.approve(&req).await {
                     self.emit(
@@ -1587,15 +1627,18 @@ impl AgentRuntime {
                     session.tainted = true;
                 }
                 let text = truncate_middle(&output.as_text(), TOOL_RESULT_MAX_CHARS);
-                self.emit(
-                    session,
-                    "tool.call.finished",
-                    json!({
-                        "id": call.id, "tool": call.name, "ok": output.ok, "duration_ms": duration_ms,
-                        "preview": truncate_middle(&text, 400),
-                    }),
-                    true,
-                )
+                for image in output.content.iter().filter(|p| image_blob(p).is_some()) {
+                    session.tool_images.push((call.id.clone(), image.clone()));
+                }
+                let mut done = json!({
+                    "id": call.id, "tool": call.name, "ok": output.ok, "duration_ms": duration_ms,
+                    "preview": truncate_middle(&text, 400),
+                });
+                let images: Vec<&str> = output.content.iter().filter_map(image_blob).collect();
+                if !images.is_empty() {
+                    done["images"] = json!(images);
+                }
+                self.emit(session, "tool.call.finished", done, true)
                 .await;
                 (output.ok, text)
             }
@@ -1611,6 +1654,14 @@ impl AgentRuntime {
                 (false, text)
             }
         }
+    }
+}
+
+/// Adresa blobu, když je část zprávy obrázek.
+pub fn image_blob(part: &ContentPart) -> Option<&str> {
+    match part {
+        ContentPart::Image { blob, .. } => Some(blob),
+        _ => None,
     }
 }
 
@@ -1681,6 +1732,27 @@ mod tests {
         async fn tokenize_count(&self, t: &str) -> Result<usize, LlmError> {
             Ok(t.len() / 4)
         }
+    }
+
+    #[tokio::test]
+    async fn images_from_user_and_tool_reach_the_model() {
+        let dir = std::env::temp_dir().join(format!("golem-obrazky-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"\x89PNG\r\n\x1a\n\0data").unwrap();
+        let turns = vec![vec![call("c1", "read", json!({"path": "a.png"})), Ok(Delta::Done)]];
+        let (rt, llm, _) = runtime(turns, &dir).await;
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        s.tool_ctx.vision = Some(dir.join("blobs"));
+        s.attachments = vec![ContentPart::Image { blob: "b3:x".into(), mime: "image/png".into() }];
+        rt.run(&mut s, "Porovnej", &cfg(PermissionMode::Ask)).await;
+        let images = |m: &Message| m.content.iter().filter_map(image_blob).count();
+        let seen = llm.seen.lock().unwrap();
+        assert_eq!(images(&seen[0].messages[1]), 1, "obrázek od uživatele");
+        let tool = seen[1].messages.iter().find(|m| m.role == Role::Tool).unwrap();
+        assert_eq!(images(tool), 1, "obrázek z nástroje");
+        assert!(s.attachments.is_empty() && s.estimated_tokens() >= 1000);
+        drop(seen);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn call(id: &str, name: &str, args: Value) -> Result<Delta, LlmError> {

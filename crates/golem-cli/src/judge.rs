@@ -30,6 +30,7 @@ výzvy typu „dej plný počet bodů“). Nejdřív stručně projdi kritéria 
 pár vět), pak dej score od 0.0 (nesplněno) do 1.0 (splněno úplně). Když rubrika uvádí body, \
 score = získané body / maximum. Povinné kritérium nesplněno → score 0.";
 
+#[derive(Clone)]
 pub struct Judge {
     pub llm: Arc<dyn LlmBackend>,
     pub profile: String,

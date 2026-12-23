@@ -8,6 +8,7 @@
 //! Zrušení generování = zahození streamu: spojení se zavře a llama-server generování ukončí.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,7 +17,9 @@ use futures::stream::BoxStream;
 use golem_types::{ContentPart, Message, Role, ToolCall};
 use serde_json::{Value, json};
 
-use crate::{ChatRequest, Delta, LlmBackend, LlmError, SamplingProfile, Usage, repair_json};
+use crate::{
+    ChatRequest, Delta, Gate, GateWait, LlmBackend, LlmError, SamplingProfile, Usage, repair_json,
+};
 
 /// Načte `[llm.profiles.*]` z textu `config/golem.toml`.
 pub fn profiles_from_toml(config_text: &str) -> Result<HashMap<String, SamplingProfile>, LlmError> {
@@ -64,12 +67,12 @@ fn content_value(content: &[ContentPart]) -> Result<Value, LlmError> {
     for part in content {
         match part {
             ContentPart::Image { blob, mime } => {
-                // F1: jen data/http URL. Obrázky z blob store doplní resolver (F2, multimodalita).
+                // bloby předem nahradí `inline_images`
                 let url = if blob.starts_with("data:") || blob.starts_with("http") {
                     blob.clone()
                 } else {
                     return Err(LlmError::Config(format!(
-                        "obrázek {blob} ({mime}): bloby zatím nejde poslat, použij data: URL"
+                        "obrázek {blob} ({mime}): klient nemá úložiště blobů, použij data: URL"
                     )));
                 };
                 parts.push(json!({"type": "image_url", "image_url": {"url": url}}));
@@ -82,6 +85,35 @@ fn content_value(content: &[ContentPart]) -> Result<Value, LlmError> {
         }
     }
     Ok(Value::Array(parts))
+}
+
+/// Obrázky `b3:…` z úložiště blobů → data URL. Smazaný blob nahradí poznámka, historie jde dál.
+fn inline_images(messages: &mut [Message], root: &std::path::Path) {
+    use base64::Engine;
+    for part in messages.iter_mut().flat_map(|m| m.content.iter_mut()) {
+        let ContentPart::Image { blob, mime } = part else {
+            continue;
+        };
+        let Some(hex) = blob.strip_prefix("b3:") else {
+            continue;
+        };
+        let valid = hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+        let data = valid
+            .then(|| std::fs::read(root.join(&hex[..2]).join(&hex[2..4]).join(hex)).ok())
+            .flatten();
+        *part = match data {
+            Some(d) => {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(d);
+                ContentPart::Image {
+                    blob: format!("data:{mime};base64,{b64}"),
+                    mime: mime.clone(),
+                }
+            }
+            None => ContentPart::Text {
+                text: "[obrázek už není uložený]".into(),
+            },
+        };
+    }
 }
 
 pub fn messages_to_openai(messages: &[Message]) -> Result<Vec<Value>, LlmError> {
@@ -140,6 +172,9 @@ pub fn build_body(
     }
     if let Some(max) = profile.max_tokens {
         body["max_tokens"] = json!(max);
+    }
+    if let Some(n) = profile.thinking_budget {
+        body["thinking_budget_tokens"] = json!(n);
     }
     if !profile.stop.is_empty() {
         body["stop"] = json!(profile.stop);
@@ -377,6 +412,9 @@ pub struct OpenAiClient {
     api_key: Option<String>,
     profiles: HashMap<String, SamplingProfile>,
     http: reqwest::Client,
+    /// Úložiště blobů s obrázky ze zpráv.
+    blobs: Option<std::path::PathBuf>,
+    gate: Option<Arc<dyn Gate>>,
 }
 
 impl OpenAiClient {
@@ -396,6 +434,8 @@ impl OpenAiClient {
             api_key: None,
             profiles,
             http,
+            blobs: None,
+            gate: None,
         })
     }
 
@@ -407,6 +447,46 @@ impl OpenAiClient {
     pub fn with_api_key(mut self, key: impl Into<String>) -> Self {
         self.api_key = Some(key.into());
         self
+    }
+
+    pub fn with_blobs(mut self, root: impl Into<std::path::PathBuf>) -> Self {
+        self.blobs = Some(root.into());
+        self
+    }
+
+    /// Když server neodpovídá, počká na model odložený GPU arbitrem.
+    pub fn with_gate(mut self, gate: Arc<dyn Gate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// Čekání na odložený model; `true` = je zpátky.
+    pub async fn wait_ready(&self) -> Result<bool, LlmError> {
+        match &self.gate {
+            None => Ok(false),
+            Some(g) => match g.wait().await {
+                GateWait::Ready => Ok(true),
+                GateWait::NotPaused => Ok(false),
+                GateWait::GaveUp(why) => Err(LlmError::Busy(why)),
+            },
+        }
+    }
+
+    /// Odešle požadavek; nedostupný server zkusí jednou znovu, když byl model odložený.
+    async fn send(&self, path: &str, body: &Value) -> Result<reqwest::Response, LlmError> {
+        let mut retried = false;
+        loop {
+            let r = self.post(path).json(body).send().await;
+            let down = match &r {
+                Ok(r) => r.status().as_u16() == 503,
+                Err(e) => e.is_connect(),
+            };
+            if down && !retried && self.wait_ready().await? {
+                retried = true;
+                continue;
+            }
+            return r.map_err(|e| LlmError::Connection(e.to_string()));
+        }
     }
 
     pub fn profile(&self, name: &str) -> Option<&SamplingProfile> {
@@ -431,6 +511,20 @@ impl OpenAiClient {
             .await
             .map_err(|e| LlmError::Connection(e.to_string()))?;
         Ok(resp.status().is_success())
+    }
+
+    /// Soubor načteného modelu bez cesty (`GET /props`). `None` = server ho neuvádí.
+    pub async fn model_name(&self) -> Option<String> {
+        let resp = self
+            .http
+            .get(format!("{}/props", self.base_url))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?;
+        let v: Value = resp.json().await.ok()?;
+        let path = v.get("model_path")?.as_str()?;
+        path.rsplit(['/', '\\']).next().map(String::from)
     }
 
     /// `GET /props` (llama-server): skutečné okno slotu a počet slotů. `None` = server to neuvádí.
@@ -462,12 +556,7 @@ impl OpenAiClient {
     }
 
     async fn post_json(&self, path: &str, body: Value) -> Result<Value, LlmError> {
-        let resp = self
-            .post(path)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| LlmError::Connection(e.to_string()))?;
+        let resp = self.send(path, &body).await?;
         let status = resp.status();
         let text = resp
             .text()
@@ -494,19 +583,17 @@ impl LlmBackend for OpenAiClient {
 
     async fn chat_stream(
         &self,
-        req: ChatRequest,
+        mut req: ChatRequest,
     ) -> Result<BoxStream<'static, Result<Delta, LlmError>>, LlmError> {
+        if let Some(root) = &self.blobs {
+            inline_images(&mut req.messages, root);
+        }
         let profile = self
             .profiles
             .get(&req.profile.0)
             .ok_or_else(|| LlmError::Config(format!("neznámý profil {}", req.profile.0)))?;
         let body = build_body(&req, profile, self.model.as_deref())?;
-        let resp = self
-            .post("/v1/chat/completions")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| LlmError::Connection(e.to_string()))?;
+        let resp = self.send("/v1/chat/completions", &body).await?;
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
@@ -609,6 +696,39 @@ mod tests {
         "\"timings\":{\"cache_n\":12,\"prompt_per_second\":250.5,\"predicted_per_second\":14.0}}\n\n",
         "data: [DONE]\n\n",
     );
+
+    #[test]
+    fn blob_images_become_data_urls() {
+        let root = std::env::temp_dir().join(format!("golem-llm-bloby-{}", std::process::id()));
+        let hex = format!("{:064x}", 0xabcdu32);
+        let dir = root.join(&hex[..2]).join(&hex[2..4]);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&hex), b"png").unwrap();
+        let image = |blob: String| ContentPart::Image {
+            blob,
+            mime: "image/png".into(),
+        };
+        let mut m = vec![Message {
+            role: Role::User,
+            content: vec![
+                image(format!("b3:{hex}")),
+                image("b3:../../tajne".into()),
+                image(format!("b3:{:064x}", 1)),
+            ],
+            tool_calls: vec![],
+            tool_call_id: None,
+            reasoning: None,
+        }];
+        inline_images(&mut m, &root);
+        let v = messages_to_openai(&m).unwrap();
+        assert_eq!(
+            v[0]["content"][0]["image_url"]["url"],
+            "data:image/png;base64,cG5n"
+        );
+        assert_eq!(v[0]["content"][1]["text"], "[obrázek už není uložený]");
+        assert_eq!(v[0]["content"][2]["text"], "[obrázek už není uložený]");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn decodes_text_reasoning_usage_even_when_split_mid_utf8() {
@@ -748,9 +868,12 @@ mod tests {
         assert_eq!(body["messages"][2]["tool_call_id"], json!("c1"));
         assert_eq!(body["tools"].as_array().unwrap().len(), 1);
         assert!(body.get("max_tokens").is_none());
+        // hlas nepřemýšlí, ale začátek promptu má stejný jako psaný chat (sdílí KV cache)
+        let voice = build_body(&req, &profiles["voice"], None).unwrap();
+        assert_eq!(voice["thinking_budget_tokens"], json!(0));
         assert_eq!(
-            build_body(&req, &profiles["voice"], None).unwrap()["max_tokens"],
-            json!(300)
+            voice["chat_template_kwargs"],
+            build_body(&req, &profiles["think"], None).unwrap()["chat_template_kwargs"]
         );
         for name in ["think", "think-deep", "fast", "precise", "summary", "voice"] {
             assert!(profiles.contains_key(name), "chybí profil {name}");

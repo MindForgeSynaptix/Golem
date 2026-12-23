@@ -1,6 +1,6 @@
 [package]
 name = "golem-trainer"
-description = "Orchestrace Trenažéru: joby, VRAM odhad, registry modelů (řídí python/trainer)."
+description = "Plán tréninku: odhad VRAM, volba metody a dávky (docs/09)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,4 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-golem-types.workspace = true
 serde.workspace = true
-async-trait.workspace = true
-thiserror.workspace = true

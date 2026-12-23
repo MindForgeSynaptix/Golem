@@ -503,6 +503,7 @@ mod tests {
                 args: serde_json::json!({"command": "cargo test --workspace"}),
                 reason: "spuštění příkazu".into(),
                 risk: golem_types::Risk::Medium,
+                scope: String::new(),
             },
             reply: None,
         });

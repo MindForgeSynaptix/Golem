@@ -19,7 +19,7 @@
 | `kb_chunks`, `kb_vectors`, `kb_fts` | úsek: `rid`, `id`, `doc_id`, `ord`, `context` („Název › Nadpis“), `content`, `start_line`/`end_line`, `tokens`; vektory jako u paměti; FTS5 nad `content`, `context` | vektory a fulltext stejně jako paměť (dodatek ADR-002); smazání dokumentu smaže úseky, vektory i fulltext |
 | `skills` | `name`, `version`, `origin`, `path`, `metrics` (JSON), `status` | index knihovny |
 | `models` | `id`, `kind`, `path`, `hash`, `base_id`, `license`, `metrics`, `status` | registry |
-| `training_jobs`, `training_metrics`, `datasets` | viz [09](09_TRENAZER.md) | |
+| trénink a varianty RSI | v SQLite nejsou: `data/training/` (`datasets/`, `jobs/<id>/record.json`, `events.jsonl`) a `data/evolve/<id>/variant.json` | [09](09_TRENAZER.md), [07](07_RSI.md) |
 | `eval_runs`, `eval_results` | `run_id`, `variant_id`, `task_id`, `pass`, `score`, `tokens`, `time_ms` | golem-bench |
 | `variants` | `id`, `parent_id`, `level` (R1–R6), `diff_ref`, `scores`, `status` | RSI archiv |
 | `blobs` | `hash` (BLAKE3), `size`, `mime`, `refcount` | data v `data/blobs/` |
@@ -45,10 +45,12 @@ Obálka (`schemas/event.schema.json`):
 | `memory.*` | `retrieved` (`ids`, `count`, `candidates`, `ms`), `written` (`signals`, `candidates`, `created`, `reinforced`, `superseded` [[stará, nová]], `skipped`, `llm_calls`; při chybě `error`), `reinforced` (`ids` citovaných, `recalled`), `recorded` (záznam rozhovoru bez vzpomínky: `id`, `origin` tools\|claim), `edited` (ruční úprava z UI: `op` pin\|unpin\|forget\|restore\|revise\|forget_record, `id`, `new_id`, `by`), `consolidated` (report konsolidace: `since`, `reembedded`, `clusters`, `reflections`, `reinforced`, `skipped`, `contradictions`, `archived`, `expired_records`, `llm_calls`, `errors`; čas posledního = začátek další), `forgotten` (agent `memory`) |
 | `skill.*` | `loaded`, `proposed`, `approved`, `retired` |
 | `model.*` | `request`, `usage` (tokeny, tok/s, prefill), `switched`, `error` |
-| `gpu.*` | `lease.requested`, `lease.granted`, `lease.released`, `stats` |
+| `gpu.*` | `lease.requested`, `lease.granted` (`evicted`, `waited_s`), `lease.denied` (`error`), `lease.released` (`held_s`, `reason` released\|expired), `restore.failed`, `stats` |
 | `media.*` | `image.done`, `audio.done`, `stt.partial`, `stt.final`, `tts.started` |
 | `train.*` | `job.queued`, `progress`, `checkpoint`, `finished`, `failed` |
-| `evolve.*` | `variant.created`, `eval.finished`, `promoted`, `rolled_back` |
+| `evolve.*` | `round`, `approve`, `canary`, `rollback`, `dismiss` |
+| `train.*` | `job`, `approve`, `archive` |
+| `kb.*` | `import`, `remove` |
 | `system.*` | `process.started`, `process.crashed`, `backup.done`, `backup.failed`, `kv_slots.gc`, `update.available`, `integrity.failed` |
 | `shell.*` | `background.delivered` (doběhnutí příkazu na pozadí doručené do relace) |
 
@@ -60,11 +62,15 @@ ukládají sloučené (šetří zápisy).
 | Endpoint | Popis |
 |---|---|
 | `GET /health`, `GET /metrics` | zdraví, Prometheus metriky (F2 ✅: `golem_gpu_*`, `golem_ram_*`, `golem_cpu_percent`, `golem_llm_*` z llama-serveru, `golem_agent_*{window="1h"\|"24h"}`; bez tokenu jako `/health`, jen čísla; `[server] metrics = false` vypne) |
-| `GET /api/monitor` | snímek monitoringu jako JSON (token): `system`, `gpus`, `gpu_processes`, `llm`, `agent.1h/24h`, `backup`, `kv_slots`, `daemon` – `golem monitor`, desktop (také WS `monitor`) |
+| `GET /api/monitor` | snímek monitoringu jako JSON (token): `system`, `gpus`, `gpu_processes`, `gpu_lease` (stav arbitra), `llm`, `agent.1h/24h`, `backup`, `kv_slots`, `daemon` – `golem monitor`, desktop (také WS `monitor`) |
+| `GET /api/gpu`, `POST /api/gpu/leases`, `POST /api/gpu/leases/{id}/renew`, `DELETE /api/gpu/leases/{id}` | GPU arbiter (F4 ✅, token): stav; půjčení (`kind`, `owner`, `vram_mib`, `priority` interactive\|background, `ttl_s`, `wait_s`) čeká na GPU a vrátí `id`; 409 = není místo, 504 = nedočkalo se |
 | `WS /ws?token=…` | obousměrný kanál UI (F2 ✅, `golem-server/src/hub.rs`): příkazy `list_projects`, `list_personas`, `monitor`, `backup_now`, `memory` (`req` + `request` s `op`: `overview` {scope, days}, `browse` {filter: text, scope, kind, status active\|archived\|superseded\|all, pinned, before, limit}, `show`/`forget`/`restore` {id}, `pin` {id, pinned}, `revise` {id, content}, `records` {scope, text, before}, `forget_record` {id}; `show` vrátí `node`, u záznamu rozhovoru `record`; F3 ✅), `memory_consolidate` (`dry_run`), `ui_focus` (`focused`), `list_sessions`, `open_session` (volitelně `persona`), `send_message`, `set_mode`, `cancel`, `approve`, `approve_plan`; démon posílá `hello` (+ čekající schválení), `projects`, `personas`, `monitor`, `backup_started`/`backup_finished`, `memory` (`req`, `result`; při chybě `result.error`), `memory_consolidated` (`ok`, `dry_run`, `report`), `notification` (`kind`, `level`, `title`, `body`, `session_id`), `sessions`, `session` (u běžící relace i `live_events` od začátku běhu), `event`, `approval_request`/`approval_resolved`, `run_started`/`run_finished`, `error`. Jeden běh agenta naráz (jedno GPU, slot 0) |
 | `POST /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions/:id/messages` | relace (REST alternativa k WS) |
 | `GET /api/sessions/:id/events?after=seq` (SSE) | stream eventů od daného seq (obnova po výpadku) |
-| `/api/projects`, `/api/memory`, `/api/skills`, `/api/models`, `/api/train`, `/api/evolve`, `/api/tasks`, `/api/media` | správa modulů |
+| `/api/projects`, `/api/memory`, `/api/skills`, `/api/models`, `/api/train`, `/api/evolve`, `/api/tasks` | správa modulů |
+| `GET /api/media`, `GET`/`DELETE /api/media/{měsíc}/{soubor}` | knihovna médií (F4 ✅): seznam s popisy, soubor (i po částech, `Range`), smazání |
+| `GET /api/image/{hash}` | obrázek z chatu nebo projektu, který model viděl (F4 ✅); stačí prvních 12 znaků adresy |
+| `WS /api/voice` | hlas (F4 ✅): zvuk z mikrofonu dovnitř, přepis, řeč a události ven |
 | `POST /v1/chat/completions`, `GET /v1/models` | OpenAI-kompatibilní (F2 ✅, `golem-server/src/openai.rs`): model `golem` = agent GOLEMu v projektu, `golem/<persona>` = s personou (veřejná persona vždy ve své složce) (`X-Golem-Project` / `[api] project`, režim `X-Golem-Mode` jen z `[api] modes`), navázání na předchozí odpověď ve stejné relaci, stream SSE (`reasoning_content` = přemýšlení a kroky nástrojů), odchod klienta = zastavení běhu; jiné modely = průchod na llama-server (i klientské nástroje) s auditem `api.passthrough` |
 | `POST /v1/responses`, `/v1/responses/input_tokens` | OpenAI Responses (Codex a novější klienti) – F2 ✅ průchod na llama-server, doplnění streamu (`output`, `sequence_number`) |
 | `POST /v1/messages`, `/v1/messages/count_tokens` | Anthropic Messages – Claude Code a další na lokálním modelu (`golem connect`, docs/04 kap. 13) – F2 ✅ průchod, klíč i v `x-api-key`, chyby ve formátu Anthropicu |

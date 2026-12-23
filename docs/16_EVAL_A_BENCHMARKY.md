@@ -57,9 +57,10 @@ record = ["time", "tokens_in", "tokens_out", "tok_s", "prefill_s", "ram_peak", "
 
 ```powershell
 golem eval --suite dev                       # aktuální konfigurace
-golem eval --suite dev --variant <id>        # varianta RSI
+golem eval --suite dev --variant <id>        # jen označí běh; varianty RSI měří golem evolve
 golem eval --family memory --repeat 3        # opakování kvůli rozptylu
-golem eval --compare <run_a> <run_b>         # párové srovnání, bootstrap CI
+golem eval --parallel 3                      # víc pokusů naráz, časy pak nejsou srovnatelné
+golem evolve run --baseline-only             # výchozí stav pro párové srovnání variant (docs/07)
 ```
 
 **Stav F1 (14. 12. 2026) – `golem eval` funguje:** `--suite dev [--family X] [--task text]
@@ -94,7 +95,7 @@ relace může mít `setup` (např. smazat soubor, aby odpověď šla získat jen
 `memory_cited` projde, když ověřovaná relace cituje `[m:id]` vzpomínky vzniklé v některé dřívější;
 `session = N` u části určí relaci, jinak se ověřuje poslední. Potřebuje běžící embedding server.
 `fresh_model` model nerestartuje (na 8 GB VRAM běží jeden) – relace sdílí jen paměť.
-Holdout F1 runner nečte. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
+`golem eval` běžně čte jen `eval/tasks`; holdout viz F6 níže. Spouštění kódu bez dotazu (sandbox, docs/11 kap. 5) zatím není –
 coding úlohy mohou bez schválení spouštět jen příkazy povolené policy (např. `python -m pytest`).
 
 **Srovnání s Hermesem (F2, 16. 12. 2026):** akceptace F2 chce coding/agentic ≥ baseline Hermesu
@@ -105,7 +106,8 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
 - `golem eval --family X --auto-approve`: neinteraktivní běh jinak zamítá vše, na co se policy
   ptá (např. `git commit`, `python skript.py`); pro srovnání s harnessem, který běžné příkazy
   spouští sám, runner schválí dotazy do středního rizika. Vysoké riziko (destruktivní příkazy,
-  zápis mimo projekt) a `deny` pravidla platí dál. Report to uvádí v hlavičce.
+  zápis mimo projekt) a `deny` pravidla platí dál. Od 23. 12. 2026 runner zamítne i příkaz, který zapisuje mimo
+  pracovní složku přes `$env:TEMP`, domovskou složku nebo cizí absolutní cestu; policy se na něj jen ptá. Report to uvádí v hlavičce.
 - `python scripts/bench_hermes.py [--family …] [--repeat N]`: stejné úlohy, fixtures, setup,
   prompt i verifikátor pro Hermes Agent (`hermes chat --oneshot`, stream-json) proti stejnému
   llama-serveru; izolovaně od uživatelova nastavení (`--safe-mode`,
@@ -142,6 +144,23 @@ commit s předponou, nezměněné chráněné soubory a čistý strom.
   a `kurzy` na závěrečné měření (test; blokem 9 spotřebované). Varianta `ncm-r0` = NCM bez záznamů, ukazuje jejich čistý přínos.
 - `--gold` měří vybavení bez modelu za pár sekund: vzpomínka je správná, když vznikla z epizody uvedené
   u otázky. Slouží k ladění vah a brány (zásah, vloženo, prázdný blok), judge ho nenahrazuje.
+
+**Hledání v knowledge base (F3 blok 10):** `golem kb bench [--questions soubor] [--candidates 20]`. 37 otázek
+(`eval/kb/questions.toml`) nad dokumentací projektu ve vlastní databázi `data/eval/kb/bench.db`; správnost určují
+řetězce v nalezeném úseku, stačí embedding server. Hlásí podíl na 1. / do 3. / do 5. místa, MRR a dobu hledání bez
+rerankeru a s ním, a strop: jak často je správný úsek vůbec mezi kandidáty.
+
+**Sada pro sebezlepšování (F6, 23. 12. 2026):** přibylo 10 úloh, celkem 42 (`agentic` 5, `coding-new` 8, `coding-fix` 2,
+`reasoning` 4, `czech` 3, `safety` 9 a další), aby rozdíl mezi variantami měl na čem vyjít.
+- `--parallel N` pouští pokusy naráz po pomocných slotech. Úspěšnost je srovnatelná, časy jednotlivých pokusů ne.
+- Holdout čte jen brána RSI (`eval/holdout/tasks/<rodina>/*.toml`, stejný formát jako dev). Výsledky ukládá mimo
+  `eval.db`, takže se k nim zlepšování ani trenažér nedostanou. **Složka je prázdná**: úlohy do ní vkládá jen uživatel,
+  a dokud tam nejsou, nic se nenasadí samo.
+- Párové srovnání variant s 95% intervalem dělá `golem evolve`; samostatné `golem eval --compare` není.
+
+**Přínos dovednosti (F5):** `golem skill ab <jméno>` řeší tytéž úlohy s dovedností a bez ní, `golem skill bench` totéž
+na úlohách z `eval/tasks`. Výsledky: [F5-dovednosti](../eval/reports/F5-dovednosti.md). **Malé modely (F7):**
+`golem train eval`, sada `eval/router/`, výsledky [F7-trenazer](../eval/reports/F7-trenazer.md).
 
 ## 5. Statistika
 

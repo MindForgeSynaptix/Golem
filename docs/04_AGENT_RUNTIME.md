@@ -91,9 +91,16 @@ Jádro (vždy v kontextu, ~12 nástrojů, ≤ 3K tokenů schémat):
 | `tool_search` | najde a zpřístupní další nástroje (progresivní odhalování) | žádné |
 
 Rozšířené (načítají se přes `tool_search` nebo podle projektu): `git_*`, `lsp_diagnostics`,
-`lsp_symbols`, `repo_map`, `browser_*` (CDP), `screen_*` (computer use), `image_generate`,
-`image_edit`, `tts_speak`, `music_generate`, `sfx_generate`, `pdf_extract`, `ocr`,
+`lsp_symbols`, `repo_map`, `browser_*` (CDP), `screen_*` (computer use), `image_generate`
+(i úpravy), `tts_speak`, `music_generate`, `sfx_generate`, `video_look`, `video_make`,
 `notebook_*`, `schedule_*`, `notify`, `train_*`, MCP nástroje.
+
+Kromě schématu má nástroj dvě nepovinné metody (F4): `check` vrátí chybné volání modelu dřív, než se
+kdo na cokoli zeptá, a `explain` popíše akci lidskou větou pro schvalovací kartu a určí, na co se
+vztahuje „povolit v tomto chatu“ (u `screen_*` jeden program).
+
+Argumenty volání se drží v pořadí, v jakém je model napsal, i v historii. Ve vnořených objektech schématu
+mají být klíče povinné: llama.cpp v nich vynucuje pořadí a k vynechanému klíči se model nevrátí.
 
 Knowledge base (F3 blok 5) je jeden nástroj `kb` s `op` search/read/list (jako `memory`, místo
 skupiny `kb_*`), jen čtení; v sadě je od začátku, pokud policy povolí `kb search` bez ptaní.

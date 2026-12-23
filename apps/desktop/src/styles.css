@@ -1,21 +1,25 @@
 @import "tailwindcss";
 
-/* GOLEM – paleta „říční jíl a měděnka“: tmavá hnědošedá hlína (ne černá), pergamenový text,
-   měděnka (zelená měď pražských střech) pro agenta a fokus, mosaz pro to, co čeká na člověka. */
+/* GOLEM – paleta podle loga: teplý čedič a křída, v něm pukliny s modrou září. Září jen to, na
+   čem agent právě pracuje, a místo, kam se dá kliknout dál. Mosaz = čeká se na člověka,
+   mech = hotovo, rumělka = chyba. */
 @theme {
-  --color-clay-950: #1c1a18;
-  --color-clay-900: #23201d;
-  --color-clay-850: #29251f;
-  --color-clay-800: #302b26;
-  --color-clay-700: #3d3832;
-  --color-clay-500: #6f665b;
-  --color-clay-400: #8f8679;
-  --color-parchment: #e6dfd3;
-  --color-parchment-dim: #b8afa2;
-  --color-verdigris: #6fb3a2;
-  --color-verdigris-dim: #3f6f64;
-  --color-brass: #d9a441;
-  --color-cinnabar: #d4705e;
+  --color-rock-950: #141312;
+  --color-rock-900: #1a1918;
+  --color-rock-850: #201e1d;
+  --color-rock-800: #292625;
+  --color-rock-700: #373432;
+  --color-rock-600: #4a4643;
+  --color-rock-500: #6e6862;
+  --color-rock-400: #979089;
+  --color-chalk: #ebe7e1;
+  --color-chalk-dim: #bab3aa;
+  --color-glow: #62b0ff;
+  --color-glow-dim: #235a8f;
+  --color-glow-deep: #14293e;
+  --color-moss: #93b25f;
+  --color-brass: #e0aa4a;
+  --color-cinnabar: #e5786a;
 
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-display: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", sans-serif;
@@ -35,8 +39,8 @@ body,
 
 body {
   margin: 0;
-  background: var(--color-clay-900);
-  color: var(--color-parchment);
+  background: var(--color-rock-900);
+  color: var(--color-chalk);
   font-family: var(--font-sans);
   font-size: 14.5px;
   line-height: 1.55;
@@ -44,13 +48,25 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-verdigris);
+  outline: 2px solid var(--color-glow);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
+}
+
+button, [role="button"], select, summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-rock-600) transparent;
 }
 
 ::selection {
-  background: var(--color-verdigris-dim);
+  background: var(--color-glow-dim);
 }
 }
 
@@ -76,33 +92,35 @@ body {
 .md ul { list-style: disc; padding-left: 1.3em; }
 .md ol { list-style: decimal; padding-left: 1.4em; }
 .md li + li { margin-top: 0.2em; }
-.md a { color: var(--color-verdigris); text-decoration: underline; text-underline-offset: 2px; }
+.md a { color: var(--color-glow); text-decoration: underline; text-underline-offset: 2px; }
 .md .cite {
   font-family: var(--font-mono);
   font-size: 0.86em;
-  color: var(--color-verdigris);
-  border-bottom: 1px dotted var(--color-verdigris-dim);
+  color: var(--color-glow);
+  border-bottom: 1px dotted var(--color-glow-dim);
   cursor: pointer;
 }
 .md .cite:hover { border-bottom-style: solid; }
+.md .cite-missing { color: var(--color-brass); border-bottom: 1px dotted currentColor; cursor: help; }
 .md code {
   font-family: var(--font-mono);
   font-size: 0.88em;
-  background: var(--color-clay-800);
+  background: var(--color-rock-800);
   padding: 0.1em 0.35em;
   border-radius: 4px;
 }
 .md pre {
-  background: var(--color-clay-950);
-  border: 1px solid var(--color-clay-700);
+  background: var(--color-rock-950);
+  border: 1px solid var(--color-rock-700);
   border-radius: 6px;
   padding: 0.7em 0.9em;
   overflow-x: auto;
 }
 .md pre code { background: none; padding: 0; }
 .md table { border-collapse: collapse; }
-.md th, .md td { border: 1px solid var(--color-clay-700); padding: 0.25em 0.6em; }
-.md blockquote { border-left: 3px solid var(--color-clay-500); padding-left: 0.8em; color: var(--color-parchment-dim); }
+.md th, .md td { border: 1px solid var(--color-rock-700); padding: 0.25em 0.6em; }
+.md img { max-width: min(100%, 520px); max-height: 62vh; border-radius: 10px; }
+.md blockquote { border-left: 3px solid var(--color-rock-500); padding-left: 0.8em; color: var(--color-chalk-dim); }
 
 /* stopa tahu: svislá linka, na které jsou kroky agenta */
 .trace {
@@ -116,11 +134,11 @@ body {
   top: 6px;
   bottom: 6px;
   width: 2px;
-  background: var(--color-clay-700);
+  background: var(--color-rock-700);
   border-radius: 1px;
 }
 .trace.live::before {
-  background: linear-gradient(var(--color-clay-700), var(--color-verdigris-dim));
+  background: linear-gradient(var(--color-rock-700), var(--color-glow-dim));
 }
 .node {
   position: absolute;
@@ -129,18 +147,75 @@ body {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  border: 2px solid var(--color-clay-900);
+  border: 2px solid var(--color-rock-900);
 }
 
 /* jediný nevyžádaný pohyb: dech uzlu, na kterém agent právě pracuje */
 @keyframes breathe {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(111 179 162 / 0.55); }
-  50% { box-shadow: 0 0 0 6px rgb(111 179 162 / 0); }
+  0%, 100% { box-shadow: 0 0 0 0 rgb(98 176 255 / 0.55); }
+  50% { box-shadow: 0 0 0 6px rgb(98 176 255 / 0); }
 }
 .node.running {
   animation: breathe 1.6s ease-in-out infinite;
 }
+/* pole zprávy: puklina se rozsvítí, když je pole aktivní nebo agent pracuje */
+.composer {
+  background: var(--color-rock-850);
+  border: 1px solid var(--color-rock-700);
+  border-radius: 16px;
+  transition: border-color 160ms, box-shadow 160ms;
+}
+.composer:focus-within {
+  border-color: var(--color-glow-dim);
+  box-shadow: 0 0 0 3px rgb(35 90 143 / 0.22);
+}
+.composer.dropping {
+  border-color: var(--color-glow);
+  border-style: dashed;
+}
+.composer textarea:focus-visible {
+  outline: none;
+}
+@property --vein {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes vein {
+  to { --vein: 360deg; }
+}
+.composer.working {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--color-rock-850), var(--color-rock-850)) padding-box,
+    conic-gradient(from var(--vein), var(--color-rock-700) 0 62%, var(--color-glow-dim) 78%, var(--color-glow) 88%, var(--color-rock-700) 96%) border-box;
+  animation: vein 3.4s linear infinite;
+}
+
+/* hlava v rohu: oči svítí, jen když agent pracuje */
+.head {
+  filter: saturate(0.35) brightness(0.82);
+  transition: filter 500ms;
+}
+.head.awake {
+  filter: none;
+}
+
+/* rozbalovací nabídky a panely se otevřou z místa, kde vznikly */
+@keyframes unfold {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+@keyframes slide-in {
+  from { opacity: 0; transform: translateX(12px); }
+}
+.unfold { animation: unfold 130ms ease-out; }
+.slide-in { animation: slide-in 170ms ease-out; }
+
+.row-actions { opacity: 0; }
+.row:hover .row-actions, .row:focus-within .row-actions, .row-actions[data-open="true"] { opacity: 1; }
+@media (hover: none) { .row-actions { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
-  .node.running { animation: none; }
+  .node.running, .composer.working, .unfold, .slide-in { animation: none; }
 }
 }

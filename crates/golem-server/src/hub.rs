@@ -32,6 +32,13 @@ impl std::fmt::Display for HubBusy {
 
 impl std::error::Error for HubBusy {}
 
+/// Dovětek ke zprávě zadané hlasem; v chatu se nezobrazuje. Další zprávy mají krátkou verzi: každý
+/// token navíc zdrží odpověď o setinu vteřiny.
+const VOICE_NOTE_AGAIN: &str = "\n\n<hlas>Zase krátce, nahlas.</hlas>";
+const VOICE_NOTE: &str = "\n\n<hlas>Uživatel mluví a odpověď poslouchá. Odpověz krátce a přirozeně, \
+    jednou až třemi větami, bez odrážek, tabulek a kódu; podrobnosti nabídni. Čísla piš číslicemi. \
+    Co nevíš jistě, řekni rovnou; názvy a jména si nevymýšlej.</hlas>";
+
 /// Zprávy klienta (UI → démon).
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -65,7 +72,18 @@ pub enum ClientMsg {
         #[serde(default)]
         persona: Option<String>,
     },
-    SendMessage { session_id: String, text: String },
+    SendMessage {
+        session_id: String,
+        text: String,
+        /// Zadáno hlasem: profil `voice` a krátká mluvená odpověď.
+        #[serde(default)]
+        voice: bool,
+        /// Obrázky png/jpg (base64), které má model vidět.
+        #[serde(default)]
+        images: Vec<String>,
+    },
+    /// Panely a správa v UI (procesy, kontext, konektory, rutiny, složky); odpověď `panel`.
+    Panel { req: u64, request: crate::panels::PanelRequest },
     SetMode { session_id: String, mode: String },
     Cancel { session_id: String },
     Approve { request_id: String, answer: String },
@@ -86,6 +104,8 @@ pub enum ServerMsg {
     /// Odpověď na `memory` (při chybě `result.error`).
     Memory { req: u64, result: Value },
     MemoryConsolidated { ok: bool, dry_run: bool, report: Value },
+    /// Odpověď na `panel` (při chybě `result.error`).
+    Panel { req: u64, result: Value },
     Notification { notification: golem_app::notify::Notification },
     Sessions { project: String, sessions: Vec<Value> },
     Session { session: Value },
@@ -123,14 +143,14 @@ fn approval_key(req: &ApprovalRequest) -> String {
         .or_else(|| req.args.get("path"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    format!("{}|{detail}", req.tool)
+    format!("{}|{}|{detail}", req.tool, req.scope)
 }
 
 /// Klíč runtime: (projekt, id persony).
-type RtKey = (PathBuf, Option<String>);
+type RtKey = (PathBuf, Option<String>, Option<String>);
 
-struct ProjectRt {
-    runtime: Arc<AgentRuntime>,
+pub(crate) struct ProjectRt {
+    pub(crate) runtime: Arc<AgentRuntime>,
 }
 
 /// Pohled na relaci během běhu (relaci drží běh): zprávy před během + eventy běhu.
@@ -145,9 +165,11 @@ pub struct HubSession {
     pub id: String,
     pub project: PathBuf,
     pub persona: Option<Arc<Persona>>,
+    /// Zkoušená varianta sebezlepšování, se kterou chat začal.
+    pub(crate) variant: Option<String>,
     live: std::sync::Mutex<Option<LiveRun>>,
     pub session: Arc<Mutex<Session>>,
-    record: Mutex<SessionRecord>,
+    pub(crate) record: Mutex<SessionRecord>,
     mode: std::sync::Mutex<PermissionMode>,
     allowed: std::sync::Mutex<HashSet<String>>,
 }
@@ -177,7 +199,38 @@ pub struct Hub {
     monitor: golem_app::monitor::Monitor,
     notifier: Arc<golem_app::notify::Notifier>,
     started: std::time::Instant,
+    /// GPU arbiter démona (docs/03 kap. 9).
+    gpu: std::sync::OnceLock<golem_app::gpu::GpuArbiter>,
+    /// Stav démona (`/status`): UI podle něj pozná, že se model teprve načítá.
+    status: std::sync::OnceLock<tokio::sync::watch::Receiver<Value>>,
     me: Weak<Hub>,
+}
+
+/// Po každém startu modelu (nové PID) jednou připraví začátek chatů.
+/// Kolik textu model přečte při prohřátí.
+const HEAT_CHARS: usize = 6000;
+
+async fn warm_on_start(hub: Weak<Hub>, mut status: tokio::sync::watch::Receiver<Value>) {
+    let mut done = Value::Null;
+    loop {
+        let pid = {
+            let s = status.borrow_and_update();
+            (s["llm"]["state"] == "ready").then(|| s["llm"]["pid"].clone())
+        };
+        if let Some(pid) = pid
+            && !pid.is_null()
+            && pid != done
+        {
+            done = pid;
+            let Some(hub) = hub.upgrade() else { return };
+            if let Err(e) = hub.warm().await {
+                tracing::warn!("začátek chatů se nepřipravil: {e:#}");
+            }
+        }
+        if status.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Schvalování přes připojená UI.
@@ -236,8 +289,147 @@ impl Hub {
             monitor,
             notifier,
             started: std::time::Instant::now(),
+            gpu: Default::default(),
+            status: Default::default(),
             me: me.clone(),
         })
+    }
+
+    pub(crate) fn me(&self) -> std::sync::Weak<Hub> {
+        self.me.clone()
+    }
+
+    pub fn env(&self) -> &GolemEnv {
+        &self.env
+    }
+
+    pub fn set_status(&self, status: tokio::sync::watch::Receiver<Value>) {
+        let _ = self.status.set(status.clone());
+        let warm = self.env.get(&["supervisor", "warm_prompt"]).and_then(|v| v.as_bool()).unwrap_or(true);
+        if warm {
+            tokio::spawn(warm_on_start(self.me.clone(), status));
+        }
+    }
+
+    /// Soubor se stavem modelu po přečtení začátku chatu. Jiné pokyny, nástroje nebo nastavení
+    /// modelu = jiný soubor.
+    fn prefix_file(&self, system: &Message, tools: &[Value]) -> String {
+        let model = self.env.get(&["llm", "main"]).map(|m| m.to_string()).unwrap_or_default();
+        let text = json!([system, tools, model]).to_string();
+        format!("{}{}.bin", golem_app::kvslots::PREFIX, &blake3::hash(text.as_bytes()).to_hex()[..16])
+    }
+
+    /// Do slotu 0 nahraje začátek chatu z disku; když tam není, nechá ho model přečíst a uloží.
+    async fn load_prefix(
+        &self,
+        llm: &OpenAiClient,
+        system: &Message,
+        rt: &ProjectRt,
+        profile: &str,
+    ) -> anyhow::Result<String> {
+        use futures::StreamExt;
+        let tools = rt.runtime.tools.openai_schemas();
+        let file = self.prefix_file(system, &tools);
+        if llm.slot_restore(0, &file).await.is_ok() {
+            return Ok(file);
+        }
+        let start = golem_agent::text_message(Role::User, ".");
+        let req = golem_llm::ChatRequest {
+            messages: vec![system.clone(), start],
+            tools,
+            profile: golem_types::ProfileName(profile.to_string()),
+            slot: Some(0),
+            json_schema: None,
+        };
+        // první kousek odpovědi = začátek je přečtený; zbytek netřeba
+        llm.chat_stream(req).await?.next().await;
+        llm.slot_save(0, &file).await?;
+        Ok(file)
+    }
+
+    /// Model po startu zpracuje společný začátek nových chatů (pokyny a nástroje posledního
+    /// projektu), takže první zpráva nečeká desítky vteřin na jeho přečtení.
+    async fn warm(&self) -> anyhow::Result<()> {
+        let personas = golem_app::setup::clean_abs(&self.env.data_dir().join("personas")).ok();
+        let Some(project) = self
+            .store
+            .list_projects()
+            .await?
+            .into_iter()
+            .filter_map(|(p, _, _)| golem_app::setup::clean_abs(Path::new(&p)).ok())
+            .find(|p| p.is_dir() && !personas.as_ref().is_some_and(|d| p.starts_with(d)))
+        else {
+            return Ok(());
+        };
+        let persona = Arc::new(self.env.find_persona(None)?);
+        let rt = self.project_rt(&project, Some(&persona), None).await?;
+        let (llm, _) = self.llm().await?;
+        let env = self.env.with_persona(Some((*persona).clone()));
+        let opened = session::open(&env, llm.as_ref(), &project, None, "ask", None).await?;
+        // zámek po celou dobu: zpráva, která přijde během přípravy, na ni počká a využije ji
+        let mut owner = self.slot_owner.lock().await;
+        if self.running.lock().await.is_some() {
+            return Ok(()); // uživatel byl rychlejší
+        }
+        if owner.is_some() {
+            // model se vrátil po úloze na GPU; rozdělaný chat už ve slotu má
+            drop(owner);
+            return self.heat(&llm, &opened.session.messages[0]).await;
+        }
+        let started = std::time::Instant::now();
+        let file = self.load_prefix(&llm, &opened.session.messages[0], &rt, persona.profile()).await?;
+        *owner = Some(file);
+        drop(owner);
+        tracing::info!("začátek chatů je připravený ({:.1} s)", started.elapsed().as_secs_f32());
+        self.heat(&llm, &opened.session.messages[0]).await
+    }
+
+    /// Obnovený začátek chatu modelu ušetří čtení, jeho váhy ale po startu ještě nejsou v paměti
+    /// a první krátká zpráva by je tahala z disku (změřeno až 18 s místo 2 s). Kus textu
+    /// v pomocném slotu je načte předem; slotu s chatem se nedotkne.
+    async fn heat(&self, llm: &OpenAiClient, system: &Message) -> anyhow::Result<()> {
+        use futures::StreamExt;
+        let started = std::time::Instant::now();
+        let text: String = system
+            .content
+            .iter()
+            .filter_map(|p| if let ContentPart::Text { text } = p { Some(text.as_str()) } else { None })
+            .collect();
+        let part: String = text.chars().take(HEAT_CHARS).collect();
+        let req = golem_llm::ChatRequest {
+            messages: vec![golem_agent::text_message(Role::User, format!("Shrň česky jednou větou:\n{part}"))],
+            tools: vec![],
+            profile: golem_types::ProfileName("summary".into()),
+            slot: Some(1),
+            json_schema: None,
+        };
+        let mut answer = llm.chat_stream(req).await?;
+        for _ in 0..20 {
+            if self.running.lock().await.is_some() || answer.next().await.is_none() {
+                break; // uživatel už něco chce
+            }
+        }
+        tracing::info!("model je prohřátý ({:.1} s)", started.elapsed().as_secs_f32());
+        Ok(())
+    }
+
+    pub fn set_gpu(&self, gpu: golem_app::gpu::GpuArbiter) {
+        let _ = self.gpu.set(gpu);
+    }
+
+    pub fn gpu(&self) -> Option<golem_app::gpu::GpuArbiter> {
+        self.gpu.get().cloned()
+    }
+
+    /// Počká na hlavní model, když ho odložil GPU arbiter.
+    pub async fn wait_model(&self) -> golem_llm::GateWait {
+        golem_llm::Gate::wait(&golem_app::gate::DaemonGate::from_env(&self.env)).await
+    }
+
+    /// Nejdelší čekání na GPU (`[gpu] lease_timeout_s`).
+    pub fn gpu_wait_s(&self) -> u64 {
+        let v = self.config(&["gpu", "lease_timeout_s"]);
+        v.and_then(|v| v.as_integer()).unwrap_or(900).max(1) as u64
     }
 
     /// Centrum notifikací démonu.
@@ -330,6 +522,12 @@ impl Hub {
             "running_session": self.running_session().await,
             "pending_approvals": self.pending_approvals().len(),
         });
+        if let Some(s) = self.status.get() {
+            let llm = s.borrow()["llm"].clone();
+            snap["llm"]["state"] = llm["state"].clone();
+            snap["llm"]["reason"] = llm["reason"].clone();
+        }
+        snap["gpu_lease"] = self.gpu.get().map(|g| g.status()).unwrap_or_default();
         snap
     }
 
@@ -374,6 +572,7 @@ impl Hub {
         {
             let what = match req.args.get("command").and_then(|c| c.as_str()) {
                 Some(c) => format!("{}: {}", req.tool, golem_app::notify::clip(c, 120)),
+                None if !req.scope.is_empty() => golem_app::notify::clip(&req.reason, 160),
                 None => req.tool.clone(),
             };
             let title = match &session_id {
@@ -433,7 +632,7 @@ impl Hub {
         if let Some((l, c)) = g.as_ref() {
             return Ok((l.clone(), c.clone()));
         }
-        let profiles = ["think", "think-deep", "fast", "precise"];
+        let profiles = ["think", "think-deep", "fast", "precise", "voice"];
         let llm = self.env.llm(&self.llm_url, &profiles).await?;
         let limits = self.env.context_limits(&llm).await;
         let llm = Arc::new(llm);
@@ -441,17 +640,23 @@ impl Hub {
         Ok((llm, limits))
     }
 
-    async fn project_rt(
+    pub(crate) async fn project_rt(
         &self,
         project: &Path,
         persona: Option<&Arc<Persona>>,
+        variant: Option<&str>,
     ) -> anyhow::Result<Arc<ProjectRt>> {
-        let key = (project.to_path_buf(), persona.map(|p| p.id.clone()));
+        // skončená varianta už pro chat neplatí, dál jede s běžným nastavením
+        let layer = variant.and_then(|id| golem_app::evolve::canary(&self.env).filter(|v| v.id == id));
+        let key = (project.to_path_buf(), persona.map(|p| p.id.clone()), layer.as_ref().map(|v| v.id.clone()));
         if let Some(p) = self.projects.lock().await.get(&key) {
             return Ok(p.clone());
         }
         let (llm, limits) = self.llm().await?;
         let mut env = self.env.with_persona(persona.map(|p| (**p).clone()));
+        if let Some(v) = &layer {
+            env = v.env(&env)?;
+        }
         for w in env.connect_mcp(project).await {
             tracing::warn!("{w}");
         }
@@ -549,13 +754,16 @@ impl Hub {
         if !project.is_dir() {
             anyhow::bail!("projekt {} neexistuje", project.display());
         }
-        if let Some(id) = session_id
-            && let Some(hs) = self.sessions.lock().await.get(id).cloned()
-        {
-            return Ok(self.view(&hs).await);
+        if let Some(id) = session_id {
+            // bez zámku mapy relací během skládání pohledu
+            let open = self.sessions.lock().await.get(id).cloned();
+            if let Some(hs) = open {
+                return Ok(self.view(&hs).await);
+            }
         }
-        let (llm, _) = self.llm().await?;
-        let resumed = match session_id {
+        // jen čtení uložených dat: historie jde otevřít i bez běžícího modelu
+        let llm = self.env.llm_client(&self.llm_url, &[])?;
+        let mut resumed = match session_id {
             Some(id) => Some(
                 session::find_resumed(&self.store, Some(id), Some(&project))
                     .await?
@@ -577,24 +785,34 @@ impl Hub {
             Some(id) => Some(Arc::new(self.env.find_persona(Some(id))?)),
             None => None,
         };
-        self.project_rt(&project, persona.as_ref()).await?;
-        // KV slot obnoví až běh (slot 0 může mít jiná relace)
-        let env = self.env.with_persona(persona.as_ref().map(|p| (**p).clone()));
-        let opened = session::open(&env, llm.as_ref(), &project, resumed, "ask", None).await?;
-        if opened.resumed {
-            *self.slot_owner.lock().await = Some(opened.session.id.to_string());
+        // KV slot obnoví až běh: slot 0 může mít jiná relace, která zrovna pracuje
+        let kv_slot_file = resumed.as_mut().and_then(|(rec, _)| rec.kv_slot_file.take());
+        let mut env = self.env.with_persona(persona.as_ref().map(|p| (**p).clone()));
+        // část nových chatů zkouší navrženou změnu (docs/07); veřejné persony nikdy
+        let variant = match &resumed {
+            Some((rec, _)) => rec.state.get("variant").and_then(Value::as_str).map(str::to_string),
+            None if persona.as_ref().is_some_and(|p| p.is_public()) => None,
+            None => golem_app::evolve::canary_for_new_chat(&self.env).map(|v| v.id),
+        };
+        if resumed.is_none() && let Some(id) = &variant {
+            env = golem_app::evolve::find(&env, id)?.env(&env)?;
         }
+        let opened = session::open(&env, &llm, &project, resumed, "ask", None).await?;
         let id = opened.session.id.to_string();
         let mut record = opened.record;
+        record.kv_slot_file = kv_slot_file;
+        if let Some(id) = &variant {
+            record.state["variant"] = json!(id);
+        }
         if !opened.resumed {
             // nová relace se uloží hned (objeví se v seznamu)
-            session::persist(llm.as_ref(), &self.store, &opened.session, &mut record, false)
-                .await?;
+            session::persist(&llm, &self.store, &opened.session, &mut record, false).await?;
         }
         let hs = Arc::new(HubSession {
             id: id.clone(),
             project,
             persona,
+            variant,
             live: std::sync::Mutex::new(None),
             session: Arc::new(Mutex::new(opened.session)),
             record: Mutex::new(record),
@@ -607,7 +825,11 @@ impl Hub {
 
     async fn view(&self, hs: &HubSession) -> Value {
         let running = self.running_session().await;
-        let ctx_size = self.llm.lock().await.as_ref().and_then(|(_, l)| l.ctx_size);
+        // zámek drží i ten, kdo čeká na načtení modelu – pohled relace na to čekat nesmí
+        let ctx_size = self.llm.try_lock().ok().and_then(|l| l.as_ref().and_then(|(_, l)| l.ctx_size)).or_else(|| {
+            let n = self.env.get(&["llm", "main", "ctx_size"])?.as_integer()?;
+            u32::try_from(n).ok()
+        });
         let mode = hs.mode.lock().map(|m| *m).unwrap_or(PermissionMode::Ask);
         // běžící relaci drží běh → stav z doby před během + jeho dosavadní eventy
         let (messages, context_tokens, live_events) = match hs.session.try_lock() {
@@ -655,6 +877,11 @@ impl Hub {
         Ok(self.view(&hs).await)
     }
 
+    /// Relace otevřená v tomto procesu.
+    pub(crate) async fn opened(&self, session_id: &str) -> Option<Arc<HubSession>> {
+        self.sessions.lock().await.get(session_id).cloned()
+    }
+
     async fn get(&self, session_id: &str) -> anyhow::Result<Arc<HubSession>> {
         self.sessions
             .lock()
@@ -666,11 +893,52 @@ impl Hub {
 
     /// Spustí běh agenta na pozadí; průběh jde busem, konec jako `RunFinished`.
     pub async fn send(&self, session_id: &str, text: &str) -> anyhow::Result<()> {
+        self.send_with(session_id, text, false, vec![]).await
+    }
+
+    /// Přiložené obrázky (base64) → bloby. Typ se pozná podle obsahu, ne podle tvrzení klienta.
+    fn store_images(&self, images: &[String]) -> anyhow::Result<Vec<ContentPart>> {
+        use base64::Engine;
+        if images.is_empty() {
+            return Ok(vec![]);
+        }
+        if images.len() > 6 {
+            anyhow::bail!("najednou jde přiložit nejvýš 6 obrázků");
+        }
+        if !self.env.vision() {
+            anyhow::bail!("tento model obrázky nevidí (chybí [llm.main] mmproj)");
+        }
+        let store = golem_store::BlobStore::new(self.env.data_dir().join("blobs"))?;
+        images
+            .iter()
+            .map(|b64| {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .map_err(|_| anyhow::anyhow!("obrázek se nepodařilo přečíst"))?;
+                let mime = golem_tools::fs::image_mime(&bytes)
+                    .ok_or_else(|| anyhow::anyhow!("jde přiložit jen obrázek PNG nebo JPG"))?;
+                if bytes.len() > golem_tools::fs::MAX_IMAGE_BYTES {
+                    anyhow::bail!("obrázek je větší než 10 MB");
+                }
+                Ok(ContentPart::Image { blob: store.put(&bytes)?, mime: mime.into() })
+            })
+            .collect()
+    }
+
+    /// `voice` = zpráva přišla hlasem a odpověď se bude číst nahlas.
+    pub async fn send_with(
+        &self,
+        session_id: &str,
+        text: &str,
+        voice: bool,
+        images: Vec<ContentPart>,
+    ) -> anyhow::Result<()> {
+        let text = if text.trim().is_empty() && !images.is_empty() { "Co je na obrázku?" } else { text };
         if text.trim().is_empty() {
             anyhow::bail!("prázdná zpráva");
         }
         let hs = self.get(session_id).await?;
-        let rt = self.project_rt(&hs.project, hs.persona.as_ref()).await?;
+        let rt = self.project_rt(&hs.project, hs.persona.as_ref(), hs.variant.as_deref()).await?;
         let (llm, limits) = self.llm().await?;
         let mut running = self.running.lock().await;
         if let Some(r) = running.as_ref()
@@ -685,15 +953,29 @@ impl Hub {
             profile: hs
                 .persona
                 .as_ref()
+                .filter(|_| !voice)
                 .map(|p| p.profile().to_string())
-                .unwrap_or_else(|| "think".into()),
+                .unwrap_or_else(|| if voice { "voice" } else { "think" }.into()),
             parallel_readonly_tools: false,
             context: limits,
         };
         let skills = self.env.skills(&hs.project);
         let (mut user, _) = golem_app::setup::with_skill_mentions(&skills, text);
+        if voice {
+            let known = hs.session.lock().await.messages.iter().any(|m| {
+                m.role == Role::User
+                    && m.content.iter().any(|p| matches!(p, ContentPart::Text { text } if text.contains(VOICE_NOTE)))
+            });
+            user.push_str(if known { VOICE_NOTE_AGAIN } else { VOICE_NOTE });
+        }
+        // zkrácené adresy, ať se dá přiložený obrázek použít v nástrojích (`edit` v image_generate)
+        let names: Vec<&str> = images.iter().filter_map(golem_agent::image_blob).filter_map(|b| b.get(..19)).collect();
+        if !names.is_empty() {
+            user.push_str(&format!("\n\n<obrázky>Přiložené obrázky mají adresy {}.</obrázky>", names.join(", ")));
+        }
         {
-            let s = hs.session.lock().await;
+            let mut s = hs.session.lock().await;
+            s.attachments = images;
             if !s.messages.iter().any(|m| m.role == Role::User) {
                 user = format!(
                     "{}\n\n{user}",
@@ -739,6 +1021,16 @@ impl Hub {
         };
         let hub = self.me.upgrade().ok_or_else(|| anyhow::anyhow!("hub končí"))?;
         let id = session_id.to_string();
+        // název hned, ne až po běhu (seznam chatů)
+        {
+            let mut record = hs.record.lock().await;
+            if record.title.is_none() {
+                let title = session::title_from(&golem_agent::user_prompt_text(text));
+                if !title.trim().is_empty() && self.store.rename_session(&id, &title).await.unwrap_or(false) {
+                    record.title = Some(title);
+                }
+            }
+        }
         let _ = self.out.send(ServerMsg::RunStarted {
             session_id: id.clone(),
         });
@@ -748,8 +1040,14 @@ impl Hub {
             {
                 let mut owner = hub.slot_owner.lock().await;
                 if owner.as_deref() != Some(&id) {
-                    if let Some(file) = hs.record.lock().await.kv_slot_file.clone() {
+                    let file = hs.record.lock().await.kv_slot_file.clone();
+                    if let Some(file) = file {
                         let _ = llm.slot_restore(0, &file).await;
+                    } else if s.messages.len() == 1
+                        && owner.as_deref() != Some(&hub.prefix_file(&s.messages[0], &rt.runtime.tools.openai_schemas()))
+                        && let Err(e) = hub.load_prefix(&llm, &s.messages[0], &rt, &cfg.profile).await
+                    {
+                        tracing::debug!("začátek chatu se nepřipravil: {e:#}");
                     }
                     *owner = Some(id.clone());
                 }
@@ -769,6 +1067,10 @@ impl Hub {
             hub.running.lock().await.take_if(|r| r.session_id == id);
             let plan_ready = golem_agent::plan::plan_ready(cfg.mode, &out);
             let completed = matches!(out.stop, golem_agent::StopReason::Completed);
+            // jen práce s nástroji; odpověď na otázku nic o postupu neříká
+            if out.tool_calls > 0 && !hs.persona.as_ref().is_some_and(|p| p.is_public()) {
+                hub.count_canary(hs.variant.as_deref(), completed && out.tool_errors < 3).await;
+            }
             if out.elapsed_s as f64 >= hub.notifier.cfg.min_run_s || !completed || plan_ready {
                 let title = hub.session_title(&id).await;
                 let (head, level) = if plan_ready {
@@ -876,6 +1178,13 @@ impl Hub {
                     };
                     Some(ServerMsg::Memory { req, result })
                 }
+                ClientMsg::Panel { req, request } => {
+                    let result = match self.panel(request).await {
+                        Ok(v) => v,
+                        Err(e) => json!({"error": e.to_string()}),
+                    };
+                    Some(ServerMsg::Panel { req, result })
+                }
                 ClientMsg::MemoryConsolidate { dry_run } => {
                     let (env, store, out) = (self.env.clone(), self.store.clone(), self.out.clone());
                     tokio::spawn(async move {
@@ -912,8 +1221,9 @@ impl Hub {
                 ClientMsg::SetMode { session_id, mode } => Some(ServerMsg::Session {
                     session: self.set_mode(&session_id, &mode).await?,
                 }),
-                ClientMsg::SendMessage { session_id, text } => {
-                    self.send(&session_id, &text).await?;
+                ClientMsg::SendMessage { session_id, text, voice, images } => {
+                    let images = self.store_images(&images)?;
+                    self.send_with(&session_id, &text, voice, images).await?;
                     None
                 }
                 ClientMsg::Cancel { session_id } => {
@@ -971,6 +1281,7 @@ pub fn ui_messages(messages: &[Message]) -> Vec<Value> {
                 "reasoning": m.reasoning,
                 "tool_calls": m.tool_calls,
                 "tool_call_id": m.tool_call_id,
+                "images": m.content.iter().filter_map(golem_agent::image_blob).collect::<Vec<_>>(),
             })
         })
         .collect()
@@ -1024,7 +1335,7 @@ mod tests {
         };
         let v = ui_messages(&[
             msg(Role::System, "sys"),
-            msg(Role::User, "<prostředí>\nx\n</prostředí>\n\nOprav test."),
+            msg(Role::User, &format!("<prostředí>\nx\n</prostředí>\n\nOprav test.{VOICE_NOTE}")),
             msg(Role::Assistant, "Hotovo."),
         ]);
         assert_eq!(v.len(), 2);

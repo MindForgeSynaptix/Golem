@@ -1,0 +1,33 @@
+# Specialista „rozřazení požadavku“: malý model pozná, jaký druh práce uživatel chce.
+# golem train data router → golem train run router → golem train eval router
+name = "router"
+base_model = "Qwen/Qwen3-0.6B"         # Apache-2.0
+test = "eval/router/test.jsonl"        # psaná ručně, do trénování nesmí
+examples_per_label = 110
+
+instruction = """Zařaď požadavek uživatele do jedné kategorie. Odpověz jen jejím názvem.
+povidani: rozhovor, vysvětlení, překlad, počítání nebo text, na které stačí obecné znalosti
+kod: psaní, oprava, testy nebo vysvětlení programu
+soubory: hledání, čtení, úprava a třídění souborů, dokumentů a tabulek na disku
+web: aktuální informace nebo stránky z internetu
+media: vytvoření nebo úprava obrázku, zvuku, hudby, videa nebo 3D modelu
+pocitac: ovládání programů, oken a systému nebo zjištění stavu počítače
+pamet: co si má Golem zapamatovat, zapomenout nebo co si pamatuje z dřívějška
+planovani: připomínky a úlohy v daný čas nebo pravidelně"""
+
+[labels]
+povidani = "rozhovor, vysvětlení pojmu, rada, překlad věty, výpočet, krátký text (přání, vtip, e-mail), na které nejsou potřeba soubory ani internet"
+kod = "práce na programu: nová funkce, oprava chyby, testy, vysvětlení kódu, git, refaktoring, malá webová stránka, SQL"
+soubory = "práce se soubory a dokumenty na disku: najít, přejmenovat, přečíst smlouvu v PDF, sečíst tabulku, převést formát, spojit soubory, zip"
+web = "něco, co se mění a je na internetu: počasí, ceny, zprávy, otevírací doba, jízdní řád, kurz, nová verze programu, přečtení odkazu"
+media = "vytvořit nebo upravit obrázek, fotku, logo, zvuk, hudbu, namluvenou řeč, video, titulky, 3D model"
+pocitac = "ovládat počítač: otevřít program, kliknout, nastavení Windows, hlasitost, instalace, co běží, teplota, snímek obrazovky, tiskárna"
+pamet = "zapamatovat si údaj nebo přání, zapomenout ho, zeptat se, co Golem ví nebo na čem se dřív domluvili, změnit uloženou informaci"
+planovani = "připomenutí v určitý čas, pravidelná úloha, hlídání, zrušení nebo posunutí naplánované úlohy, seznam rutin"
+
+[hyper]
+epochs = 4
+learning_rate = 2e-4
+batch_size = 16
+max_seq_len = 384
+lora_r = 16

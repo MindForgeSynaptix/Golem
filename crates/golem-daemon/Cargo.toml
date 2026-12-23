@@ -25,6 +25,8 @@ chrono.workspace = true
 reqwest.workspace = true
 golem-tools.workspace = true
 golem-app.workspace = true
+golem-gpu.workspace = true
+async-trait.workspace = true
 
 [dev-dependencies]
 golem-store.workspace = true

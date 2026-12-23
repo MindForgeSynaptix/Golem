@@ -72,6 +72,23 @@ Syntetické prompty mají víc tokenů, než napovídá jméno případu: „4K�
 5. B1 (studený start hned po stažení) byl 3–6× horší než B2/B3: **první běh po startu nikdy neměřit**
    a do 16 GB RAM nic dalšího nespouštět.
 
+## Druhé kolo s 32 GB RAM (23. 12. 2026)
+
+Počítač má nově 32 GB RAM. Strata teď drží v paměti všechny experty i celou PLE tabulku a z disku nečte nic.
+Každý engine se po startu nejdřív zahřál, pak dva měřené běhy (A3, A4 a B4, B5), stejné soubory i volby jako výše.
+
+| Metrika | llama.cpp | Strata |
+|---|---|---|
+| Agentní tah, první token | **3,7 s** | 6,4 s |
+| Agentní relace, 5 tahů | **21 s** | 36 s |
+| Čtení ~25K tokenů | **894 tok/s** | 564 tok/s |
+| Čtení ~6K tokenů | **870 tok/s** | 505 tok/s |
+| Generování v agentním tahu | 25 tok/s | 25 tok/s |
+| Generování 200 tokenů chatu | **26 tok/s** | 15 tok/s |
+
+**Výchozí zůstává llama.cpp.** Strata se s pamětí zrychlila asi o čtvrtinu, ale llama.cpp taky a náskok si udržel.
+Compact v3 navíc neumí obrázky. Další opakování má smysl až s grafikou nad 8 GB.
+
 ## Opakování
 
 ```powershell

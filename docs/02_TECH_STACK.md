@@ -36,8 +36,9 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Git | `gix` (gitoxide) + fallback `git` CLI | status, diff, commit, worktree |
 | Kód | `tree-sitter` (+ gramatiky), `async-lsp`/vlastní LSP klient | repo mapa, symboly, diagnostiky |
 | Web | `dom_smoothie`/`readability`, `htmd` (HTML→MD), `chromiumoxide` (CDP) | fetch, extrakce, browser automation |
-| Computer use | `xcap` (screenshot), `enigo` (vstup), `uiautomation` (Windows UIA strom) | GUI ovládání |
-| Audio | `cpal` (I/O), `rubato` (resampling), `sherpa-onnx` (STT/TTS/VAD/KWS), `whisper-rs` (CUDA) | hlas |
+| Computer use | `uiautomation` (Windows UIA strom), `windows-sys` (snímek okna, vstup) v programu `golem-screen` | GUI ovládání |
+| Audio | Web Audio v okně aplikace (I/O), `sherpa-onnx` (STT/TTS/VAD) v programu `golem-voice` | hlas |
+| Dokumenty | `pdfium-render`, `calamine`, `quick-xml`, `zip` v programu `golem-doc` | PDF a Office |
 | ONNX | `ort` | Silero VAD, reranker/embeddings in-process (volitelně) |
 | ML in-process (volitelně) | `candle` | malé modely bez Pythonu (embeddings, klasifikátory) |
 | Šablony | `minijinja` | prompty s proměnnými |
@@ -71,23 +72,22 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Chat, agent, vision | llama.cpp `llama-server` b13141+ (CUDA 12.4) **nebo Strata 0.2.31+** (`strata-q4-lite` / `strata`, MIT) – rozhodne A/B benchmark F0 ([17](17_STRATA_A_UNSLOTH.md)) | **Qwen4-35B-A3B UD-Q2_K_XL** + `mmproj-F16` (llama.cpp); Strata Compact / GSQ-RCO-IQ2_S + naše PLE tabulka (Strata) |
 | Embeddings | llama-server `--embedding --pooling last` (GPU, ctx 2048) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
 | Reranking | llama-server `--rerank` | bge-reranker-v2-m3 Q4_K_M |
-| Obrázky | stable-diffusion.cpp `sd-server` | SDXL Turbo (už staženo) → Z-Image Turbo / FLUX.2 klein (GGUF) |
-| STT | sherpa-onnx / whisper.cpp | Parakeet TDT 0.6B v3 (25 evropských jazyků) → Whisper large-v3-turbo jako fallback |
-| VAD / wake word | sherpa-onnx | Silero VAD, KWS s vlastním slovem „Golem“ |
-| TTS čeština | sherpa-onnx (Piper) / Pocket TTS Czech / XTTS-v2 | Piper cs_CZ (rychlé) → Pocket TTS Czech (klonování hlasu, CPU realtime) |
-| TTS angličtina | sherpa-onnx | Kokoro-82M |
-| Hudba | Python worker | ACE-Step 1.5 (MIT), 2B turbo pro 8 GB |
-| Zvukové efekty | Python worker | Stable Audio Open Small (341M) → Stable Audio Open 1.0 |
-| Video (volitelně) | stable-diffusion.cpp | Wan 2.x (pomalé na 8 GB, fáze 8) |
+| Obrázky | stable-diffusion.cpp `sd-cli` | FLUX.2 klein 4B, Z-Image Turbo (GGUF) |
+| STT | sherpa-onnx | Parakeet TDT 0.6B v3 (25 evropských jazyků) |
+| VAD / wake word | sherpa-onnx | Silero VAD; oslovení „Goleme“ se pozná z přepisu |
+| TTS | sherpa-onnx | Supertonic 3 (čeština i angličtina, CPU) |
+| Hudba | audio.cpp `audiocpp_cli` | ACE-Step 1.5 Turbo (MIT) |
+| Zvukové efekty | audio.cpp `audiocpp_cli` | Stable Audio 3 Small SFX |
+| Video – rozbor a skládání | ffmpeg | – |
+| Video – generování (volitelně) | stable-diffusion.cpp | Wan 2.x (pomalé na 8 GB, fáze 8) |
 
 ## 5. Python workery
 
 | Balíček | Knihovny |
 |---|---|
-| `python/trainer` | `unsloth` – Unsloth Core, Apache-2.0 (Qwen4 + GGUF trénink, REAP, drafter, decision modely; na Windows nejdřív `torchao`, pak `unsloth --torch-backend=auto`), `transformers` ≥ 5.18, `trl` (SFT/DPO/ORPO/KTO/GRPO), `peft`, `datasets`, `bitsandbytes`, `optuna`, `accelerate`, `gguf` ≥ 0.17, `mergekit`, `lm-eval` (volitelně), `datasketch` (MinHash dedup) |
-| `python/media` | `torch` (CUDA), ACE-Step 1.5, `stable-audio-tools`, `coqui-tts` (XTTS), `soundfile` |
+| `python/trainer` | `transformers` ≥ 5.18, `peft`, `trl`, `bitsandbytes`, `datasets`, `accelerate`, `gguf`, PyTorch cu130; převod do GGUF skripty z llama.cpp (ADR-019) |
+| `python/media` | nepoužívá se: hudbu, zvuky i hlas dělají samostatné programy bez Pythonu (docs/10) |
 | `python/ctx2skill_ref` | klon `S1s-Z/Ctx2Skill`, `openai` klient → náš llama-server |
-| společné | `mcp` (oficiální Python SDK / FastMCP) – každý worker je MCP server |
 
 ## 6. Úložiště
 
@@ -118,7 +118,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | PostgreSQL + pgvector, Neo4j, Redis, Temporal | servery navíc na 16 GB RAM; embedded pokryje 1 uživatele. Upgrade cesta: `golem-store` má traity, Postgres adaptér lze doplnit |
 | Docker jako povinnost | na stroji není Docker ani WSL; sandbox řešíme Windows Job Objects/AppContainer, Docker/WSL2 volitelně |
 | vLLM, SGLang | nativně Linux, celý model ve VRAM; na 8 GB s MoE offloadem jsou llama.cpp a Strata lepší |
-| Unsloth Studio jako základ GOLEMu | AGPL-3.0 – kód nepřebíráme; používáme Unsloth Core (Apache-2.0) a Studio volitelně jako samostatnou aplikaci ([17](17_STRATA_A_UNSLOTH.md)) |
+| Unsloth Studio jako základ GOLEMu | AGPL-3.0 – kód nepřebíráme; lokálně trénujeme bez Unsloth (ADR-019), Studio volitelně jako samostatnou aplikaci ([17](17_STRATA_A_UNSLOTH.md)) |
 | Fork Straty do repozitáře | engine se vydává téměř denně; řídíme ho jako externí backend a aktualizuje se sám |
 | Mojo, Zig | zajímavé, ale ekosystém pro tuto úlohu je v Rust/Python/C++ |
 | LittleBit (sub-1-bit) | výzkum, bez inferenčního runtime pro llama.cpp (viz poznámka) – sledovat, fáze 8 |

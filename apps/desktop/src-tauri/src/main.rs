@@ -4,6 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
+use tauri::{Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, ShortcutState};
+
 #[derive(serde::Serialize)]
 struct Connection {
     url: String,
@@ -25,14 +28,44 @@ fn golem_home() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
+fn config(home: &Path) -> toml::Table {
+    std::fs::read_to_string(home.join("config/golem.toml"))
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_default()
+}
+
+/// Zkratka „podržet a mluvit“ funguje i mimo okno: stisk a puštění dostane UI jako událost.
+/// Obsazená nebo neplatná zkratka aplikaci nezastaví; vrátí se, ať to okno řekne.
+fn push_to_talk(app: &tauri::App) -> Option<String> {
+    let cfg = config(&golem_home());
+    let voice = cfg.get("voice").and_then(|v| v.as_table());
+    let get = |k: &str| voice.and_then(|v| v.get(k));
+    if get("enabled").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
+    }
+    let keys = get("push_to_talk").and_then(|v| v.as_str())?;
+    let on = |app: &tauri::AppHandle, _: &Shortcut, e: ShortcutEvent| {
+        let _ = app.emit("push-to-talk", e.state() == ShortcutState::Pressed);
+    };
+    let e = app.global_shortcut().on_shortcut(keys, on).err()?;
+    eprintln!("zkratka {keys} nejde zaregistrovat: {e}");
+    Some(keys.to_string())
+}
+
+/// Zkratka, kterou se nepovedlo získat (drží ji jiný program).
+struct BusyHotkey(Option<String>);
+
+#[tauri::command]
+fn busy_hotkey(state: tauri::State<'_, BusyHotkey>) -> Option<String> {
+    state.0.clone()
+}
+
 /// Adresa a token démona podle `config/golem.toml` ([server] host, port, auth_token_file).
 #[tauri::command]
 fn connection() -> Result<Connection, String> {
     let home = golem_home();
-    let cfg: toml::Table = std::fs::read_to_string(home.join("config/golem.toml"))
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_default();
+    let cfg = config(&home);
     let server = cfg.get("server").and_then(|v| v.as_table());
     let get = |k: &str| server.and_then(|s| s.get(k));
     let host = get("host").and_then(|v| v.as_str()).unwrap_or("127.0.0.1");
@@ -54,7 +87,13 @@ fn connection() -> Result<Connection, String> {
 
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![connection])
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            let busy = push_to_talk(app);
+            app.manage(BusyHotkey(busy));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![connection, busy_hotkey])
         .run(tauri::generate_context!())
         .expect("GOLEM Desktop se nepodařilo spustit");
 }

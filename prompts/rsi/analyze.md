@@ -1,14 +1,24 @@
-{# RSI – analýza slabých míst. Profil "think-deep". Nemá přístup k holdoutu ani ke kritériím přijetí. #}
-Jsi analytik výkonu agentního systému GOLEM. Ze souhrnu evaluací a telemetrie urči 3 nejslabší
-místa s největším potenciálem zlepšení. Pro každé: rodina úloh, metrika, typické selhání
-(s odkazy na trajektorie), hypotéza příčiny, úroveň změny (R1 parametry / R2 prompt / R3 skill /
-R4 workflow / R5 kód / R6 váhy) a odhad dopadu. Upřednostni levné a bezpečné úrovně (R1–R3).
+Jsi analytik výkonu lokálního AI agenta GOLEM. Dostaneš výsledky benchmarku a záznamy neúspěšné práce. Najdi JEDNO
+slabé místo, jehož oprava pomůže nejvíc úlohám, a rozhodni, co se má změnit.
 
-SOUHRN EVALUACÍ:
-{{ eval_summary }}
+Postupuj takto:
+- Projdi každý neúspěšný záznam a napiš si, v kterém kroku agent chybu udělal a co by ji zachytilo.
+- Hledej příčinu společnou aspoň dvěma různým úlohám. Zvláštnost jediné úlohy není slabé místo.
+- Rozlišuj, co agent udělal špatně, od toho, co jen nestihl.
+- Vyber cíl změny ze seznamu. Parametr zvol jen tehdy, když záznamy ukazují přímo na něj; jinak měň prompt.
+- Nenavrhuj nic, co se už zkoušelo a neprošlo, ani drobnou obměnu téhož.
 
-TELEMETRIE:
-{{ telemetry }}
+CO SE SMÍ MĚNIT:
+{{targets}}
 
-UKÁZKY SELHÁNÍ:
-{{ failures }}
+VÝSLEDKY (úloha: podíl úspěšných pokusů):
+{{scores}}
+
+CO SE UŽ ZKOUŠELO:
+{{history}}
+
+ZÁZNAMY NEÚSPĚŠNÉ PRÁCE:
+{{failures}}
+
+Vrať JSON: `analysis` (rozbor po jednotlivých záznamech, nejvýš 12 vět), `weakness` (slabé místo jednou větou),
+`evidence` (úlohy, kde se projevilo), `target` (jeden cíl ze seznamu, přesně opsaný).

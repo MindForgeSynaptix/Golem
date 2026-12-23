@@ -10,6 +10,7 @@
 
 pub mod backend;
 pub mod embed;
+pub mod rerank;
 pub mod openai;
 pub mod repair;
 
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use backend::{BackendCaps, BackendKind, Needs, pick_backend};
 pub use embed::{EmbedKind, Embedder, HttpEmbedder};
+pub use rerank::{HttpReranker, Reranker};
 pub use openai::{OpenAiClient, SseDecoder, profiles_from_toml};
 pub use repair::repair_json;
 
@@ -40,6 +42,10 @@ pub struct SamplingProfile {
     /// Např. `{ enable_thinking = false, reasoning_effort = "off" }`.
     #[serde(default)]
     pub chat_template_kwargs: serde_json::Map<String, serde_json::Value>,
+    /// Nejvýš tolik tokenů přemýšlení; 0 = odpovědět hned. Na rozdíl od `reasoning_effort` nemění
+    /// začátek promptu, takže se nemusí celý číst znovu.
+    #[serde(default)]
+    pub thinking_budget: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +92,9 @@ pub enum LlmError {
     Protocol(String),
     #[error("konfigurace: {0}")]
     Config(String),
+    /// Model je odložený (GPU má jiná úloha) a nevrátil se včas; opakovat hned nemá smysl.
+    #[error("{0}")]
+    Busy(String),
     #[error("zrušeno")]
     Cancelled,
 }
@@ -120,6 +129,23 @@ impl LlmError {
             _ => false,
         }
     }
+}
+
+/// Výsledek čekání [`Gate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateWait {
+    /// Model je zpátky, požadavek zopakovat.
+    Ready,
+    /// Model odložený není – chyba má jinou příčinu.
+    NotPaused,
+    /// Nevrátil se včas.
+    GaveUp(String),
+}
+
+/// Koho se zeptat, když model neodpovídá: mohl ho odložit GPU arbiter (docs/03 kap. 9).
+#[async_trait]
+pub trait Gate: Send + Sync {
+    async fn wait(&self) -> GateWait;
 }
 
 #[async_trait]

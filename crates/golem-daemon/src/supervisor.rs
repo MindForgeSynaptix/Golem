@@ -78,7 +78,40 @@ pub enum ProcState {
     Failed {
         reason: String,
     },
+    /// Odložený GPU arbitrem; vrátí se, až GPU nikdo nepotřebuje.
+    Paused {
+        reason: String,
+    },
     Stopped,
+}
+
+/// Ovládání běžícího supervisoru zvenku (GPU arbiter).
+#[derive(Clone)]
+pub struct ProcControl {
+    pause: watch::Sender<Option<String>>,
+    state: watch::Receiver<ProcState>,
+}
+
+impl ProcControl {
+    /// Zastaví proces a drží ho zastavený. Cizí server nechá být.
+    pub fn pause(&self, reason: &str) {
+        self.pause.send_replace(Some(reason.into()));
+    }
+
+    pub fn resume(&self) {
+        self.pause.send_replace(None);
+    }
+
+    pub fn state(&self) -> watch::Receiver<ProcState> {
+        self.state.clone()
+    }
+}
+
+/// Skončí, až má být proces odložený.
+async fn pause_wanted(pause: &mut watch::Receiver<Option<String>>) {
+    if pause.wait_for(Option::is_some).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 pub struct Supervisor {
@@ -86,11 +119,13 @@ pub struct Supervisor {
     pub policy: RestartPolicy,
     pub state: watch::Sender<ProcState>,
     pub store: Option<Arc<dyn EventStore>>,
+    pause: watch::Sender<Option<String>>,
     http: reqwest::Client,
 }
 
 enum Outcome {
     Shutdown,
+    Paused,
     Exited(String),
 }
 
@@ -111,10 +146,18 @@ impl Supervisor {
                 policy,
                 state: tx,
                 store,
+                pause: watch::Sender::new(None),
                 http,
             },
             rx,
         )
+    }
+
+    pub fn control(&self) -> ProcControl {
+        ProcControl {
+            pause: self.pause.clone(),
+            state: self.state.subscribe(),
+        }
     }
 
     async fn event(&self, kind: &str, mut payload: serde_json::Value) {
@@ -173,9 +216,24 @@ impl Supervisor {
     pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
         let mut restarts: Vec<Instant> = vec![];
         let mut attempt: u32 = 0;
+        let mut pause = self.pause.subscribe();
         loop {
             if *shutdown.borrow() {
                 break;
+            }
+            let paused = pause.borrow_and_update().clone();
+            if let Some(reason) = paused {
+                self.set(ProcState::Paused {
+                    reason: reason.clone(),
+                });
+                self.event("system.llm.paused", json!({"reason": reason}))
+                    .await;
+                tokio::select! {
+                    r = async { pause.wait_for(Option::is_none).await.is_ok() } => if !r { break },
+                    _ = shutdown.changed() => break,
+                }
+                attempt = 0;
+                continue;
             }
             // Cizí zdravý server: jen hlídat, dokud běží.
             if self.health().await == Some(true) {
@@ -200,6 +258,7 @@ impl Supervisor {
             let outcome = self.run_once(attempt, &mut shutdown).await;
             let reason = match outcome {
                 Outcome::Shutdown => break,
+                Outcome::Paused => continue,
                 Outcome::Exited(r) => r,
             };
             let now = Instant::now();
@@ -232,6 +291,7 @@ impl Supervisor {
             .await;
             tokio::select! {
                 _ = tokio::time::sleep(backoff) => {}
+                _ = pause_wanted(&mut pause) => {}
                 _ = shutdown.changed() => break,
             }
         }
@@ -260,6 +320,7 @@ impl Supervisor {
     }
 
     async fn run_once(&self, attempt: u32, shutdown: &mut watch::Receiver<bool>) -> Outcome {
+        let mut pause = self.pause.subscribe();
         let started = Instant::now();
         let (mut child, job) = match self.spawn() {
             Ok(x) => x,
@@ -293,6 +354,11 @@ impl Supervisor {
                     job.terminate(0);
                     return Outcome::Shutdown;
                 }
+                _ = pause_wanted(&mut pause) => {
+                    job.terminate(0);
+                    let _ = child.wait().await;
+                    return Outcome::Paused;
+                }
                 _ = tokio::time::sleep(Duration::from_millis(500)) => {}
             }
             if self.health().await == Some(true) {
@@ -315,6 +381,11 @@ impl Supervisor {
                     job.terminate(0);
                     let _ = child.wait().await;
                     return Outcome::Shutdown;
+                }
+                _ = pause_wanted(&mut pause) => {
+                    job.terminate(0);
+                    let _ = child.wait().await;
+                    return Outcome::Paused;
                 }
                 _ = tokio::time::sleep(self.policy.health_interval) => {}
             }
@@ -496,6 +567,39 @@ srv.serve_forever()
         assert_eq!(*rx.borrow(), ProcState::Stopped);
         // vlastní proces po zastavení neběží
         assert!(reqwest::get(&url).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn pause_stops_process_and_resume_starts_it_again() {
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("golem-sup-pause-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = spec(&py, free_port(), 0.0, &dir);
+        let url = s.health_url.clone();
+        let policy = RestartPolicy {
+            max_restarts: 0, // odložení se nesmí počítat jako pád
+            ..fast_policy()
+        };
+        let (sup, mut rx) = Supervisor::new(s, policy, None);
+        let ctl = sup.control();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(sup.run(stop_rx));
+        for _ in 0..2 {
+            wait_for(&mut rx, |s| matches!(s, ProcState::Ready { .. })).await;
+            ctl.pause("GPU má trénink");
+            let paused = wait_for(&mut rx, |s| matches!(s, ProcState::Paused { .. })).await;
+            assert!(format!("{paused:?}").contains("trénink"));
+            assert!(reqwest::get(&url).await.is_err(), "proces neběží");
+            ctl.resume();
+        }
+        // odložení uprostřed startu a konec démona v odloženém stavu
+        wait_for(&mut rx, |s| matches!(s, ProcState::Starting { .. })).await;
+        ctl.pause("znovu");
+        wait_for(&mut rx, |s| matches!(s, ProcState::Paused { .. })).await;
+        stop_tx.send(true).unwrap();
+        task.await.unwrap();
+        assert_eq!(*rx.borrow(), ProcState::Stopped);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

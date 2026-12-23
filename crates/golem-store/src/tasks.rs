@@ -100,6 +100,20 @@ fn row_to_task(r: &sqlx::sqlite::SqliteRow) -> TaskRecord {
     }
 }
 
+fn check_spec(spec: &TaskSpec) -> Result<(), StoreError> {
+    if !TASK_MODES.contains(&spec.mode.as_str()) {
+        return Err(StoreError::Backend(format!(
+            "režim {} pro plánovanou úlohu nejde (jen {})",
+            spec.mode,
+            TASK_MODES.join(", ")
+        )));
+    }
+    if spec.prompt.trim().is_empty() && spec.workflow.is_none() {
+        return Err(StoreError::Backend("prázdné zadání".into()));
+    }
+    Ok(())
+}
+
 macro_rules! cols {
     () => {
         "id, kind, name, spec, state, next_run, last_run, last_status, created_at, checkpoint"
@@ -113,16 +127,7 @@ impl SqliteStore {
         name: Option<String>,
         spec: TaskSpec,
     ) -> Result<TaskRecord, StoreError> {
-        if !TASK_MODES.contains(&spec.mode.as_str()) {
-            return Err(StoreError::Backend(format!(
-                "režim {} pro plánovanou úlohu nejde (jen {})",
-                spec.mode,
-                TASK_MODES.join(", ")
-            )));
-        }
-        if spec.prompt.trim().is_empty() && spec.workflow.is_none() {
-            return Err(StoreError::Backend("prázdné zadání".into()));
-        }
+        check_spec(&spec)?;
         let next = next_after(&spec.schedule, Local::now()).map_err(StoreError::Backend)?;
         let rec = TaskRecord {
             id: golem_types::JobId::new().to_string(),
@@ -149,6 +154,42 @@ impl SqliteStore {
         .await
         .map_err(backend)?;
         Ok(rec)
+    }
+
+    /// Změní název a zadání úlohy; termín se přepočítá, historie běhů zůstane.
+    pub async fn update_task(
+        &self,
+        id: &str,
+        name: Option<String>,
+        spec: TaskSpec,
+    ) -> Result<(), StoreError> {
+        check_spec(&spec)?;
+        let next = next_after(&spec.schedule, Local::now()).map_err(StoreError::Backend)?;
+        let r = sqlx::query("UPDATE tasks SET name = ?, spec = ?, next_run = ? WHERE id = ? AND kind = 'cron'")
+            .bind(name)
+            .bind(serde_json::to_string(&spec).map_err(backend)?)
+            .bind(ts(next))
+            .bind(id)
+            .execute(self.pool())
+            .await
+            .map_err(backend)?;
+        if r.rows_affected() == 0 {
+            return Err(StoreError::Backend(format!("úloha {id} neexistuje")));
+        }
+        Ok(())
+    }
+
+    /// Posune termín aktivní úlohy na teď: plánovač ji spustí při nejbližší kontrole.
+    pub async fn run_task_now(&self, id: &str) -> Result<bool, StoreError> {
+        let r = sqlx::query(
+            "UPDATE tasks SET next_run = ? WHERE id = ? AND state = 'active' AND kind = 'cron'",
+        )
+        .bind(ts(Utc::now()))
+        .bind(id)
+        .execute(self.pool())
+        .await
+        .map_err(backend)?;
+        Ok(r.rows_affected() > 0)
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
@@ -527,6 +568,24 @@ mod tests {
         assert!(store.due_tasks(later).await.unwrap().is_empty());
         assert!(store.delete_task(&t.id).await.unwrap());
         assert!(store.list_tasks().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn task_edit_and_run_now() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let t = store.create_task(Some("a".into()), spec("@daily")).await.unwrap();
+        store.finish_task_run(&t.id, "ok", Utc::now(), t.next_run).await.unwrap();
+        store.update_task(&t.id, Some("b".into()), TaskSpec { prompt: "jinak".into(), ..spec("*/5 * * * *") }).await.unwrap();
+        let got = store.get_task(&t.id).await.unwrap().unwrap();
+        assert_eq!((got.name.as_deref(), got.last_status.as_deref()), (Some("b"), Some("ok")), "historie zůstane");
+        assert_eq!(got.spec.as_ref().unwrap().prompt, "jinak");
+        assert!(got.next_run.unwrap() <= Utc::now() + chrono::Duration::minutes(5));
+        assert!(store.update_task(&t.id, None, spec("nesmysl")).await.is_err());
+        assert!(store.update_task("neni", None, spec("@daily")).await.is_err());
+        assert!(store.run_task_now(&t.id).await.unwrap());
+        assert_eq!(store.due_tasks(Utc::now()).await.unwrap().len(), 1);
+        store.set_task_state(&t.id, "paused").await.unwrap();
+        assert!(!store.run_task_now(&t.id).await.unwrap(), "pozastavená se nespustí");
     }
 
     #[tokio::test]

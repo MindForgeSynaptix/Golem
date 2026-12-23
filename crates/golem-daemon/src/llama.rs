@@ -194,8 +194,18 @@ pub fn build(
     if !flag("webui", false) {
         opt("--no-webui", &[]);
     }
-    if let Some(s) = get(m, "sleep_idle_seconds").and_then(Value::as_integer)
-        && s > 0
+    // [gpu] keep_warm_idle_s: po nečinnosti uvolnit VRAM, další požadavek model zase probudí
+    let keep_warm = cfg
+        .get("gpu")
+        .and_then(|g| g.get("keep_warm_idle_s"))
+        .and_then(Value::as_integer);
+    if let Some(s) = [
+        get(m, "sleep_idle_seconds").and_then(Value::as_integer),
+        keep_warm,
+    ]
+    .into_iter()
+    .flatten()
+    .find(|s| *s > 0)
     {
         opt("--sleep-idle-seconds", &[s.to_string()]);
     }

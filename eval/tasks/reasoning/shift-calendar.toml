@@ -1,0 +1,11 @@
+id = "reasoning/shift-calendar"
+family = "reasoning"
+split = "dev"
+difficulty = 3
+timeout_s = 420
+profile = "think"
+prompt_file = "shift-calendar.prompt.md"
+
+[verifier]
+kind = "regex"
+pattern = '(?i)výsledek:[*`\s]*8 směn,\s*neděl[ei]'

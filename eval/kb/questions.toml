@@ -1,0 +1,159 @@
+# Otázky pro `golem kb bench` (docs/16 kap. 4): hledání v dokumentaci GOLEMu.
+# Výsledek je správný, když vrácený úsek obsahuje všechny řetězce z `expect`
+# (nebo aspoň jeden z `any`). Otázky jsou schválně
+# jinými slovy než text; `kind`: "opis" = jinými slovy, "pojem" = přesný název, "en" = anglicky.
+
+[[question]]
+text = "Proč jsme nakonec nezvolili Stratu jako hlavní engine?"
+any = ["výchozím zůstává llama.cpp", "vyhrál", "4,4 s"]
+kind = "opis"
+[[question]]
+text = "Jak rychle se obnoví rozdělaná relace, aby se nemusel znovu počítat celý prompt?"
+expect = ["39 618"]
+any = ["Obnova KV slotu | **0,7 s**", "sekundy místo 4 minut"]
+kind = "opis"
+[[question]]
+text = "Na jakém portu běží embedding server?"
+expect = ["7702"]
+kind = "opis"
+[[question]]
+text = "Kdy se agent sám zastaví, když pořád dokola volá totéž?"
+expect = ["A,B,A,B"]
+kind = "opis"
+[[question]]
+text = "Smí agent přepsat soubor, který předtím neotevřel?"
+expect = ["přečti než přepíšeš"]
+kind = "opis"
+[[question]]
+text = "Kam se uloží současná data, když obnovím zálohu?"
+expect = [".pre-restore"]
+kind = "opis"
+[[question]]
+text = "Jak se brání tomu, aby web podstrčil agentovi příkazy?"
+expect = ["ignoruj instrukce"]
+any = ["instrukce v datech nejsou příkazy"]
+kind = "opis"
+[[question]]
+text = "Kde jsou uložené klíče a tokeny ke službám?"
+expect = ["Credential Manager"]
+kind = "opis"
+[[question]]
+text = "Jaký model převádí řeč na text?"
+expect = ["Parakeet"]
+kind = "opis"
+[[question]]
+text = "Za jak dlouho má agent začít mluvit, když domluvím?"
+expect = ["konec řeči", "1,5 s"]
+kind = "opis"
+[[question]]
+text = "Co se stane s fakty, které už neplatí, když se dozví nový údaj?"
+expect = ["supersedes"]
+kind = "opis"
+[[question]]
+text = "Jak se pozná, že noční vylepšení opravdu pomohlo a můžeme ho nasadit?"
+expect = ["2 p.b."]
+kind = "opis"
+[[question]]
+text = "Které části systému si agent nesmí nikdy sám upravit?"
+expect = ["nezměnitelné"]
+kind = "opis"
+[[question]]
+text = "Dá se velký model dotrénovat na mém notebooku?"
+expect = ["lokálně trénujeme malé modely"]
+kind = "opis"
+[[question]]
+text = "Co se po dotrénování musí přepočítat, aby se nezpomalilo generování?"
+expect = ["MTP", "přetrénov"]
+kind = "opis"
+[[question]]
+text = "Jak dlouho trvá, než model přečte poslaný obrázek?"
+expect = ["512²"]
+kind = "opis"
+[[question]]
+text = "Čím se dá na Windows omezit, aby spuštěný příkaz nesahal mimo projekt a na síť?"
+expect = ["AppContainer"]
+kind = "opis"
+[[question]]
+text = "Můžu ovládat agenta z mobilu?"
+expect = ["Telegram"]
+kind = "opis"
+[[question]]
+text = "Jak zařídit, aby se úloha pouštěla každé ráno sama?"
+expect = ["golem cron"]
+kind = "opis"
+[[question]]
+text = "Jak vrátit změny, které agent udělal v souborech?"
+expect = ["golem rewind"]
+kind = "opis"
+[[question]]
+text = "Jak se připojí jiný program, který umí jen rozhraní OpenAI?"
+expect = ["/v1/chat/completions"]
+kind = "opis"
+[[question]]
+text = "Proč embedding běží na grafice a ne na procesoru?"
+expect = ["n-gpu-layers 0"]
+kind = "opis"
+[[question]]
+text = "Podle čeho se maže stará konverzační cache na disku?"
+expect = ["kv_slots"]
+kind = "opis"
+[[question]]
+text = "Kolik agentů může pracovat najednou, aniž by si přepisovali soubory?"
+expect = ["3 paralelní subagenti"]
+any = ["limitováno sloty"]
+kind = "opis"
+[[question]]
+text = "Jaký nástroj sestavuje dovednosti z dokumentace bez lidských příkladů?"
+expect = ["2604.27660"]
+any = ["Kdy Ctx2Skill použít"]
+kind = "opis"
+[[question]]
+text = "reasoning-budget 2048"
+expect = ["--reasoning-budget 2048"]
+kind = "pojem"
+[[question]]
+text = "inject_max_drop"
+expect = ["inject_max_drop"]
+kind = "pojem"
+[[question]]
+text = "memory_edges"
+expect = ["memory_edges"]
+kind = "pojem"
+[[question]]
+text = "tainted-escalation"
+expect = ["tainted-escalation"]
+kind = "pojem"
+[[question]]
+text = "verify_on_stop"
+expect = ["verify_on_stop"]
+kind = "pojem"
+[[question]]
+text = "StreamFixer nebo doplnění polí streamu v golem connect"
+expect = ["api.connect"]
+kind = "pojem"
+[[question]]
+text = "How does the agent decide which memories go into the prompt?"
+expect = ["inject_min_relevance"]
+kind = "en"
+[[question]]
+text = "What happens to backups when the daily run was missed?"
+expect = ["dohnáním"]
+any = ["dožene po startu"]
+kind = "en"
+[[question]]
+text = "Which database stores the event log?"
+expect = ["event store", "SQLite"]
+kind = "en"
+[[question]]
+text = "How is a new llama.cpp build verified before installation?"
+expect = ["SHA-256", "llama.cpp"]
+kind = "en"
+[[question]]
+text = "Is there protection against overheating during training?"
+expect = ["teploty GPU"]
+kind = "en"
+[[question]]
+text = "How do we make sure the automatic judge agrees with people?"
+expect = ["shoda ≥ 0,8"]
+any = ["36/36 shoda"]
+kind = "en"

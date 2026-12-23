@@ -38,8 +38,9 @@ pub struct Persona {
     /// Profil vzorkování modelu (`think`, `fast`…).
     #[serde(default)]
     pub profile: Option<String>,
+    /// Hlas z `[voice.voices]`; bez něj výchozí.
     #[serde(default)]
-    pub voice: Option<toml::Value>,
+    pub voice: Option<String>,
     #[serde(default)]
     pub memory_scope: Option<String>,
     #[serde(default)]
@@ -103,7 +104,7 @@ impl Persona {
     pub fn summary(&self) -> serde_json::Value {
         serde_json::json!({
             "id": self.id, "name": self.name, "description": self.description,
-            "language": self.language, "profile": self.profile(), "public": self.is_public(),
+            "language": self.language, "voice": self.voice, "profile": self.profile(), "public": self.is_public(),
             "tools": match &self.tools { ToolSet::All(_) => serde_json::json!("all"),
                                          ToolSet::List(l) => serde_json::json!(l) },
         })

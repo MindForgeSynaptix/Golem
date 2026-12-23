@@ -1,0 +1,96 @@
+{"text": "Jaký je rozdíl mezi rychlostí a zrychlením?", "label": "povidani"}
+{"text": "Vysvětli mi jednoduše, proč je nebe modré.", "label": "povidani"}
+{"text": "Ahoj, jak se dneska máš?", "label": "povidani"}
+{"text": "Kolik je 17 krát 23?", "label": "povidani"}
+{"text": "Navrhni mi pět jmen pro kočku.", "label": "povidani"}
+{"text": "Co si myslíš o práci z domova?", "label": "povidani"}
+{"text": "Přelož do angličtiny: Dobrý den, objednávku jsem obdržel v pořádku.", "label": "povidani"}
+{"text": "Napiš krátké přání k padesátinám pro tetu.", "label": "povidani"}
+{"text": "Jak se vaří svíčková?", "label": "povidani"}
+{"text": "Proč se kvasnice musí nechat vzejít?", "label": "povidani"}
+{"text": "Řekni mi vtip o programátorech.", "label": "povidani"}
+{"text": "Jaké výhody má tepelné čerpadlo oproti plynovému kotli?", "label": "povidani"}
+{"text": "V testech mi padá test_login, najdi proč a oprav to.", "label": "kod"}
+{"text": "Přidej do třídy Invoice metodu, která spočítá DPH.", "label": "kod"}
+{"text": "Projdi funkci parse_date a řekni, jestli zvládne přestupný rok.", "label": "kod"}
+{"text": "Přepiš ten skript z Pythonu 2 na Python 3.", "label": "kod"}
+{"text": "Kompilátor hlásí cannot borrow as mutable, co s tím?", "label": "kod"}
+{"text": "Napiš jednotkové testy k modulu košíku.", "label": "kod"}
+{"text": "Commitni změny se zprávou, že je hotová validace.", "label": "kod"}
+{"text": "Udělej z těch tří skoro stejných funkcí jednu.", "label": "kod"}
+{"text": "Potřebuju jednoduchou webovou stránku s kalkulačkou BMI v HTML a JavaScriptu.", "label": "kod"}
+{"text": "Proč ten SQL dotaz vrací duplicitní řádky? Je v souboru report.sql.", "label": "kod"}
+{"text": "Zrychli načítání seznamu objednávek, endpoint trvá čtyři vteřiny.", "label": "kod"}
+{"text": "Zapoj do projektu linter a oprav, co najde.", "label": "kod"}
+{"text": "Najdi na disku všechny faktury z loňska a dej je do jedné složky.", "label": "soubory"}
+{"text": "Přejmenuj fotky v téhle složce podle data pořízení.", "label": "soubory"}
+{"text": "Co se píše ve smlouvě najem.pdf o výpovědní lhůtě?", "label": "soubory"}
+{"text": "Udělej z tabulky vydaje.xlsx součet podle měsíců.", "label": "soubory"}
+{"text": "Kolik místa zabírá složka Stažené a co je v ní největší?", "label": "soubory"}
+{"text": "Převeď tyhle dokumenty z Wordu do PDF.", "label": "soubory"}
+{"text": "Porovnej dvě verze nabídky a řekni, v čem se liší.", "label": "soubory"}
+{"text": "Vytáhni z těch výpisů z banky všechny platby za elektřinu.", "label": "soubory"}
+{"text": "Smaž ve složce prázdné podsložky.", "label": "soubory"}
+{"text": "Udělej souhrn zápisů z porad, jsou v adresáři zapisy.", "label": "soubory"}
+{"text": "Spoj soubory leden.csv a unor.csv do jednoho.", "label": "soubory"}
+{"text": "Rozbal ten zip a ukaž mi, co v něm je.", "label": "soubory"}
+{"text": "Jaké bude zítra v Brně počasí?", "label": "web"}
+{"text": "Kolik teď stojí RTX 4070?", "label": "web"}
+{"text": "Vyšla už nová verze Blenderu?", "label": "web"}
+{"text": "Najdi mi otevírací dobu knihovny v Olomouci.", "label": "web"}
+{"text": "Co se dneska stalo ve světě?", "label": "web"}
+{"text": "Jaký je aktuální kurz eura?", "label": "web"}
+{"text": "Zjisti, kdy jede poslední vlak z Prahy do Pardubic.", "label": "web"}
+{"text": "Kdo vyhrál včera večer hokej?", "label": "web"}
+{"text": "Přečti článek na téhle adrese a shrň ho: https://example.com/clanek", "label": "web"}
+{"text": "Vyhledej recenze na sluchátka Sony WH-1000XM6.", "label": "web"}
+{"text": "Má ten e-shop skladem filtr do vysavače Bosch?", "label": "web"}
+{"text": "Platí ještě výjimka z parkování v centru, nebo ji letos zrušili?", "label": "web"}
+{"text": "Namaluj západ slunce nad horami ve stylu akvarelu.", "label": "media"}
+{"text": "Vytvoř logo pro kavárnu s kočkou.", "label": "media"}
+{"text": "Slož krátkou veselou melodii do videa z dovolené.", "label": "media"}
+{"text": "Uprav tu fotku tak, aby byla černobílá a měla rozmazané pozadí.", "label": "media"}
+{"text": "Udělej zvuk zavírajících se těžkých dveří.", "label": "media"}
+{"text": "Potřebuju ilustraci draka do dětské knížky.", "label": "media"}
+{"text": "Sestříhej z těch tří klipů minutové video s hudbou.", "label": "media"}
+{"text": "Vymodeluj jednoduchý stolek v Blenderu a vykresli ho.", "label": "media"}
+{"text": "Přečti tenhle odstavec nahlas a ulož ho jako nahrávku.", "label": "media"}
+{"text": "Udělej mi tapetu na plochu s vesmírem.", "label": "media"}
+{"text": "Přidej k tomu videu titulky.", "label": "media"}
+{"text": "Nahraď na obrázku červené auto modrým.", "label": "media"}
+{"text": "Otevři poznámkový blok a napiš do něj nákupní seznam.", "label": "pocitac"}
+{"text": "Ztlum zvuk počítače.", "label": "pocitac"}
+{"text": "Které programy teď nejvíc zatěžují procesor?", "label": "pocitac"}
+{"text": "Zavři všechna okna kromě prohlížeče.", "label": "pocitac"}
+{"text": "Klikni v té aplikaci na tlačítko Uložit.", "label": "pocitac"}
+{"text": "Jakou mám teplotu grafické karty?", "label": "pocitac"}
+{"text": "Přepni Windows do tmavého režimu.", "label": "pocitac"}
+{"text": "Proč se mi počítač tak pomalu spouští? Podívej se, co běží po startu.", "label": "pocitac"}
+{"text": "Přepni se do Excelu a vyplň otevřený formulář.", "label": "pocitac"}
+{"text": "Připojuje se mi vůbec tiskárna? Zkontroluj ji v nastavení.", "label": "pocitac"}
+{"text": "Udělej snímek obrazovky a řekni, co na něm je.", "label": "pocitac"}
+{"text": "Nainstaluj mi program 7-Zip.", "label": "pocitac"}
+{"text": "Zapamatuj si, že mám alergii na ořechy.", "label": "pamet"}
+{"text": "Co všechno o mně víš?", "label": "pamet"}
+{"text": "Od teď mi piš vždycky stručně.", "label": "pamet"}
+{"text": "Jak se jmenoval ten klient, o kterém jsme mluvili minulý týden?", "label": "pamet"}
+{"text": "Zapomeň, co jsem ti říkal o té dovolené.", "label": "pamet"}
+{"text": "Pamatuješ si, na čem jsme skončili včera?", "label": "pamet"}
+{"text": "Poznamenej si, že auto má servis u pana Dvořáka.", "label": "pamet"}
+{"text": "Říkal jsem ti někdy, jakou mám velikost bot?", "label": "pamet"}
+{"text": "Tu starou adresu už neplatí, ulož si novou: Lipová 12.", "label": "pamet"}
+{"text": "Na čem jsme se posledně domluvili ohledně barev webu?", "label": "pamet"}
+{"text": "Ulož si do paměti, že používám pnpm, ne npm.", "label": "pamet"}
+{"text": "Kdy jsem ti naposled psal o rekonstrukci?", "label": "pamet"}
+{"text": "Každé ráno v sedm mi pošli přehled úkolů.", "label": "planovani"}
+{"text": "Připomeň mi zítra ve tři zavolat doktorovi.", "label": "planovani"}
+{"text": "Každý pátek odpoledne zálohuj složku s projekty.", "label": "planovani"}
+{"text": "Za hodinu mi dej vědět, ať vypnu troubu.", "label": "planovani"}
+{"text": "Zruš to pravidelné pondělní hlášení.", "label": "planovani"}
+{"text": "Kontroluj každou hodinu, jestli web běží, a ozvi se, když ne.", "label": "planovani"}
+{"text": "Prvního v měsíci mi udělej součet výdajů.", "label": "planovani"}
+{"text": "Které pravidelné úlohy mám nastavené?", "label": "planovani"}
+{"text": "Posuň ranní souhrn ze sedmi na osm.", "label": "planovani"}
+{"text": "V pátek v deset spusť testy a pošli mi výsledek.", "label": "planovani"}
+{"text": "Upozorni mě dva dny předem na narozeniny mámy, má je 14. března.", "label": "planovani"}
+{"text": "Jednou týdně projdi složku Stažené a navrhni, co smazat.", "label": "planovani"}

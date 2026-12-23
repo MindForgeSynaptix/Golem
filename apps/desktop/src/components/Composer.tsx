@@ -1,65 +1,250 @@
 import { useEffect, useRef, useState } from "react";
 import { useGolem } from "../store";
+import { imageFiles } from "../images";
+import { ChatImages } from "./ChatImages";
+import { kilo } from "./Dock";
+import { Icon, type IconName } from "./Icon";
+import { Menu } from "./Menu";
+import { VoiceButtons, VoiceStrip } from "./Voice";
+
+export const MODES: { id: string; label: string; hint: string; icon: IconName }[] = [
+  { id: "ask", label: "Ptát se", hint: "Před změnami a příkazy si vyžádá souhlas", icon: "shield" },
+  { id: "accept-edits", label: "Úpravy bez ptaní", hint: "Soubory mění sám, na příkazy se ptá", icon: "pencil" },
+  { id: "plan", label: "Jen plán", hint: "Nic nemění, navrhne postup ke schválení", icon: "list" },
+  { id: "auto", label: "Automaticky", hint: "Ptá se jen na to, co pravidla neznají", icon: "play" },
+];
+
+/** Prstenec s obsazeným kontextem; klik otevře panel Kontext. */
+function ContextRing() {
+  const { session, stats, toggleDock } = useGolem();
+  const size = session?.ctx_size ?? 0;
+  const used = stats.prompt || session?.context_tokens || 0;
+  if (!size || !used) return null;
+  const pct = Math.min(1, used / size);
+  const c = 2 * Math.PI * 7;
+  return (
+    <button
+      type="button"
+      onClick={() => toggleDock("context")}
+      title={`Kontext: ${kilo(used)} z ${kilo(size)} tokenů`}
+      aria-label={`Kontext obsazený z ${Math.round(pct * 100)} procent`}
+      className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-rock-400 tabular-nums hover:bg-rock-800 hover:text-chalk"
+    >
+      <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true" className="-rotate-90">
+        <circle cx="9" cy="9" r="7" fill="none" strokeWidth="2.4" className="stroke-rock-600" />
+        <circle cx="9" cy="9" r="7" fill="none" strokeWidth="2.4" strokeLinecap="round" strokeDasharray={`${pct * c} ${c}`} className={pct > 0.75 ? "stroke-brass" : "stroke-glow"} />
+      </svg>
+      {Math.round(pct * 100)} %
+    </button>
+  );
+}
+
+const chip = "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:hover:bg-transparent aria-expanded:bg-rock-800 aria-expanded:text-chalk";
 
 export function Composer() {
-  const { session, running, send, cancel } = useGolem();
+  const { session, running, starting, send, cancel, draft, setMode, project, projects, newSession, personas, persona, selectPersona, link, insert, setInsert, queue, unqueue, approvals, attached, attach, detach } = useGolem();
   const [text, setText] = useState("");
+  const [dropping, setDropping] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const busy = running === session?.id;
+  const picker = useRef<HTMLInputElement>(null);
+  const busy = session !== null && (running === session.id || starting === session.id);
   const otherBusy = running !== null && !busy;
+  const mode = MODES.find((m) => m.id === (session?.mode ?? draft.mode)) ?? MODES[0];
+  const waiting = queue.map((q, i) => ({ ...q, i })).filter((q) => q.session_id === session?.id);
+  const ready = link === "open" && (session !== null || project !== null);
 
   useEffect(() => {
-    ref.current?.focus();
-  }, [session?.id]);
+    if (!approvals.length) ref.current?.focus();
+  }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (insert === null) return;
+    setText((t) => (t.trim() ? `${t.trimEnd()} ${insert}` : insert));
+    setInsert(null);
+    requestAnimationFrame(() => {
+      const el = ref.current;
+      el?.focus();
+      el?.setSelectionRange(el.value.length, el.value.length);
+    });
+  }, [insert, setInsert]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 240) + "px";
-    el.style.overflowY = el.scrollHeight > 240 ? "auto" : "hidden";
+    el.style.height = Math.min(el.scrollHeight, 260) + "px";
+    el.style.overflowY = el.scrollHeight > 260 ? "auto" : "hidden";
   }, [text]);
 
+  // obrázek jde pustit kamkoli do okna
+  useEffect(() => {
+    const files = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
+    const over = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      setDropping(true);
+    };
+    const leave = (e: DragEvent) => e.relatedTarget === null && setDropping(false);
+    const drop = (e: DragEvent) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      setDropping(false);
+      attach(imageFiles(e.dataTransfer));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, [attach]);
+
+  const sendable = ready && (text.trim() !== "" || attached.length > 0);
   const submit = () => {
-    if (!text.trim() || busy || otherBusy) return;
-    send(text);
+    if (!sendable) return;
+    useGolem.setState({ attached: [] });
+    send(text.trim(), false, attached);
     setText("");
   };
 
   return (
-    <div className="border-t border-clay-700 bg-clay-900 px-6 py-3">
-      <div className="mx-auto flex max-w-[860px] items-end gap-3">
-        <textarea
-          ref={ref}
-          rows={1}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+    <div className="px-3 pb-3 min-[760px]:px-6 min-[760px]:pb-4">
+      <div className="mx-auto max-w-[860px]">
+        {waiting.map((q) => (
+          <div key={q.i} className="unfold mb-1.5 flex items-center gap-2 rounded-lg bg-rock-800 px-3 py-1.5 text-[13.5px]">
+            <span className="shrink-0 text-rock-400">Pošle se potom:</span>
+            <span className="min-w-0 flex-1 truncate">{q.text || "Obrázek"}</span>
+            <button type="button" onClick={() => unqueue(q.i)} aria-label="Zrušit čekající zprávu" className="rounded p-0.5 text-rock-400 hover:text-chalk">
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+        ))}
+        <div className={`composer ${busy ? "working" : ""} ${dropping ? "dropping" : ""}`}>
+          <VoiceStrip />
+          {dropping && <p className="px-4 pt-3.5 text-[15px] text-glow">Pusť obrázek a Golem se na něj podívá</p>}
+          {attached.length > 0 && (
+            <div className="px-4 pt-3.5">
+              <ChatImages images={attached} size={64} onRemove={detach} />
+            </div>
+          )}
+          <textarea
+            ref={ref}
+            rows={1}
+            value={text}
+            disabled={!ready}
+            onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              const files = imageFiles(e.clipboardData);
+              if (!files.length) return;
               e.preventDefault();
-              submit();
-            } else if (e.key === "Escape" && busy) {
-              cancel();
-            }
-          }}
-          placeholder={otherBusy ? "Agent pracuje v jiné relaci…" : "Úkol pro agenta (Enter odešle)"}
-          title="Enter odešle, Shift+Enter nový řádek, Esc zastaví běh"
-          aria-label="Zpráva pro agenta"
-          className="min-h-[42px] flex-1 resize-none rounded-lg border border-clay-700 bg-clay-850 px-3.5 py-2.5 placeholder:text-clay-500 focus:border-verdigris-dim focus:outline-none"
-        />
-        {busy ? (
-          <button onClick={cancel} className="h-[42px] rounded-lg border border-clay-500 px-4 text-parchment-dim hover:bg-clay-800">
-            Zastavit
-          </button>
-        ) : (
-          <button
-            onClick={submit}
-            disabled={!text.trim() || otherBusy}
-            className="h-[42px] rounded-lg bg-verdigris px-4 font-medium text-clay-950 disabled:opacity-40"
-          >
-            Odeslat
-          </button>
-        )}
+              attach(files);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                submit();
+              } else if (e.key === "Escape" && busy) {
+                cancel();
+              } else if (e.key === "Tab" && e.shiftKey && !busy) {
+                e.preventDefault();
+                setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length].id);
+              }
+            }}
+            placeholder={busy ? "Další zpráva se pošle, až Golem skončí" : session ? "Napiš, co dál" : project ? "Co má Golem udělat?" : "Nejdřív vyber projekt"}
+            title="Enter odešle, Shift+Enter nový řádek, Shift+Tab přepne režim, Esc zastaví práci"
+            aria-label="Zpráva pro Golema"
+            className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-[15px] placeholder:text-rock-500"
+          />
+          <div className="flex items-center gap-0.5 px-2 pb-2">
+            <Menu
+              place="above"
+              disabled={busy || link !== "open"}
+              title="Režim oprávnění (Shift+Tab)"
+              label={`Režim oprávnění: ${mode.label}`}
+              className={chip}
+              items={MODES.map((m) => ({ id: m.id, label: m.label, hint: m.hint, icon: <Icon name={m.icon} size={17} />, selected: m.id === mode.id, onSelect: () => setMode(m.id) }))}
+            >
+              <Icon name={mode.icon} size={16} className={mode.id === "auto" ? "text-brass" : ""} />
+              <span className="truncate">{mode.label}</span>
+              <Icon name="down" size={13} className="text-rock-500" />
+            </Menu>
+            {!session && projects.length > 0 && (
+              <Menu
+                place="above"
+                title={project ?? undefined}
+                label="Projekt nového chatu"
+                className={chip}
+                panelClass="max-h-[50vh] overflow-y-auto"
+                items={projects.map((p) => ({ id: p.path, label: p.name, icon: <Icon name="folder" size={17} />, selected: p.path === project, onSelect: () => newSession(p.path) }))}
+              >
+                <Icon name="folder" size={16} />
+                <span className="truncate">{project?.split(/[\\/]/).filter(Boolean).pop() ?? "Vyber projekt"}</span>
+                <Icon name="down" size={13} className="text-rock-500" />
+              </Menu>
+            )}
+            {!session && personas.length > 1 && (
+              <span className="hidden min-[560px]:block">
+                <Menu
+                  place="above"
+                  label="Persona nového chatu"
+                  className={chip}
+                  panelClass="max-w-[320px] max-h-[50vh] overflow-y-auto *:whitespace-normal"
+                  items={[
+                    { id: "", label: "Výchozí persona", selected: !persona, onSelect: () => selectPersona(null) },
+                    ...personas.map((p) => ({ id: p.id, label: p.name, hint: p.description, selected: p.id === persona, onSelect: () => selectPersona(p.id) })),
+                  ]}
+                >
+                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? "Výchozí persona"}</span>
+                  <Icon name="down" size={13} className="text-rock-500" />
+                </Menu>
+              </span>
+            )}
+            <span className="ml-auto" />
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => {
+                attach([...(e.target.files ?? [])]);
+                e.target.value = "";
+              }}
+            />
+            {otherBusy && <span className="hidden truncate px-1 text-[13px] text-rock-400 min-[560px]:inline">Pracuje jinde, zpráva počká</span>}
+            <ContextRing />
+            <button
+              type="button"
+              onClick={() => picker.current?.click()}
+              disabled={!ready}
+              title="Přiložit obrázek (jde i vložit nebo přetáhnout)"
+              aria-label="Přiložit obrázek"
+              className="rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600"
+            >
+              <Icon name="clip" size={19} />
+            </button>
+            <VoiceButtons disabled={!ready} />
+            {busy && !sendable ? (
+              <button type="button" onClick={cancel} aria-label="Zastavit práci" title="Zastavit (Esc)" className="ml-1 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
+                <Icon name="stop" size={20} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={submit}
+                disabled={!sendable}
+                aria-label="Odeslat"
+                title="Odeslat (Enter)"
+                className="ml-1 rounded-[10px] bg-glow p-1.5 text-rock-950 transition-colors hover:brightness-110 disabled:bg-rock-700 disabled:text-rock-500"
+              >
+                <Icon name="send" size={20} />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

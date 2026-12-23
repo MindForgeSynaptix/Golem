@@ -114,6 +114,9 @@ pub fn render(s: &Value) -> String {
     if !procs.is_empty() {
         line(format!("       na GPU: {}", procs.join(", ")));
     }
+    if !s["gpu_lease"]["lease"].is_null() || s["gpu_lease"]["restoring"] == true {
+        line(format!("       {}", crate::gpu::render(&s["gpu_lease"]).replace('\n', "\n     ")));
+    }
     let sys = &s["system"];
     let (ru, rt) = (f(&sys["ram_used_mib"]).unwrap_or(0.0), f(&sys["ram_total_mib"]).unwrap_or(0.0));
     line(format!(

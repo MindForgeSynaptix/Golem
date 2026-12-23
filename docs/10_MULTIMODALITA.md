@@ -3,21 +3,20 @@
 Všechny GPU úlohy jdou přes **GPU arbiter** ([03 kap. 9](03_MODEL_A_INFERENCE.md)).
 Výstupy (obrázky, audio, video) se ukládají do blob store a v UI se zobrazují jako přílohy.
 
-## 1. Hlas – ovládání i konverzace (golem-media::voice, Rust)
+## 1. Hlas – ovládání i konverzace
+
+> **Stav: ✅ hotovo (F4)**, cíl latence nesplněný – `eval/reports/F4-hlas.md`. Mikrofon a přehrávání má okno
+> aplikace (Web Audio, potlačení ozvěny prohlížeče), ne `cpal`. Modely běží v pomocném programu
+> `golem-voice` (`tools/golem-voice`, sherpa-onnx, jen CPU).
 
 ```
-cpal (mikrofon, 16 kHz mono)
-  → Silero VAD (sherpa-onnx/ort, CPU)
-  → aktivace: push-to-talk (globální zkratka, Tauri) | wake word „Golem“ (sherpa-onnx KWS) | trvalý režim
-  → STT stream: Parakeet TDT 0.6B v3 (sherpa-onnx, CPU, 25 evropských jazyků vč. češtiny)
-                fallback Whisper large-v3-turbo (whisper.cpp/whisper-rs, CUDA lease ~1 GB)
-  → router záměru:  příkaz (gramatika/klasifikace)  |  konverzace (agent, profil voice)
-  → odpověď stream → dělení na věty → TTS stream
-       čeština: Piper cs_CZ (sherpa-onnx, CPU, okamžité) → Pocket TTS Czech (klon hlasu, CPU realtime)
-                → XTTS-v2 (GPU, klonování; pozor na licenci CPML)
-       angličtina: Kokoro-82M (CPU)
-  → cpal přehrávání
-  ◄ barge-in: VAD během přehrávání → stop TTS, zrušit generování, poslouchat
+mikrofon v UI (16 kHz mono) ──/api/voice──► démon ──► golem-voice
+  → Silero VAD
+  → aktivace: tlačítko hovoru | zkratka (Ctrl+F9) | oslovení „Goleme, …“ poznané z přepisu
+  → STT: Parakeet TDT 0.6B v3 (25 evropských jazyků vč. češtiny)
+  → příkaz (pevná gramatika) | konverzace (agent, profil voice)
+  → odpověď se po větách mluví: Supertonic 3 (čeština i angličtina, 5 hlasů)
+  ◄ skočení do řeči: řeč během přehrávání umlčí Golema a zruší generování
 ```
 
 | Funkce | Popis |
@@ -39,77 +38,87 @@ Volitelně později: plně duplexní speech-to-speech model (až bude rozumný p
 - **Čtečka na CPU** (Strata `--vision cpu`, llama.cpp `--no-mmproj-offload`): ~0,9 GB VRAM zůstane
   expertům modelu, obrázek trvá déle (LocalAI: 15 s místo 8 s). Co se vyplatí víc, rozhodne F0
   benchmark; Strata pod 24 GB VRAM volí CPU sama.
-- Video analýza: ffmpeg vybere klíčové snímky → vision → shrnutí s časovými značkami.
+- **Stav: ✅** obrázky v chatu, v `read` a v knowledge base (obrázky se zmenšují na 1400 bodů).
+- Video analýza ✅ `video_look`: ffmpeg vybere snímky, přidá časy a přepíše řeč (Parakeet).
 
-## 3. Generování obrázků (sd-server, stable-diffusion.cpp)
+## 3. Generování obrázků (stable-diffusion.cpp)
+
+> **Stav: ✅ hotovo (F4)** – `eval/reports/F4-obrazky.md`. Místo trvale běžícího `sd-server` se pro každý
+> obrázek spustí `sd-cli` (CUDA build v `model/bin/sdcpp`): po skončení nezůstane na GPU nic a pád nic nestrhne.
 
 | Model | Kvalita / rychlost | Stav |
 |---|---|---|
-| SDXL Turbo q8_0 (4,2 GB) | rychlé (1–4 kroky), střední kvalita | **už staženo** v `LocalAI/imagegen/models` |
-| Z-Image Turbo (GGUF Q4 + LLM text encoder) | vysoká kvalita, málo kroků | doporučený upgrade |
-| FLUX.2 klein (4B, GGUF) | vysoká kvalita, dobrý text v obraze | alternativa |
-| Qwen-Image-Edit / FLUX.1 Kontext | editace obrázků | těžké – s `--offload-to-cpu`, fáze 4+ |
+| FLUX.2 klein 4B Q8 | 1024² za 10–12 s, umí i úpravy předlohy | ✅ |
+| Z-Image Turbo Q6 | 1024² za 22 s, přesněji drží zadání | ✅ |
+| SDXL Turbo q8_0 | starší, v `LocalAI/imagegen/models` | nepoužívá se |
 
-- Binárka: `LocalAI/imagegen/bin/sd-server.exe` (Vulkan build); doporučeno doplnit CUDA build.
-- Nástroje: `image_generate(prompt, negative, size, steps, seed, model)`,
-  `image_edit(image, instrukce, maska?)`, `image_upscale`, `image_variations`.
-- Prompt enhancer: LLM (profil `fast`) přepíše český popis na optimální prompt pro model.
-- Úspora VRAM: `--offload-to-cpu`, `--backend te=cpu` (text encoder na CPU), `--params-backend`.
-- Přepnutí GPU z chatu na obrázek: s backendem Strata GPU arbiter jen zmenší expert cache
-  (`POST /v1/vram`) a chat běží dál; s llama.cpp uloží KV relace na disk a LLM uspí (docs/03 kap. 9).
+- Nástroj `image_generate(prompt, format, edit, seed, look, save_as)`: `edit` jsou předlohy k úpravě, `look`
+  ukáže výsledek modelu ke kontrole. Příkaz `golem image`, nastavení `[media.image]`.
+- Popis pro model píše agent sám a anglicky (pokyny má v popisu nástroje), zvláštní enhancer není.
+- Přepnutí GPU: arbiter uloží KV relace na disk, odloží LLM a po obrázku ho vrátí (docs/03 kap. 9).
+- ⬜ `image_upscale` a úprava maskou.
 
 ## 4. Zvukové efekty
 
-| Model | Poznámka |
-|---|---|
-| Stable Audio Open Small (341M) | rychlý, krátké klipy, běží i na slabém HW |
-| Stable Audio Open 1.0 | 44,1 kHz stereo do 47 s, ~6–8 GB VRAM |
-| (sledovat) Stable Audio 3 small/medium, Woosh (Sony), MOSS-SoundEffect | Woosh distilled chce ~12 GB |
+> **Stav: ✅ hotovo (F4)** – `eval/reports/F4-zvuk.md`.
 
-Licence: Stability AI Community License – ověřit podmínky před komerčním použitím.
-Nástroj `sfx_generate(prompt, duration, seed)` → WAV/OGG blob.
+Stable Audio 3 Small SFX (Q8, 1,7 GB) přes `audiocpp_cli` (audio.cpp, CUDA), bez Pythonu. Efekt 6 s za 3 s.
+Nástroj `sfx_generate(prompt, seconds, seed, save_as)`, příkaz `golem sfx`, nastavení `[media.audio]`.
+Licence Stability AI Community: zdarma do 1 mil. USD ročních příjmů.
 
 ## 5. Hudba
 
-- **ACE-Step 1.5** (MIT, leden 2026; XL varianty duben 2026). Pro 4–8 GB VRAM model 2B turbo.
-- Nástroj `music_generate(style/tags, lyrics?, duration, bpm?, key?, seed)`; podpora
-  českých textů ověřit (vícejazyčné texty model podporuje, kvalita češtiny = test).
-- Workflow „píseň“: LLM napíše text a strukturu (sloka/refrén) → ACE-Step → náhled → úpravy
-  (repaint/extend části, pokud verze podporuje).
-- Alternativa pro real-time: Magenta RT (800M) – sledovat.
+> **Stav: ✅ hotovo (F4)** – `eval/reports/F4-zvuk.md`.
+
+- **ACE-Step 1.5 Turbo** (MIT, Q8, 6,2 GB) přes stejný program. Skladba 60 s za 24 s, špička 6,6 GB VRAM.
+- Nástroj `music_generate(style, lyrics, language, bpm, seconds, seed, save_as)`, příkaz `golem music`.
+- České texty model zpívá (ověřeno zpětným přepisem). Zazpívá asi 0,75 slova za sekundu, délka se proto řídí
+  textem a moc dlouhý text se vrátí ke zkrácení.
+- ⬜ úpravy hotové písně (repaint, extend).
 
 ## 6. Řeč jako výstup (TTS nástroj)
 
-`tts_speak(text, voice, lang, speed)` → audio blob (pro audioknihy, narace, dabing videí).
+✅ `tts_speak(text, voice, lang, speed)` → nahrávka v knihovně médií (audioknihy, narace, dabing videí).
 
-## 7. Video (volitelně, fáze 8)
+## 7. Video
 
-- Generování: Wan 2.x přes stable-diffusion.cpp – na 8 GB pomalé (minuty na sekundy videa).
-- Skládání: ffmpeg (je nainstalovaný) – obrázky + hudba + TTS → video (slideshow, titulky).
+- Skládání ✅ `video_make`: scény (obrázek, klip, titulková karta), titulky, namluvené věty, hudba, která se pod
+  řečí ztiší. ffmpeg, jen CPU, nastavení `[media.video]` – `eval/reports/F4-video.md`.
+- Generování (fáze 8): Wan 2.x přes stable-diffusion.cpp – na 8 GB pomalé (minuty na sekundy videa).
 
 ## 8. Computer use (ovládání GUI)
 
+> **Stav: ✅ hotovo (F4)** – `eval/reports/F4-ovladani-pocitace.md`. Jen Windows.
+
 ```
-screen_capture (xcap) → Qwen4 vision: „co je na obrazovce, kde je tlačítko X“
-   + Windows UI Automation strom (uiautomation) – přesné prvky, názvy, stav (spolehlivější než pixely)
-→ akce: click(element|x,y), type(text), key(combo), scroll, drag (enigo)
-→ ověření: nový screenshot
+screen_apps  – okna, povolení programu pro relaci, spuštění z nabídky Start
+screen_look  – prvky okna z Windows UI Automation: [e10] tlačítko „Uložit“ (na přání i snímek pro vidění)
+→ akce: screen_click(ref | x, y), screen_type, screen_key, screen_scroll, screen_drag(body)
+→ ověření: nástroj sám vrátí, co se v okně změnilo
 ```
 
-Bezpečnost: computer use je samostatná úroveň oprávnění, každá relace začíná výběrem povolených
-aplikací; v prohlížeči jen přes CDP (`browser_*`) s vlastním profilem; žádné zadávání hesel ani
-platebních údajů; potvrzení nevratných akcí. Viz [11_BEZPECNOST.md](11_BEZPECNOST.md).
+Pracuje v samostatném programu `golem-screen` (crate `uiautomation` a `windows-sys`; `xcap` ani `enigo` nejsou
+potřeba), zaseknuté okno tak nezastaví démona. Souřadnice jsou 0–1000 podle okna, nezávisí na rozlišení.
+
+Bezpečnost: každá relace začíná výběrem povolených aplikací a akce se ptají; terminály, prohlížeče, správci
+hesel, nastavení systému a Golem sám jsou zakázané; v prohlížeči jen přes CDP (`browser_*`) s vlastním
+profilem; do pole na heslo se nepíše. Viz [11_BEZPECNOST.md](11_BEZPECNOST.md).
 
 ## 8a. Kreativní aplikace přes MCP
 
 | Aplikace | Integrace | Poznámka |
 |---|---|---|
 | **Blender 5.1+** | oficiální Blender MCP (Blender Lab, `projects.blender.org/lab/blender_mcp`, GPL-3.0), most na `127.0.0.1:9876` | scény, modely, Python v Blenderu; nástroje spouští Python → policy `ask`. Poučení z `poznámky`: před novým během ukončit starý, změřit rychlost na malém vzorku |
+| Blender bez okna | ✅ dovednost `skills/golem/blender-headless` (skript + `blender -b`) | funguje i s 4.2, která je nainstalovaná; oficiální MCP čeká na Blender 5.1+ |
 | Godot / Unity / Unreal | MCP servery komunit (Unsloth Studio je integruje) | F8, podle potřeby |
 
 Most bez autentizace nechat jen na loopbacku.
 
 ## 9. Dokumenty
 
-PDF (text přes pdfium; skeny přes vision/OCR), DOCX/XLSX/PPTX (Python worker `doc`),
-obrázky tabulek → strukturovaná data (vision + JSON schéma).
+> **Stav: ✅ hotovo (F4)** – `eval/reports/F4-obrazky.md`.
+
+PDF (pdfium), DOCX, XLSX, PPTX a další čte `read` i knowledge base jako Markdown. Převádí program `golem-doc`
+(Rust, bez Pythonu) v odděleném procesu s časovým limitem. Skeny: `read` se stranou (`page`) ukáže stranu
+modelu jako obrázek. ⬜ hromadné OCR celých skenovaných dokumentů do knowledge base.
+

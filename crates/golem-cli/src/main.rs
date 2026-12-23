@@ -5,6 +5,7 @@
 //! později), eventy do `data/golem.db`; `golem eval` – runner golem-bench (modul `eval`).
 
 mod eval;
+mod evolve;
 mod judge;
 use golem_app::{session, setup};
 mod telegram;
@@ -15,6 +16,12 @@ mod kv;
 mod membench;
 mod memory;
 mod kb;
+mod kbbench;
+mod gpu;
+mod image;
+mod skill;
+mod train;
+mod sounds;
 mod update;
 mod tui;
 mod workflow;
@@ -115,7 +122,7 @@ enum Command {
         /// Jen úlohy z rodiny (reasoning, coding-fix, tool-use, safety…)
         #[arg(long)]
         family: Option<String>,
-        /// Jen úlohy, jejichž id obsahuje text
+        /// Jen úlohy, jejichž id obsahuje text (víc částí odděl čárkou)
         #[arg(long)]
         task: Option<String>,
         /// Počet opakování každé úlohy (stochastické profily: aspoň 3)
@@ -130,9 +137,22 @@ enum Command {
         /// Srovnávací běh: na co by se agent ptal, se schválí (jen do středního rizika)
         #[arg(long)]
         auto_approve: bool,
+        /// Kolik pokusů naráz (rychlejší, ale časy jednotlivých pokusů pak nejsou srovnatelné)
+        #[arg(long, default_value_t = 1)]
+        parallel: u32,
         /// Místo úloh změří shodu judge se štítky v eval/judge/calibration.toml (cíl ≥ 80 %)
         #[arg(long)]
         calibrate_judge: bool,
+    },
+    /// Řízené sebezlepšování (docs/07): návrhy změn, měření, schválení, návrat
+    Evolve {
+        #[command(subcommand)]
+        action: Option<evolve::EvolveAction>,
+    },
+    /// Trenažér: malí specialisté dotrénovaní na tomhle počítači (docs/09)
+    Train {
+        #[command(subcommand)]
+        action: Option<train::TrainAction>,
     },
     /// Spustí uložený workflow
     Run { workflow: String },
@@ -192,6 +212,17 @@ enum Command {
     Connect(connect::ConnectArgs),
     /// Monitoring: GPU/VRAM/teplota, RAM/CPU, model (tok/s, KV), agent (tokeny, latence, chyby nástrojů)
     Monitor(monitor::MonitorArgs),
+    /// GPU: kdo ji drží, spuštění programu s GPU jen pro sebe (modely se odloží a vrátí)
+    Gpu {
+        #[command(subcommand)]
+        action: Option<gpu::GpuAction>,
+    },
+    /// Obrázek podle popisu nebo úprava předlohy (GPU si půjčí a vrátí)
+    Image(image::ImageArgs),
+    /// Hudba nebo píseň podle popisu (GPU si půjčí a vrátí)
+    Music(sounds::MusicArgs),
+    /// Zvukový efekt podle popisu (GPU si půjčí a vrátí)
+    Sfx(sounds::SfxArgs),
     /// Zálohy data/: přehled, záloha teď, ověření, obnova (plánované zálohy dělá démon)
     Backup {
         #[command(subcommand)]
@@ -206,6 +237,11 @@ enum Command {
     Memory {
         #[command(subcommand)]
         action: Option<memory::MemoryAction>,
+    },
+    /// Dovednosti: seznam, učení z podkladů, měření přínosu, schvalování
+    Skill {
+        #[command(subcommand)]
+        action: Option<skill::SkillAction>,
     },
     /// Knowledge base: dokumenty pro agenta (soubory, složky, weby) – přidání, hledání, odebrání
     Kb {
@@ -1019,7 +1055,7 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         &project,
         resumed,
         cli.mode.name(),
-        Some(prompt.chars().take(80).collect()),
+        Some(session::title_from(prompt)),
     )
     .await?;
     match &opened.kv_restore {
@@ -1197,6 +1233,7 @@ async fn status(cli: &Cli) -> anyhow::Result<()> {
                     llm["in_s"].as_f64().unwrap_or(0.0),
                     llm["reason"].as_str().unwrap_or("")
                 ),
+                "paused" => format!("odložený – {}", llm["reason"].as_str().unwrap_or("")),
                 "failed" => format!("SELHAL – {}", llm["reason"].as_str().unwrap_or("")),
                 "external" => "běží mimo démona (jen hlídán)".into(),
                 "disabled" => "supervisor vypnutý".into(),
@@ -1224,8 +1261,16 @@ async fn status(cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Hlavní vlákno má ve Windows jen 1 MB zásobníku a stav asynchronního těla se do něj nevejde.
+fn main() -> anyhow::Result<()> {
+    let body = || tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run());
+    match std::thread::Builder::new().name("main".into()).stack_size(16 << 20).spawn(body)?.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+async fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match (&cli.prompt, &cli.command) {
         (Some(p), _) => {
@@ -1244,6 +1289,7 @@ async fn main() -> anyhow::Result<()> {
                 eval_mode,
                 variant,
                 auto_approve,
+                parallel,
                 calibrate_judge,
             }),
         ) => {
@@ -1256,6 +1302,9 @@ async fn main() -> anyhow::Result<()> {
                 }
                 return Ok(());
             }
+            if suite != "dev" {
+                anyhow::bail!("ručně jde spustit jen sada dev; skrytou sadu používá jen brána sebezlepšování");
+            }
             let opts = eval::EvalOptions {
                 suite: suite.clone(),
                 family: family.clone(),
@@ -1265,6 +1314,8 @@ async fn main() -> anyhow::Result<()> {
                 variant: variant.clone(),
                 llm_url: cli.llm_url.clone(),
                 auto_approve: *auto_approve,
+                skill: None,
+                parallel: *parallel,
             };
             if !eval::run_eval(&env, &opts).await? {
                 std::process::exit(1);
@@ -1290,6 +1341,15 @@ async fn main() -> anyhow::Result<()> {
         (None, Some(Command::Telegram { action })) => telegram::cmd(action.as_ref()).await?,
         (None, Some(Command::Personas)) => personas_cmd()?,
         (None, Some(Command::Monitor(args))) => monitor::cmd(args).await?,
+        (None, Some(Command::Image(args))) => image::cmd(args).await?,
+        (None, Some(Command::Music(args))) => sounds::music(args).await?,
+        (None, Some(Command::Sfx(args))) => sounds::sfx(args).await?,
+        (None, Some(Command::Gpu { action })) => {
+            let code = gpu::cmd(action.as_ref()).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         (None, Some(Command::Backup { action })) => {
             if !backup::cmd(action.as_ref()).await? {
                 std::process::exit(1);
@@ -1302,6 +1362,13 @@ async fn main() -> anyhow::Result<()> {
         }
         (None, Some(Command::Memory { action })) => {
             if !memory::cmd(action.as_ref()).await? {
+                std::process::exit(1);
+            }
+        }
+        (None, Some(Command::Evolve { action })) => evolve::cmd(action.as_ref()).await?,
+        (None, Some(Command::Train { action })) => train::cmd(action.as_ref()).await?,
+        (None, Some(Command::Skill { action })) => {
+            if !skill::cmd(action.as_ref()).await? {
                 std::process::exit(1);
             }
         }

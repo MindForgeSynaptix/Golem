@@ -129,6 +129,16 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
 | **Microsoft MXC process container** (k ověření) | izolovaný proces s omezeným přístupem k disku a síti; používá ho Unsloth Studio na Windows (`@microsoft/mxc-sdk`, profil „processcontainer“). Kandidát na hlavní Windows backend sandboxu |
 | Volitelně | Windows Sandbox, WSL2, Docker – adaptér `SandboxBackend` (Linux: Landlock + seccomp, macOS: sandbox-exec) |
 
+## 5a. Ovládání počítače (F4 ✅)
+
+- Pravidlo `computer-use`: každá akce `screen_*` se ptá, po nedůvěryhodném obsahu vždy. Karta ukazuje popis
+  akce, ne JSON. Program musí uživatel nejdřív povolit a povolení platí jen pro tu relaci.
+- Napevno zakázané (`golem-tools/src/screen.rs`): terminály, Průzkumník, prohlížeče, nastavení systému, správci
+  hesel, vývojová prostředí a Golem sám. `[screen] blocked` přidá další, ubrat nejde.
+- `golem-screen` nepíše do polí na heslo, nepustí zkratky, které opouštějí okno, a před každým stiskem ověří,
+  že je okno vpředu a místo nezakrývá jiný program.
+- Obsah okna jde k modelu označený jako data, ne pokyny.
+
 ## 6. Spolehlivost
 
 | Mechanismus | Popis |

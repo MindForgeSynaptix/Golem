@@ -48,7 +48,7 @@ struct TuiApprover {
 fn approval_key(req: &ApprovalRequest) -> String {
     match req.args.get("command").and_then(|v| v.as_str()) {
         Some(cmd) => format!("{}:{cmd}", req.tool),
-        None => req.tool.clone(),
+        None => format!("{}|{}", req.tool, req.scope),
     }
 }
 

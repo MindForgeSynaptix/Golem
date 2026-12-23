@@ -43,6 +43,15 @@ pub enum KbAction {
     Remove { id: String },
     /// Doplní chybějící vektory (výpadek embedding serveru, nový model)
     Reembed,
+    /// Změří hledání na otázkách z eval/kb/questions.toml, bez rerankeru a s ním
+    Bench {
+        /// Jiný soubor s otázkami
+        #[arg(long)]
+        questions: Option<PathBuf>,
+        /// Kolik kandidátů reranker přečte (výchozí podle [kb] rerank_candidates)
+        #[arg(long)]
+        candidates: Option<usize>,
+    },
 }
 
 fn scope_arg(raw: &str) -> anyhow::Result<String> {
@@ -70,8 +79,18 @@ fn kb_err(e: golem_memory::anyhow_like::Error) -> anyhow::Error {
 /// `false` = příkaz selhal (exit 1).
 pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
     let env = GolemEnv::load()?;
+    if let Some(KbAction::Bench {
+        questions,
+        candidates,
+    }) = action
+    {
+        let settings = KbSettings::from_env(&env)
+            .ok_or_else(|| anyhow::anyhow!("knowledge base je vypnutá ([kb] enabled = false)"))?;
+        return crate::kbbench::cmd(&env, &settings, questions.as_ref(), *candidates).await;
+    }
     let (settings, kb) = open(&env).await?;
     match action.unwrap_or(&KbAction::Stats) {
+        KbAction::Bench { .. } => unreachable!("vyřízeno výš"),
         KbAction::Stats => {
             let s = kb.stats().await.map_err(kb_err)?;
             println!("Knowledge base: {}", settings.db.display());
@@ -174,10 +193,15 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
             };
             let r = kb.search(query, &scopes, *limit).await.map_err(kb_err)?;
             println!(
-                "{} výsledků z {} kandidátů · embedding {:.0} ms · celkem {:.0} ms\n",
+                "{} výsledků z {} kandidátů · embedding {:.0} ms · reranker {} · celkem {:.0} ms\n",
                 r.hits.len(),
                 r.candidates,
                 r.embed_ms,
+                match (&r.rerank_error, r.rerank_ms) {
+                    (Some(e), _) => format!("neodpověděl ({e})"),
+                    (None, ms) if ms > 0.0 => format!("{ms:.0} ms"),
+                    _ => "vypnutý".into(),
+                },
                 r.total_ms
             );
             for h in &r.hits {

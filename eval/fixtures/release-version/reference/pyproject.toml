@@ -1,0 +1,5 @@
+[project]
+name = "merak"
+version = "1.5.0"
+description = "Měření odezvy webů"
+requires-python = ">=3.10"

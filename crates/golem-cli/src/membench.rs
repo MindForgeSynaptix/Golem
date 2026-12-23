@@ -23,6 +23,7 @@ use clap::Args;
 use futures::StreamExt;
 use golem_agent::text_message;
 use golem_app::GolemEnv;
+use golem_skills::stats::paired_ci;
 use golem_app::memory::MemorySettings;
 use golem_llm::{ChatRequest, Delta, EmbedKind, Embedder, LlmBackend, repair_json};
 use golem_memory::consolidate::{ConsolidateOptions, DEFAULT_CONSOLIDATE};
@@ -810,24 +811,6 @@ fn metrics(rows: &[Row]) -> Metrics {
             .copied()
             .unwrap_or(0.0),
     }
-}
-
-/// 95% interval rozdílu a − b (párový bootstrap přes otázky, pevné semínko).
-fn paired_ci(a: &[f64], b: &[f64]) -> (f64, f64, f64) {
-    let d: Vec<f64> = a.iter().zip(b).map(|(x, y)| x - y).collect();
-    if d.is_empty() {
-        return (0.0, 0.0, 0.0);
-    }
-    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-    let mut r = Rng(0xD1B5_4A32_D192_ED03);
-    let mut m: Vec<f64> = (0..4000)
-        .map(|_| {
-            let s: Vec<f64> = (0..d.len()).map(|_| d[r.below(d.len())]).collect();
-            mean(&s)
-        })
-        .collect();
-    m.sort_by(f64::total_cmp);
-    (mean(&d), m[100], m[3899])
 }
 
 /// `klíč=hodnota` (i `weights.base=0.05`) přepíše nastavení `[memory]`.

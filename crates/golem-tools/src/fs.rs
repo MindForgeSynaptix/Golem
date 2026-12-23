@@ -28,6 +28,19 @@ pub fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+pub const MAX_IMAGE_BYTES: usize = 10 << 20;
+
+/// Typ obrázku podle obsahu (jen formáty, které model umí přečíst).
+pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
 fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(8192).any(|&b| b == 0)
 }
@@ -111,14 +124,16 @@ impl ReadTool {
     pub fn new() -> Self {
         Self(spec(
             "read",
-            "Přečte textový soubor (očíslované řádky) nebo vypíše obsah složky. \
+            "Přečte textový soubor nebo dokument (pdf, docx, xlsx, pptx) jako očíslované řádky, vypíše \
+             obsah složky nebo ukáže obrázek (png, jpg). \
              Dlouhé soubory čti po částech přes offset/limit.",
             json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "cesta k souboru nebo složce"},
                     "offset": {"type": "integer", "description": "první řádek (od 1)", "minimum": 1},
-                    "limit": {"type": "integer", "description": "max. počet řádků (bez limitu u velkého souboru prvních 300)", "minimum": 1}
+                    "limit": {"type": "integer", "description": "max. počet řádků (bez limitu u velkého souboru prvních 300)", "minimum": 1},
+                    "page": {"type": "integer", "description": "jen PDF: ukáže stranu jako obrázek (sken, graf, rozložení)", "minimum": 1}
                 },
                 "required": ["path"]
             }),
@@ -141,6 +156,8 @@ struct ReadArgs {
     offset: Option<usize>,
     #[serde(default)]
     limit: Option<usize>,
+    #[serde(default)]
+    page: Option<u32>,
 }
 
 #[async_trait]
@@ -180,8 +197,47 @@ impl Tool for ReadTool {
                 ),
             ));
         }
-        let bytes = std::fs::read(&path)
-            .map_err(|e| ToolError::Failed(format!("{}: {e}", ctx.display(&path))))?;
+        let fail = |e: String| ToolError::Failed(format!("{}: {e}", ctx.display(&path)));
+        if let Some(page) = a.page.filter(|_| crate::doc::is_pdf(&path)) {
+            let (Some(docs), Some(root)) = (ctx.docs.clone(), ctx.vision.clone()) else {
+                return Err(fail("strany PDF teď nejde ukázat jako obrázek".into()));
+            };
+            let file = path.clone();
+            let (about, png) = tokio::task::spawn_blocking(move || docs.page(&file, page))
+                .await
+                .map_err(|e| fail(e.to_string()))?
+                .map_err(fail)?;
+            let blob = crate::checkpoint::put_blob(&root, &png).map_err(|e| fail(e.to_string()))?;
+            let mut out = ToolOutput::text(true, format!("{}, {about}:", ctx.display(&path)));
+            out.content.push(golem_types::ContentPart::Image { blob, mime: "image/png".into() });
+            return Ok(out);
+        }
+        let document = path.is_file() && crate::doc::is_document(&path);
+        let bytes = match ctx.docs.clone().filter(|_| document) {
+            Some(docs) => {
+                let file = path.clone();
+                tokio::task::spawn_blocking(move || docs.text(&file))
+                    .await
+                    .map_err(|e| fail(e.to_string()))?
+                    .map_err(fail)?
+                    .into_bytes()
+            }
+            None => std::fs::read(&path).map_err(|e| fail(e.to_string()))?,
+        };
+        if let Some(mime) = image_mime(&bytes)
+            && let Some(root) = &ctx.vision
+        {
+            if bytes.len() > MAX_IMAGE_BYTES {
+                return Err(ToolError::Failed(format!("{} je moc velký obrázek (limit 10 MB)", ctx.display(&path))));
+            }
+            let blob = crate::checkpoint::put_blob(root, &bytes).map_err(|e| ToolError::Failed(e.to_string()))?;
+            // zkrácená adresa: uživateli ho pak jde ukázat přímo v odpovědi
+            let short = &blob[..blob.len().min(15)];
+            let about = format!("Obrázek {} (uživateli ho ukážeš řádkem ![popis]({short})):", ctx.display(&path));
+            let mut out = ToolOutput::text(true, about);
+            out.content.push(golem_types::ContentPart::Image { blob, mime: mime.into() });
+            return Ok(out);
+        }
         if is_binary(&bytes) {
             return Err(ToolError::Failed(format!(
                 "{} je binární soubor ({} bajtů) – read čte jen text",
@@ -189,8 +245,10 @@ impl Tool for ReadTool {
                 bytes.len()
             )));
         }
-        ctx.seen_file_hashes
-            .insert(path.clone(), content_hash(&bytes));
+        if !document {
+            ctx.seen_file_hashes
+                .insert(path.clone(), content_hash(&bytes));
+        }
         let text = String::from_utf8_lossy(&bytes);
         if text.is_empty() {
             return Ok(ToolOutput::text(
@@ -667,6 +725,23 @@ mod tests {
             .await
             .map(|o| o.as_text())
             .map_err(|e| e.to_string())
+    }
+
+    #[tokio::test]
+    async fn read_shows_image_only_to_model_with_vision() {
+        let (mut ctx, dir) = temp_ctx("obrazek");
+        std::fs::write(dir.join("a.png"), b"\x89PNG\r\n\x1a\n\0data").unwrap();
+        let args = || json!({"path": "a.png"});
+        let err = call(&ReadTool::new(), &mut ctx, args()).await.unwrap_err();
+        assert!(err.contains("binární"), "{err}");
+        ctx.vision = Some(dir.join("blobs"));
+        let out = ReadTool::new().run(args(), &mut ctx).await.unwrap();
+        let golem_types::ContentPart::Image { blob, mime } = &out.content[1] else {
+            panic!("{out:?}");
+        };
+        assert_eq!(mime, "image/png");
+        assert!(crate::checkpoint::get_blob(&dir.join("blobs"), blob).unwrap().starts_with(b"\x89PNG"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

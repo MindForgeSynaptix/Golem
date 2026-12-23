@@ -37,7 +37,10 @@ golem-app     = { path = "crates/golem-app" }
 # chromiumoxide, sherpa-onnx, …) se přidají ve fázi, která je potřebuje (docs/02_TECH_STACK.md)
 tokio       = { version = "1", features = ["full"] }
 serde       = { version = "1", features = ["derive"] }
-serde_json  = { version = "1", features = ["float_roundtrip"] }  # přesné čísla → stabilní hash eventů
+# float_roundtrip: přesná čísla → stabilní hash eventů. preserve_order: argumenty nástrojů se modelu vrací
+# v historii ve stejném pořadí, v jakém je psal; seřazené podle abecedy ho učily vynechávat volitelné parametry
+# (eval/reports/F4-ovladani-pocitace.md)
+serde_json  = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 toml        = "0.9"
 thiserror   = "2"
 anyhow      = "1"
@@ -54,6 +57,7 @@ clap        = { version = "4", features = ["derive"] }
 sqlx        = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 reqwest     = { version = "0.13", features = ["stream", "json"] }
 bytes       = "1"
+base64      = "0.22"
 sha2        = "0.10"        # SHA-256 stažených buildů llama.cpp (GitHub digest)
 regex       = "1"
 keyring     = { version = "3", features = ["windows-native"] }   # tajné údaje ve Windows Credential Manageru (docs/11)

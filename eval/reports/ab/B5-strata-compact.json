@@ -1,0 +1,222 @@
+{
+  "label": "B5-strata-compact",
+  "url": "http://127.0.0.1:7701",
+  "model": "qwen4-35b-a3b-compact",
+  "ts": "2026-12-23 09:25:53",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.459,
+      "total_s": 14.032,
+      "out_tokens": 200,
+      "gen_tok_s": 14.66,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 52,
+        "prompt_ms": 455.0,
+        "prompt_per_token_ms": 8.75,
+        "prompt_per_second": 114.3,
+        "predicted_n": 200,
+        "predicted_ms": 13572.5,
+        "predicted_per_token_ms": 67.862,
+        "predicted_per_second": 14.7,
+        "draft_n": 183,
+        "draft_n_accepted": 65
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architekturní přístup, ve kterém se místo jednoho velkého neuronového sítě používá několik specializovaných „expertů\" – subsítí, z nichž každý je schopen zpracovávat různé typy vstupů nebo různých úloh.\n\nPři trénování i inference funguje systém tak, že pro každý konkrétní"
+    },
+    "p4k": {
+      "ttft_s": 12.549,
+      "total_s": 14.417,
+      "out_tokens": 32,
+      "gen_tok_s": 16.59,
+      "prompt_tokens": 6337,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6337,
+        "prompt_ms": 12524.3,
+        "prompt_per_token_ms": 1.976,
+        "prompt_per_second": 506.0,
+        "predicted_n": 32,
+        "predicted_ms": 1868.6,
+        "predicted_per_token_ms": 58.394,
+        "predicted_per_second": 17.1,
+        "draft_n": 29,
+        "draft_n_accepted": 9
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Výsledkem je podrobný přehled o obsazenosti a činnosti hardwarových komponent (procesor, paměť"
+    },
+    "p16k": {
+      "ttft_s": 45.086,
+      "total_s": 47.055,
+      "out_tokens": 32,
+      "gen_tok_s": 15.74,
+      "prompt_tokens": 25416,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25416,
+        "prompt_ms": 45070.9,
+        "prompt_per_token_ms": 1.773,
+        "prompt_per_second": 563.9,
+        "predicted_n": 32,
+        "predicted_ms": 1968.8,
+        "predicted_per_token_ms": 61.525,
+        "predicted_per_second": 16.3,
+        "draft_n": 28,
+        "draft_n_accepted": 9
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou posloupností českých technických termínů souvisejících s oblastí umělé inteligence a výpo"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 7.764,
+          "total_s": 8.413,
+          "out_tokens": 15,
+          "gen_tok_s": 21.59,
+          "prompt_tokens": 3210,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3210,
+            "prompt_ms": 7721.1,
+            "prompt_per_token_ms": 2.405,
+            "prompt_per_second": 415.7,
+            "predicted_n": 15,
+            "predicted_ms": 648.3,
+            "predicted_per_token_ms": 43.22,
+            "predicted_per_second": 23.1,
+            "draft_n": 12,
+            "draft_n_accepted": 7
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **úloha**."
+        },
+        {
+          "ttft_s": 6.323,
+          "total_s": 6.818,
+          "out_tokens": 14,
+          "gen_tok_s": 26.27,
+          "prompt_tokens": 6148,
+          "server_timings": {
+            "cache_n": 3224,
+            "prompt_n": 2924,
+            "prompt_ms": 6305.4,
+            "prompt_per_token_ms": 2.156,
+            "prompt_per_second": 463.7,
+            "predicted_n": 14,
+            "predicted_ms": 494.7,
+            "predicted_per_token_ms": 35.336,
+            "predicted_per_second": 28.3,
+            "draft_n": 10,
+            "draft_n_accepted": 7
+          },
+          "cached_tokens": 3224,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **prefill**."
+        },
+        {
+          "ttft_s": 6.359,
+          "total_s": 6.916,
+          "out_tokens": 15,
+          "gen_tok_s": 25.17,
+          "prompt_tokens": 9129,
+          "server_timings": {
+            "cache_n": 6161,
+            "prompt_n": 2968,
+            "prompt_ms": 6352.3,
+            "prompt_per_token_ms": 2.14,
+            "prompt_per_second": 467.2,
+            "predicted_n": 15,
+            "predicted_ms": 556.0,
+            "predicted_per_token_ms": 37.067,
+            "predicted_per_second": 27.0,
+            "draft_n": 12,
+            "draft_n_accepted": 8
+          },
+          "cached_tokens": 6161,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **úloha**."
+        },
+        {
+          "ttft_s": 6.757,
+          "total_s": 7.315,
+          "out_tokens": 15,
+          "gen_tok_s": 25.1,
+          "prompt_tokens": 12141,
+          "server_timings": {
+            "cache_n": 9144,
+            "prompt_n": 2997,
+            "prompt_ms": 6749.4,
+            "prompt_per_token_ms": 2.252,
+            "prompt_per_second": 444.0,
+            "predicted_n": 15,
+            "predicted_ms": 557.6,
+            "predicted_per_token_ms": 37.173,
+            "predicted_per_second": 26.9,
+            "draft_n": 12,
+            "draft_n_accepted": 8
+          },
+          "cached_tokens": 9144,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **úloha**."
+        },
+        {
+          "ttft_s": 6.445,
+          "total_s": 7.004,
+          "out_tokens": 15,
+          "gen_tok_s": 25.06,
+          "prompt_tokens": 15070,
+          "server_timings": {
+            "cache_n": 12156,
+            "prompt_n": 2914,
+            "prompt_ms": 6436.9,
+            "prompt_per_token_ms": 2.209,
+            "prompt_per_second": 452.7,
+            "predicted_n": 15,
+            "predicted_ms": 558.5,
+            "predicted_per_token_ms": 37.233,
+            "predicted_per_second": 26.9,
+            "draft_n": 12,
+            "draft_n_accepted": 8
+          },
+          "cached_tokens": 12156,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **úloha**."
+        }
+      ],
+      "ttft_s_median": 6.402,
+      "gen_tok_s_median": 25.1,
+      "total_s": 36.47
+    },
+    "tool": {
+      "ttft_s": 2.212,
+      "total_s": 2.869,
+      "out_tokens": 26,
+      "gen_tok_s": 38.07,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 309,
+        "prompt_ms": 1711.0,
+        "prompt_per_token_ms": 5.537,
+        "prompt_per_second": 180.6,
+        "predicted_n": 26,
+        "predicted_ms": 1138.2,
+        "predicted_per_token_ms": 43.777,
+        "predicted_per_second": 22.8,
+        "draft_n": 18,
+        "draft_n_accepted": 16
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 7,
+      "text": ""
+    }
+  }
+}

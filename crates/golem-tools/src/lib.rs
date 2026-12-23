@@ -9,12 +9,14 @@ pub mod appcontainer;
 pub mod background;
 pub mod browser;
 pub mod checkpoint;
+pub mod doc;
 pub mod fs;
 pub mod fuzzy;
 pub mod git;
 pub mod lsp;
 pub mod repair;
 pub mod sandbox;
+pub mod screen;
 pub mod search;
 pub mod shell;
 pub mod skill;
@@ -76,6 +78,10 @@ pub struct ToolContext {
     pub tainted: bool,
     /// Snímky souborů před změnou (checkpointy pro rewind); `None` = nesledovat.
     pub checkpoints: Option<Arc<checkpoint::FileCheckpoints>>,
+    /// Úložiště blobů pro obrázky, které má model vidět; `None` = model nevidí.
+    pub vision: Option<PathBuf>,
+    /// Čtečka PDF a dokumentů Office; `None` = není sestavená.
+    pub docs: Option<doc::DocReader>,
 }
 
 impl ToolContext {
@@ -91,6 +97,8 @@ impl ToolContext {
             session_id: None,
             tainted: false,
             checkpoints: None,
+            vision: None,
+            docs: None,
         }
     }
 
@@ -174,7 +182,7 @@ impl ToolOutput {
 pub enum ToolError {
     #[error("neplatné argumenty: {0}")]
     InvalidArgs(String),
-    #[error("soubor se od přečtení změnil: {path}\n{diff}")]
+    #[error("nezapsáno: {path}\n{diff}")]
     StaleFile { path: String, diff: String },
     #[error("časový limit {0} s")]
     Timeout(u64),
@@ -199,6 +207,17 @@ pub trait Tool: Send + Sync {
     /// Fakta o volání, která zná jen nástroj a má je vidět policy (např. původ URL u `web`).
     /// Runner je vloží do argumentů pod klíč [`POLICY_FACTS_KEY`] jen pro vyhodnocení policy.
     fn policy_facts(&self, _args: &serde_json::Value) -> Option<serde_json::Value> {
+        None
+    }
+
+    /// Chyba v argumentech, kterou nástroj pozná hned: vrátí se modelu bez dotazu na uživatele.
+    fn check(&self, _args: &serde_json::Value) -> Option<String> {
+        None
+    }
+
+    /// Co volání udělá, řečené uživateli v dotazu na schválení (když to z argumentů nejde poznat),
+    /// a rozsah, pro který platí „povolit v relaci“ (např. jedna aplikace).
+    fn explain(&self, _args: &serde_json::Value) -> Option<(String, String)> {
         None
     }
 }

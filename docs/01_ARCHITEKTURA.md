@@ -32,12 +32,12 @@ kontextu, GPU arbitráž, event sourcing, paměť, učení, eval a bezpečnostn�
 │  └─────────────────────┘ └────────────────────────┘                                    │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 4. PYTHON WORKERY (uv, MCP přes stdio/HTTP)                                          │
-│   trainer (Unsloth/TRL/PEFT/Optuna) · media (ACE-Step hudba, Stable Audio SFX, XTTS) │
-│   · ctx2skill-ref (oficiální implementace pro srovnání) · doc (PDF/OCR extras)        │
+│   trainer (Transformers/PEFT/TRL)                                                   │
+│   · ctx2skill-ref (oficiální implementace pro srovnání)                              │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 5. INFERENČNÍ ENGINY (C++/CUDA, samostatné procesy)                                  │
 │   Strata nebo llama-server: Qwen4 (chat+vision) · llama-server: embeddings, reranker │
-│   sd-server (stable-diffusion.cpp) · sherpa-onnx / whisper.cpp (STT, VAD, KWS, TTS)   │
+│   sd-cli (obrázky) · audiocpp_cli (hudba, zvuky) · golem-voice (sherpa-onnx) · ffmpeg │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
 │ 6. ÚLOŽIŠTĚ: SQLite (WAL, FTS5 + vektory) · blob store (BLAKE3) · git                 │
 ├──────────────────────────────────────────────────────────────────────────────────────┤
@@ -72,8 +72,8 @@ GOLEM nekoliduje s Hermes Local AI (porty 8080–8083).
 | hlavní LLM: `llama-server` **nebo Strata** | 7701 | supervisor démona | chat + vision, KV sloty na disk; backend podle `[inference] backend` (docs/03 kap. 2a) |
 | `llama-server` – embeddings | 7702 | supervisor | Qwen3-Embedding-0.6B na GPU (~1 GB VRAM); startuje před hlavním modelem |
 | `llama-server` – reranker | 7703 | supervisor (na vyžádání) | `--rerank`, uspává se |
-| `sd-server` | 7710 | supervisor (na vyžádání, GPU lease) | stable-diffusion.cpp |
-| media worker (Python) | 7720 | supervisor (na vyžádání, GPU lease) | hudba, SFX, XTTS |
+| `sd-cli`, `audiocpp_cli` | – | nástroj (jeden proces na výstup, GPU lease) | obrázky, hudba, zvuky |
+| `golem-voice`, `golem-screen`, `golem-doc` | – (stdin/stdout) | démon / nástroj podle potřeby | hlas, okna Windows, PDF a Office |
 | trainer worker (Python) | 7730 | supervisor / vzdáleně | lokální nebo cloud GPU |
 | desktop (Tauri) | – | uživatel | připojí se k démonu přes WS (nebo spustí démona) |
 
@@ -100,13 +100,13 @@ UI ──WS──► Gateway ──► Session ──► Agent runtime
 ```
 Agent: image_generate ─► GPU arbiter: požádá o lease "diffusion" (potřeba ~5 GB)
    arbiter: hlavní LLM je nečinný → llama-server sleep/unload GPU vrstev
-   ─► spustí sd-server (nebo probudí) ─► generuje ─► blob store ─► event ─► UI náhled
+   ─► spustí sd-cli ─► generuje ─► blob store ─► event ─► UI náhled
    ─► uvolní lease ─► LLM se probudí (KV slot z disku, žádný re-prefill)
 ```
 
 ### 4.3 Hlas (full-duplex)
 ```
-Mikrofon ─► VAD (Silero) ─► [wake word / push-to-talk] ─► STT stream (Parakeet/Whisper)
+Mikrofon ─► VAD (Silero) ─► [wake word / push-to-talk] ─► STT (Parakeet)
   ─► Agent (voice mode: reasoning off, krátké odpovědi) ─► věty ─► TTS stream ─► reproduktor
   ◄─ barge-in: VAD během řeči ⇒ zastav TTS + zruš generování
 ```
@@ -127,7 +127,7 @@ GOLEM
 ├─ 04 LEARNING        golem-skills (registry, Ctx2Skill, Trace2Skill), golem-evolve (RSI + eval)
 ├─ 05 TRAINING        golem-trainer (orchestrace, registry modelů) + python/trainer
 ├─ 06 TOOLS           golem-tools (fs, edit, grep, shell, git, web, browser, LSP, computer use), golem-mcp
-├─ 07 MEDIA           golem-media (hlas, obrázky, audio, hudba) + python/media
+├─ 07 MEDIA           golem-media (hlas, obrázky, audio, hudba) 
 ├─ 08 SECURITY        golem-policy (oprávnění, sandbox, audit, secrets)
 ├─ 09 RESOURCES       golem-gpu (arbiter, NVML monitoring), golem-store (SQLite, LanceDB, bloby)
 ├─ 10 EXTENSIBILITY   golem-plugins (WASM host, hooky)

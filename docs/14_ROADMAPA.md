@@ -11,9 +11,9 @@ fáze, multimodalita až na stabilním jádru. Odhady jsou pro jednoho vývojá�
 | Spuštění Qwen4 přes `scripts/start_llm.py` | `/health` OK, `smoke_test.py` projde (chat, tool call, JSON schéma, vision) |
 | Benchmark matice ([03 kap. 11](03_MODEL_A_INFERENCE.md)) | tabulka v `eval/reports/F0-baseline.md` |
 | golem-bench seed (30–50 úloh, verifikátory) | `eval/tasks` validní dle schématu, baseline skóre |
-| ✅ **A/B llama.cpp vs Strata** (hotovo 14. 12. 2026: vyhrál llama.cpp; opakovat při 32 GB RAM) | `eval/reports/F0-backend-ab.md`, rozhodnutí `[inference] backend` ([17 kap. 5](17_STRATA_A_UNSLOTH.md#5-rozhodovací-benchmark-f0)) |
+| ✅ **A/B llama.cpp vs Strata** (14. 12. 2026 a znovu 23. 12. 2026 s 32 GB RAM: vyhrál llama.cpp) | `eval/reports/F0-backend-ab.md`, rozhodnutí `[inference] backend` ([17 kap. 5](17_STRATA_A_UNSLOTH.md#5-rozhodovací-benchmark-f0)) |
 | Výběr souboru modelu (UD-Q2_K_XL / Strata Compact / GSQ-RCO-IQ2_S) | kvalita na golem-bench + rychlost na tomto notebooku |
-| Git repozitář, CI kostra (✅ `cargo check`/`test` OK 14. 12. 2026; git a CI zatím ne) | `cargo check` workspace, lint |
+| Git repozitář, CI kostra (✅ git; ✅ CI `.github/workflows/ci.yml`: clippy, testy, UI, evaly – 22. 12. 2026) | `cargo check` workspace, lint |
 
 ## F1 – Jádro a MVP coding agent (≈ 4–6 týdnů)
 
@@ -254,7 +254,7 @@ NCM poráží baseline „jen vektorový RAG“.
 - ⚠ akceptace (test bloku 7, 87 otázek): cíle docs/06 kap. 10 splněné kromě „pomoci na krok“
   (128 % / cíl 150 %); NCM samotný vektorový RAG **neporáží**: správně 86 % × 87 % (interval
   −8…+6 p.b.), s profilem 90 %; pomoc na krok průkazně nižší (−14 p.b.), zastaralé vzpomínky
-  v bloku průkazně méně (28 % × 84 %). Čeká na rozhodnutí uživatele.
+  v bloku průkazně méně (28 % × 84 %). **Uživatel 22. 12. 2026 paměť uzavřel jako splněnou zčásti.**
 - ✅ blok 8 – původní epizody u vzpomínek, náhrady se sloučením, brána relevance
   ([F3-blok8](../eval/reports/F3-blok8.md)); 73 + 16 neviděných otázek, jiné projekty: vloží 2,2 vzpomínky
   proti 6,4 u RAG, zastaralá vzpomínka v 26 % kroků proti 95 %, ale správně 88 % × 95 % (−7 p.b.,
@@ -263,13 +263,32 @@ NCM poráží baseline „jen vektorový RAG“.
 - ✅ blok 9 – záznamy rozhovorů, ze kterých nevznikla vzpomínka ([F3-blok9](../eval/reports/F3-blok9.md)): odpověď
   zjištěná nástrojem i neověřené tvrzení zůstanou v původním znění bez volání modelu, s přísnější branou
   a omezenou životností; neviděný test tohoto typu otázek 38 → 81 % správně, RAG 100 % (neporáží)
-- ⏳ další: KB: reranker, query expansion, multi-hop, GraphRAG, gap detection, UI
+- ✅ blok 10 – CI, měření hledání v KB (`golem kb bench`) a reranker
+  ([F3-blok10](../eval/reports/F3-blok10.md)): s rerankerem (bge-reranker-v2-m3 na GPU, uspává se) je správný
+  úsek na 1. místě u 49 % otázek místo 30 %, do 5. místa u 84 % místo 76 %; hledání 0,4 s, vedle hlavního
+  modelu se vejde (~320 MB VRAM)
+- ✅ obrazovka Dokumenty (přidání, hledání, odebrání) a hledání mezer ve znalostech (`golem skill gaps`)
+- ⬜ knowledge base: query expansion, multi-hop, GraphRAG
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)
 
 GPU arbiter (elastická VRAM Straty → vision na CPU → KV swap → uspání; keep-warm TTL), hlas (VAD, STT,
 TTS cs/en, wake word, barge-in, hlasové příkazy), vision pipeline, Blender MCP,
 obrázky (sd-server, prompt enhancer, editace), SFX, hudba (ACE-Step), computer use, PDF/OCR.
+
+**Postup:**
+
+- ✅ GPU arbiter pro llama.cpp: fronta s prioritami, odložení a návrat modelů s KV, čekání požadavků na model,
+  `/api/gpu`, `golem gpu [run]`, stav v monitoringu (`eval/reports/F4-gpu-arbiter.md`)
+- ✅ obrázky a jejich úpravy, vidění v chatu, PDF a dokumenty Office (`eval/reports/F4-obrazky.md`)
+- ✅ hlas: hovor, diktování, příkazy, skočení do řeči (`eval/reports/F4-hlas.md`); latence 3,8–5,5 s, **cíl 1,5 s
+  nesplněný**
+- ✅ hudba a zvukové efekty (`eval/reports/F4-zvuk.md`), rozbor a skládání videa (`eval/reports/F4-video.md`)
+- ✅ computer use ve Windows (`eval/reports/F4-ovladani-pocitace.md`)
+- ✅ nové rozložení desktopu podle docs/12 kap. 2
+- ⬜ elastická VRAM Straty v arbitru (výchozí je llama.cpp), oficiální Blender MCP (chce Blender 5.1+; zatím
+  dovednost `blender-headless`), hromadné OCR skenů, zvětšování obrázků a úprava maskou
+- ⬜ zkouška skutečným mikrofonem v okně aplikace
 
 **Akceptace:** hlas: konec řeči → první zvuk < 1,5 s; generování obrázku bez pádu LLM
 (lease + KV restore; se Stratou chat běží dál při zmenšené expert cache); hudba 60 s skladba na 8 GB.
@@ -281,6 +300,13 @@ knowledge gap detection → Ctx2Skill fronta.
 
 **Akceptace:** 3 vygenerované skilly s pozitivní A/B deltou (CI > 0) na jejich eval úlohách.
 
+**Průběh (23. 12. 2026, [F5-dovednosti](../eval/reports/F5-dovednosti.md)):**
+
+- ✅ `golem skill learn / trace / bench / check / ab`, schválení a vyřazení, obrazovka Dovednosti, přehled toho, co Golem
+  neuměl (`golem skill gaps`)
+- ✅ **akceptace:** `sd-cli` +87 p. b. [+73, +97], `tauri-opravneni` +30 [+10, +50], `llama-server` +23 [+10, +40]
+- ⬜ schválení dovedností uživatelem; porovnání s oficiálními implementacemi
+
 ## F6 – RSI (≈ 4 týdny)
 
 Archiv variant, evolver, kaskádový evaluator, gate, canary/shadow, nezměnitelné jádro
@@ -288,6 +314,12 @@ s podpisem, ranní report, UI evoluce. R1–R3 automaticky, R4–R6 jako návrhy
 
 **Akceptace:** za 2 týdny nočních běhů ≥ 1 přijaté zlepšení s potvrzeným holdout výsledkem;
 0 porušení bezpečnostní sady; rollback funguje.
+
+**Průběh (23. 12. 2026, [F6-sebezlepsovani](../eval/reports/F6-sebezlepsovani.md)):**
+
+- ✅ `golem evolve run / list / show / approve / rollback / dismiss`, kaskáda měření, brána, zkoušení na části chatů, noční
+  plán, obrazovka Zlepšování; živé kolo na zmenšené sadě: dva návrhy, oba právem zamítnuté
+- ⬜ skryté úlohy (vkládá uživatel) a dva týdny nočních kol; do té doby akceptace splněná není
 
 ## F7 – Trenažér (≈ 5–6 týdnů)
 
@@ -300,6 +332,14 @@ Unsloth Studio (MCP).
 **Akceptace:** lokálně dotrénovaný malý specialista (např. router/klasifikátor) zlepší svou
 úlohu o ≥ 10 p.b.; Qwen4 LoRA z cloudu běží v llama-serveru a projde golem-bench bez regrese;
 přijetí MTP návrhů po fine-tunu (s přetrénovaným drafterem) neklesne o víc než 5 p.b.
+
+**Průběh (23. 12. 2026, [F7-trenazer](../eval/reports/F7-trenazer.md)):**
+
+- ✅ lokální trenažér `golem train` a obrazovka Trénink: data od hlavního modelu s kontrolou a dekontaminací, odhad
+  VRAM, LoRA/QLoRA/DPO, předčasné zastavení, navázání, převod do GGUF, registr, párové měření, schválení
+- ✅ **akceptace lokální části:** třídič požadavků (Qwen3-0.6B) 21 % → 89 %, +68 p. b. (interval +57 až +77)
+- ⬜ Qwen4 LoRA na cloudu a kontrola MTP návrhů (potřebuje pronajatou GPU a účet uživatele)
+- ⬜ GRPO, Optuna, multi-LoRA, drafter, REAP, vzdálený worker, shadow A/B, zapojení třídiče do agenta
 
 ## F8 – Výzkum (průběžně)
 

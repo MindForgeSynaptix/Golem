@@ -1,7 +1,9 @@
+import { MAX_IMAGES, prepareImage } from "./images";
 import { create } from "zustand";
 import { getConnection } from "./connection";
 import { applyEvent, fromMessages, type GolemEvent, type Item, type UiMessage } from "./items";
 import { useMemory } from "./memory";
+import { panel, settlePanel } from "./panels";
 
 export interface Project {
   path: string;
@@ -22,6 +24,7 @@ export interface Persona {
   name: string;
   description: string;
   public: boolean;
+  voice?: string | null;
 }
 export interface SessionView {
   id: string;
@@ -52,8 +55,15 @@ export interface MonitorSnapshot {
   system: { ram_used_mib: number; ram_total_mib: number; cpu_pct: number | null };
   gpus: { index: number; name: string; vram_used_mib: number; vram_total_mib: number; util_pct: number | null; temp_c: number | null; power_w: number | null }[];
   gpu_processes: { pid: number; name: string; vram_mib: number | null }[];
+  /** GPU arbiter: kdo má grafiku půjčenou a které modely jsou kvůli tomu odložené. */
+  gpu_lease?: {
+    lease: { kind: string; owner: string; ready: boolean; held_s: number } | null;
+    queue: { id: number; kind: string; owner: string }[];
+    evicted: string[];
+    restoring: boolean;
+  } | null;
   /** gen/prefill = průměr od startu llama-serveru (z čítačů v /metrics). */
-  llm: { url: string; up: boolean; gen_tok_s: number | null; prefill_tok_s: number | null; metrics: Record<string, number> };
+  llm: { state?: string | null; reason?: string | null; url: string; up: boolean; gen_tok_s: number | null; prefill_tok_s: number | null; metrics: Record<string, number> };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   agent: { "1h": any; "24h": any };
   daemon?: { uptime_s: number; clients: number; running_session: string | null; pending_approvals: number };
@@ -77,6 +87,16 @@ export interface MonitorPoint {
   ram: number | null;
 }
 
+/** Co je v hlavní ploše. */
+export type View = "chat" | "monitor" | "memory" | "routines" | "skills" | "evolve" | "train" | "documents";
+/** Panely vpravo; jde jich mít otevřených víc. */
+export type DockPanel = "plan" | "processes" | "context" | "connectors" | "images";
+
+/** Zadání nového chatu, dokud není odeslané (relace vznikne až s první zprávou). */
+interface Draft {
+  mode: string;
+}
+
 type Link = "connecting" | "open" | "closed" | "unauthorized";
 
 interface State {
@@ -87,21 +107,38 @@ interface State {
   personas: Persona[];
   /** Persona nových relací (null = výchozí z konfigurace). */
   persona: string | null;
-  sessions: SessionSummary[];
+  /** Chaty projektů, které jsou rozbalené v levém panelu. */
+  sessions: Record<string, SessionSummary[]>;
+  expanded: string[];
+  toggleProject: (path: string, open?: boolean) => void;
+  renameSession: (id: string, project: string, title: string) => void;
+  archiveSession: (id: string, project: string) => void;
   session: SessionView | null;
+  draft: Draft;
+  /** Zprávy, které se odešlou, až agent skončí (podle relace). */
+  queue: { session_id: string; text: string; voice?: boolean; images?: string[] }[];
+  /** Obrázky připravené k příští zprávě (data URL). */
+  attached: string[];
+  attach: (files: Blob[]) => Promise<void>;
+  detach: (index: number) => void;
+  unqueue: (index: number) => void;
+  /** Text vložený do pole zprávy odjinud (návrh, úprava obrázku). */
+  insert: string | null;
+  setInsert: (text: string | null) => void;
   items: Item[];
   running: string | null;
+  /** Chat, kterému odešla zpráva a démon ještě nepotvrdil začátek práce. */
+  starting: string | null;
   approvals: Approval[];
   planReady: boolean;
   stats: { prompt: number; genTokS: number; cached: number };
   notice: string | null;
   monitor: MonitorSnapshot | null;
   monitorHistory: MonitorPoint[];
-  monitorOpen: boolean;
-  setMonitorOpen: (open: boolean) => void;
-  /** Panel Paměť (vylučuje se s Monitoringem). */
-  memoryOpen: boolean;
-  setMemoryOpen: (open: boolean) => void;
+  view: View;
+  setView: (view: View) => void;
+  dock: DockPanel[];
+  toggleDock: (panel: DockPanel) => void;
   /** Záloha: běží / výsledek poslední ruční zálohy. */
   backupBusy: boolean;
   backupNote: { ok: boolean; text: string } | null;
@@ -111,10 +148,13 @@ interface State {
   dismissToast: (id: number) => void;
   openToast: (t: Toast) => void;
   connect: () => Promise<void>;
+  /** Vybere projekt pro nový chat. */
   selectProject: (path: string) => void;
+  newSession: (project?: string) => void;
   selectPersona: (id: string | null) => void;
-  openSession: (id?: string) => void;
-  send: (text: string) => void;
+  openSession: (id: string, project?: string) => void;
+  /** `voice` = řečeno nahlas; odpověď bude krátká a přečte se. */
+  send: (text: string, voice?: boolean, images?: string[]) => void;
   cancel: () => void;
   setMode: (mode: string) => void;
   answer: (requestId: string, answer: "once" | "session" | "deny") => void;
@@ -132,6 +172,25 @@ let retry = 0;
 let monitorTimer: ReturnType<typeof setTimeout> | null = null;
 const MONITOR_HISTORY = 150;
 
+/** V jakém stavu je hlavní model; null = zatím nevíme. */
+export function modelState(m: MonitorSnapshot | null): "ready" | "loading" | "paused" | "failed" | "off" | null {
+  if (!m) return null;
+  switch (m.llm.state) {
+    case "stopped":
+    case "starting":
+    case "restarting":
+      return "loading";
+    case "paused":
+      return "paused";
+    case "failed":
+      return "failed";
+    case "disabled":
+      return m.llm.up ? "ready" : "off";
+    default:
+      return "ready";
+  }
+}
+
 /** Monitoring: s otevřeným panelem každé 2 s, jinak každých 10 s (stavový řádek). */
 function scheduleMonitor(get: () => State) {
   if (monitorTimer) clearTimeout(monitorTimer);
@@ -140,7 +199,7 @@ function scheduleMonitor(get: () => State) {
       if (ws?.readyState === WebSocket.OPEN) wsSend({ type: "monitor" });
       scheduleMonitor(get);
     },
-    get().monitorOpen ? 2000 : 10000,
+    get().view === "monitor" || (modelState(get().monitor) ?? "ready") !== "ready" ? 2000 : 10000,
   );
 }
 
@@ -151,9 +210,20 @@ export type Toast = {
   title: string;
   body: string;
   session_id: string | null;
+  action?: { label: string; run: () => void };
 };
 
 let toastSeq = 0;
+function pushToast(set: Set, get: Get, t: Omit<Toast, "id">) {
+  const id = ++toastSeq;
+  set({ toasts: [...get().toasts.slice(-3), { ...t, id }] });
+  setTimeout(() => get().dismissToast(id), t.level === "error" ? 20000 : 9000);
+}
+/** Upozornění přímo z okna, bez démona. */
+export const notify = (level: Toast["level"], title: string, body = "") => pushToast(useGolem.setState, useGolem.getState, { kind: "ui", level, title, body, session_id: null });
+
+/** Čeká se na otevření relace vybrané uživatelem (ne na opožděnou odpověď). */
+let pendingOpen = false;
 
 /** Fokus okna → démon (systémové notifikace jen, když žádné okno fokus nemá). */
 function reportFocus() {
@@ -169,6 +239,22 @@ export function wsSend(msg: object) {
   if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
+/** Cesty z různých zdrojů porovnávat bez ohledu na lomítka. */
+export const samePath = (a: string | null | undefined, b: string | null | undefined) => (a ?? "").replace(/\//g, "\\").toLowerCase() === (b ?? "").replace(/\//g, "\\").toLowerCase();
+
+function stored<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "") as T;
+  } catch {
+    return fallback;
+  }
+}
+/** První zpráva nového chatu čeká, až démon relaci založí. */
+/** Data URL → čistý base64 pro démona. */
+const base64 = (url: string) => url.slice(url.indexOf(",") + 1);
+
+let firstMessage: { text: string; mode: string; voice: boolean; images: string[] } | null = null;
+
 export const useGolem = create<State>((set, get) => ({
   link: "connecting",
   linkError: null,
@@ -176,18 +262,74 @@ export const useGolem = create<State>((set, get) => ({
   project: localStorage.getItem("golem.project"),
   personas: [],
   persona: localStorage.getItem("golem.persona"),
-  sessions: [],
+  sessions: {},
+  expanded: stored<string[]>("golem.expanded", []),
+  toggleProject: (path, open) => {
+    const has = get().expanded.some((p) => samePath(p, path));
+    const want = open ?? !has;
+    if (want) wsSend({ type: "list_sessions", project: path });
+    if (want === has) return;
+    const expanded = want ? [...get().expanded, path] : get().expanded.filter((p) => !samePath(p, path));
+    localStorage.setItem("golem.expanded", JSON.stringify(expanded));
+    set({ expanded });
+  },
+  renameSession: (id, project, title) => {
+    const s = get().session;
+    if (s?.id === id) set({ session: { ...s, title } });
+    panel({ op: "rename_session", session_id: id, title })
+      .catch((e: Error) => set({ notice: `Přejmenování se nepovedlo: ${e.message}` }))
+      .finally(() => wsSend({ type: "list_sessions", project }));
+  },
+  archiveSession: (id, project) => {
+    panel({ op: "archive_session", session_id: id, archived: true })
+      .then(() => {
+        if (get().session?.id === id) get().newSession(project);
+        const undo = () =>
+          panel({ op: "archive_session", session_id: id, archived: false }).then(() => {
+            wsSend({ type: "list_sessions", project });
+            wsSend({ type: "list_projects" });
+          });
+        pushToast(set, get, { kind: "archive", level: "info", title: "Chat je v archivu", body: "", session_id: null, action: { label: "Vrátit", run: undo } });
+      })
+      .catch((e: Error) => set({ notice: `Archivace se nepovedla: ${e.message}` }))
+      .finally(() => {
+        wsSend({ type: "list_sessions", project });
+        wsSend({ type: "list_projects" });
+      });
+  },
   session: null,
+  draft: { mode: localStorage.getItem("golem.mode") ?? "ask" },
+  queue: [],
+  attached: [],
+  attach: async (files) => {
+    for (const f of files) {
+      if (get().attached.length >= MAX_IMAGES) {
+        set({ notice: `K jedné zprávě jde přiložit nejvýš ${MAX_IMAGES} obrázků.` });
+        return;
+      }
+      try {
+        const image = await prepareImage(f);
+        set({ attached: [...get().attached, image] });
+      } catch (e) {
+        set({ notice: (e as Error).message });
+      }
+    }
+  },
+  detach: (index) => set({ attached: get().attached.filter((_, i) => i !== index) }),
+  unqueue: (index) => set({ queue: get().queue.filter((_, i) => i !== index) }),
+  insert: null,
+  setInsert: (insert) => set({ insert }),
   items: [],
   running: null,
+  starting: null,
   approvals: [],
   planReady: false,
   stats: { prompt: 0, genTokS: 0, cached: 0 },
   notice: null,
   monitor: null,
   monitorHistory: [],
-  monitorOpen: false,
-  memoryOpen: false,
+  view: "chat",
+  dock: stored<DockPanel[]>("golem.dock", []),
   backupBusy: false,
   backupNote: null,
   toasts: [],
@@ -195,21 +337,24 @@ export const useGolem = create<State>((set, get) => ({
   openToast: (t) => {
     get().dismissToast(t.id);
     if (!t.session_id) return;
-    set({ monitorOpen: false, memoryOpen: false });
-    if (get().sessions.some((s) => s.id === t.session_id)) get().openSession(t.session_id);
+    const id = t.session_id;
+    const project = Object.entries(get().sessions).find(([, list]) => list.some((s) => s.id === id))?.[0];
+    if (project) get().openSession(id, project);
   },
   backupNow: () => {
     set({ backupBusy: true, backupNote: null });
     wsSend({ type: "backup_now" });
   },
-  setMemoryOpen: (open) => {
-    set({ memoryOpen: open, monitorOpen: open ? false : get().monitorOpen });
-    if (open) useMemory.getState().refresh();
-  },
-  setMonitorOpen: (open) => {
-    set({ monitorOpen: open, memoryOpen: open ? false : get().memoryOpen });
-    if (open) wsSend({ type: "monitor" });
+  setView: (view) => {
+    set({ view });
+    if (view === "memory") useMemory.getState().refresh();
+    if (view === "monitor") wsSend({ type: "monitor" });
     scheduleMonitor(get);
+  },
+  toggleDock: (p) => {
+    const dock = get().dock.includes(p) ? get().dock.filter((x) => x !== p) : [...get().dock, p];
+    localStorage.setItem("golem.dock", JSON.stringify(dock));
+    set({ dock });
   },
 
   connect: async () => {
@@ -243,18 +388,26 @@ export const useGolem = create<State>((set, get) => ({
       wsSend({ type: "monitor" });
       scheduleMonitor(get);
       reportFocus();
-      if (get().memoryOpen) useMemory.getState().refresh();
+      if (get().view === "memory") useMemory.getState().refresh();
       const { project, session } = get();
-      if (project) wsSend({ type: "list_sessions", project });
+      if (project) get().toggleProject(project, true);
+      for (const p of get().expanded) if (!samePath(p, project)) wsSend({ type: "list_sessions", project: p });
       const last = localStorage.getItem("golem.session");
       if (session) wsSend({ type: "open_session", project: session.project, session_id: session.id });
       else if (project && last) wsSend({ type: "open_session", project, session_id: last });
     };
     sock.onclose = () => {
       if (ws !== sock) return;
-      set({ link: opened ? "closed" : "unauthorized" });
-      // démon mohl jen restartovat – zkusit znovu s odstupem
-      const delay = Math.min(30000, 1000 * 2 ** retry++);
+      // odmítnutý token a vypnutý démon vypadají pro WebSocket stejně → zeptat se, jestli port žije
+      set({ starting: null });
+      if (opened) set({ link: "closed" });
+      else
+        fetch(conn.url.replace(/^ws/, "http").replace(/\/ws$/, "/health"), { mode: "no-cors" }).then(
+          () => ws === sock && get().link !== "open" && set({ link: "unauthorized" }),
+          () => ws === sock && get().link !== "open" && set({ link: "closed" }),
+        );
+      // démon mohl jen restartovat – zkusit znovu brzy (je na tomtéž počítači)
+      const delay = Math.min(4000, 500 * 2 ** retry++);
       setTimeout(() => get().connect(), delay);
     };
     sock.onmessage = (ev) => handle(JSON.parse(ev.data), set, get);
@@ -262,8 +415,14 @@ export const useGolem = create<State>((set, get) => ({
 
   selectProject: (path) => {
     localStorage.setItem("golem.project", path);
-    set({ project: path, sessions: [] });
-    wsSend({ type: "list_sessions", project: path });
+    set({ project: path });
+    get().toggleProject(path, true);
+  },
+
+  newSession: (project) => {
+    if (project) get().selectProject(project);
+    localStorage.removeItem("golem.session");
+    set({ session: null, items: [], notice: null, planReady: false, view: "chat", stats: { prompt: 0, genTokS: 0, cached: 0 } });
   },
 
   selectPersona: (id) => {
@@ -272,22 +431,44 @@ export const useGolem = create<State>((set, get) => ({
     set({ persona: id });
   },
 
-  openSession: (id) => {
-    const { project, persona } = get();
-    if (!project) return;
-    set({ notice: null, planReady: false, monitorOpen: false, memoryOpen: false });
-    wsSend({ type: "open_session", project, session_id: id, persona: id ? undefined : (persona ?? undefined) });
+  openSession: (id, project) => {
+    const path = project ?? get().project;
+    if (!path) return;
+    if (!samePath(path, get().project)) get().selectProject(path);
+    firstMessage = null;
+    pendingOpen = true;
+    set({ notice: null, planReady: false, view: "chat" });
+    wsSend({ type: "open_session", project: path, session_id: id });
   },
 
-  send: (text) => {
+  send: (text, voice = false, images = []) => {
     const s = get().session;
-    if (!s || !text.trim()) return;
+    if (!text.trim() && !images.length) return;
+    if (!s && firstMessage) {
+      // chat se teprve zakládá
+      set({ insert: text, attached: [...get().attached, ...images] });
+      return;
+    }
+    if (s && (get().running || get().starting)) {
+      set({ queue: [...get().queue, { session_id: s.id, text, voice, images }] });
+      return;
+    }
+    if (!s) {
+      // nový chat: relace vznikne teď a zpráva se odešle, jakmile ji démon založí
+      const { project, persona, draft } = get();
+      if (!project) return;
+      firstMessage = { text, mode: draft.mode, voice, images };
+      set({ items: [{ kind: "user", id: "pending-first", text, images, pending: true }], notice: null });
+      wsSend({ type: "open_session", project, persona: persona ?? undefined });
+      return;
+    }
     set({
-      items: [...get().items, { kind: "user", id: `pending-${Date.now()}`, text, pending: true }],
+      items: [...get().items, { kind: "user", id: `pending-${Date.now()}`, text, images, pending: true }],
       planReady: false,
       notice: null,
+      starting: s.id,
     });
-    wsSend({ type: "send_message", session_id: s.id, text });
+    wsSend({ type: "send_message", session_id: s.id, text, voice, images: images.map(base64) });
   },
 
   cancel: () => {
@@ -297,6 +478,8 @@ export const useGolem = create<State>((set, get) => ({
 
   setMode: (mode) => {
     const s = get().session;
+    localStorage.setItem("golem.mode", mode);
+    set({ draft: { mode } });
     if (s) wsSend({ type: "set_mode", session_id: s.id, mode });
   },
 
@@ -317,14 +500,30 @@ export const useGolem = create<State>((set, get) => ({
   loadItems: (items) => set({ items }),
 }));
 
+/** Obsazený kontext podle posledního tahu hlavního agenta v eventech. */
+function usageOf(events: GolemEvent[] | null | undefined): State["stats"] | null {
+  const ev = events?.findLast((e) => e.kind === "model.usage" && !(e.agent_id ?? "main").startsWith("sub:"));
+  if (!ev) return null;
+  const p = ev.payload as Record<string, number>;
+  return { prompt: p.prompt_tokens + p.completion_tokens, genTokS: p.gen_tok_s, cached: p.cached_tokens };
+}
+
 type Set = (p: Partial<State>) => void;
 type Get = () => State;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Listener = (m: any) => void;
+const listeners: Listener[] = [];
+/** Další posluchač zpráv démona (hlas). */
+export const onServer = (l: Listener) => void listeners.push(l);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function handle(m: any, set: Set, get: Get) {
+  for (const l of listeners) l(m);
   switch (m.type) {
     case "hello":
-      set({ running: m.running ?? null });
+      // čekající schválení pošle démon hned po pozdravu znovu, staré žádosti už neplatí
+      set({ running: m.running ?? null, approvals: [] });
       break;
     case "projects":
       set({ projects: m.projects });
@@ -333,15 +532,16 @@ function handle(m: any, set: Set, get: Get) {
       const n = m.notification;
       // schvalování má vlastní dialog; otevřená relace v okně s fokusem nepotřebuje upozornění
       if (n.kind === "approval") break;
-      if (n.session_id && n.session_id === get().session?.id && document.hasFocus() && !get().monitorOpen) break;
-      const t: Toast = { id: ++toastSeq, kind: n.kind, level: n.level, title: n.title, body: n.body, session_id: n.session_id ?? null };
-      set({ toasts: [...get().toasts.slice(-3), t] });
-      setTimeout(() => get().dismissToast(t.id), t.level === "error" ? 20000 : 9000);
+      if (n.session_id && n.session_id === get().session?.id && document.hasFocus() && get().view === "chat") break;
+      pushToast(set, get, { kind: n.kind, level: n.level, title: n.title, body: n.body, session_id: n.session_id ?? null });
       break;
     }
     case "memory":
     case "memory_consolidated":
       useMemory.getState().receive(m);
+      break;
+    case "panel":
+      settlePanel(m.req, m.result);
       break;
     case "backup_started":
       set({ backupBusy: true, backupNote: null });
@@ -383,24 +583,42 @@ function handle(m: any, set: Set, get: Get) {
       break;
     }
     case "sessions":
-      if (m.project === get().project || get().project?.replace(/\//g, "\\") === m.project)
-        set({ sessions: m.sessions });
+      {
+        const cur = get().session;
+        const now = cur && (m.sessions as SessionSummary[]).find((s) => s.id === cur.id);
+        set({
+          sessions: { ...get().sessions, [m.project]: m.sessions },
+          ...(now && now.title !== cur.title ? { session: { ...cur, title: now.title } } : {}),
+        });
+      }
       break;
     case "session": {
       const s: SessionView = m.session;
       const prev = get().session;
+      // odpověď na relaci, od které uživatel mezitím odešel na nový chat
+      if (!prev && !firstMessage && !localStorage.getItem("golem.session") && !pendingOpen) break;
+      pendingOpen = false;
       // snímek relace je novější než eventy čekající na snímek – ty už obsahuje
       pendingEvents = [];
       localStorage.setItem("golem.session", s.id);
       let items = fromMessages(s.messages);
       for (const ev of s.live_events ?? []) items = applyEvent(items, ev);
+      // zpráva na cestě (běh ještě nezačal) v uloženém stavu není
+      if (get().starting === s.id && !s.running) items = [...items, ...get().items.filter((i) => i.kind === "user" && i.pending)];
       set({
         session: s,
         items,
         running: s.running ? s.id : get().running === s.id ? null : get().running,
-        stats: prev?.id === s.id ? get().stats : { prompt: s.context_tokens, genTokS: 0, cached: 0 },
+        stats: usageOf(s.live_events) ?? (prev?.id === s.id ? get().stats : { prompt: s.context_tokens, genTokS: 0, cached: 0 }),
       });
-      if (s.project !== get().project) set({ project: s.project });
+      if (!samePath(s.project, get().project)) get().selectProject(s.project);
+      if (firstMessage) {
+        const first = firstMessage;
+        firstMessage = null;
+        if (first.mode !== s.mode) wsSend({ type: "set_mode", session_id: s.id, mode: first.mode });
+        get().send(first.text, first.voice, first.images);
+        wsSend({ type: "list_projects" });
+      }
       wsSend({ type: "list_sessions", project: s.project });
       break;
     }
@@ -408,8 +626,7 @@ function handle(m: any, set: Set, get: Get) {
       const ev: GolemEvent = m.event;
       if (ev.session_id !== get().session?.id) break;
       if (ev.kind === "model.usage" && !(ev.agent_id ?? "main").startsWith("sub:")) {
-        const p = ev.payload as Record<string, number>;
-        set({ stats: { prompt: p.prompt_tokens + p.completion_tokens, genTokS: p.gen_tok_s, cached: p.cached_tokens } });
+        set({ stats: usageOf([ev]) ?? get().stats });
       }
       pendingEvents.push(ev);
       if (!flushScheduled) {
@@ -432,22 +649,43 @@ function handle(m: any, set: Set, get: Get) {
       set({ approvals: get().approvals.filter((a) => a.request_id !== m.request_id) });
       break;
     case "run_started":
-      set({ running: m.session_id });
+      set({ running: m.session_id, starting: null });
+      if (m.session_id === get().session?.id) wsSend({ type: "list_sessions", project: get().session!.project });
       break;
     case "run_finished": {
       const mine = m.session_id === get().session?.id;
-      set({ running: null, planReady: mine && !!m.outcome?.plan_ready });
+      set({ running: null, starting: null, planReady: mine && !!m.outcome?.plan_ready });
       const s = get().session;
+      wsSend({ type: "list_projects" });
       // po běhu načíst uložený stav (sjednotí stream s historií)
       if (mine && s) wsSend({ type: "open_session", project: s.project, session_id: s.id });
       const stop: string | undefined = m.outcome?.stop;
       if (mine && stop === "Cancelled") set({ notice: "Zastaveno. Rozpracovaná odpověď se neuložila." });
       else if (mine && stop && stop !== "Completed") set({ notice: `Agent skončil předčasně (${stop}).` });
+      // zprávy napsané během práce; po zastavení nebo chybě čekají na uživatele
+      const next = get().queue.findIndex((q) => q.session_id !== m.session_id || stop === "Completed");
+      if (next >= 0) {
+        const q = get().queue[next];
+        get().unqueue(next);
+        if (q.session_id === get().session?.id) set({ items: [...get().items, { kind: "user", id: `pending-${Date.now()}`, text: q.text, images: q.images, pending: true }] });
+        set({ starting: q.session_id });
+        wsSend({ type: "send_message", session_id: q.session_id, text: q.text, voice: !!q.voice, images: (q.images ?? []).map(base64) });
+      }
       break;
     }
     case "error":
       if (String(m.message).includes("nenalezena")) localStorage.removeItem("golem.session");
-      set({ notice: m.message, items: get().items.filter((i) => !(i.kind === "user" && i.pending)) });
+      firstMessage = null;
+      {
+        // neodeslaná zpráva zpátky do pole, ať se neztratí
+        const lost = get().items.filter((i) => i.kind === "user" && i.pending);
+        set({
+          starting: null,
+          notice: m.message,
+          items: get().items.filter((i) => !lost.includes(i)),
+          ...(lost.length ? { insert: lost.map((i) => (i.kind === "user" ? i.text : "")).join("\n\n"), attached: [...lost.flatMap((i) => (i.kind === "user" ? (i.images ?? []) : [])), ...get().attached] } : {}),
+        });
+      }
       break;
   }
 }

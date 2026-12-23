@@ -1,0 +1,464 @@
+//! Text pro ucho: proud odpovědi → věty k přečtení, Markdown → mluvená podoba, hlasové příkazy.
+
+/// Skládá věty z proudu odpovědi. První věta jde ven hned, jak je celá, ať Golem začne mluvit.
+#[derive(Default)]
+pub struct Sentences {
+    buf: String,
+    /// Uvnitř bloku kódu se nečte.
+    code: bool,
+    /// Už něco zaznělo; do té doby se řeže i na čárce, ať Golem nemlčí.
+    started: bool,
+}
+
+/// Delší kus se rozdělí i na čárce, aby první zvuk nečekal na konec souvětí.
+const LONG: usize = 110;
+/// Od této délky se první kus řízne na čárce.
+const FIRST: usize = 16;
+/// Kratší věta („Ano.“) se připojí k další; samostatně zní useknutě.
+const SHORT: usize = 12;
+
+impl Sentences {
+    pub fn push(&mut self, delta: &str) -> Vec<String> {
+        self.buf.push_str(delta);
+        let mut out = vec![];
+        while let Some(end) = self.boundary() {
+            let piece: String = self.buf.drain(..end).collect();
+            self.take(&piece, &mut out);
+        }
+        out
+    }
+
+    /// Konec odpovědi: přečte i zbytek bez tečky.
+    pub fn finish(&mut self) -> Vec<String> {
+        let mut out = vec![];
+        let rest = std::mem::take(&mut self.buf);
+        for line in rest.split_inclusive('\n') {
+            self.take(line, &mut out);
+        }
+        self.code = false;
+        self.started = false;
+        out
+    }
+
+    fn take(&mut self, piece: &str, out: &mut Vec<String>) {
+        if piece.trim_start().starts_with("```") {
+            self.code = !self.code;
+            if self.code {
+                out.push("Ukázka kódu je v chatu.".into());
+            }
+            return;
+        }
+        if self.code {
+            return;
+        }
+        let mut said = spoken(piece);
+        // čárka na konci kusu drží hlas nahoře, věta bude pokračovat
+        if piece.trim_end().ends_with(',') {
+            said.push(',');
+        }
+        if said.chars().any(char::is_alphanumeric) {
+            self.started = true;
+            out.push(said);
+        }
+    }
+
+    fn boundary(&self) -> Option<usize> {
+        // blok kódu i ohraničení se zpracují po řádcích
+        if self.code
+            || self.buf.trim_start().starts_with('`') && self.buf.trim_start().len() < 4
+            || self.buf.trim_start().starts_with("```")
+        {
+            return self.buf.find('\n').map(|i| i + 1);
+        }
+        let mut chars = self.buf.char_indices().peekable();
+        let mut comma = None;
+        while let Some((i, c)) = chars.next() {
+            let after = i + c.len_utf8();
+            match c {
+                '\n' => return Some(after),
+                '.' | '!' | '?' | '…' | ':' => {
+                    // konec věty je až mezera za znaménkem; „3.5“, „12. 5.“ a „např.“ nejsou konec
+                    let (_, next) = chars.peek()?;
+                    if !next.is_whitespace() || self.buf[..i].chars().count() < SHORT {
+                        continue;
+                    }
+                    if c == '.' && !ends_sentence(&self.buf[..i], &self.buf[after..]) {
+                        continue;
+                    }
+                    if c == '.' && self.buf[after..].trim_start().is_empty() {
+                        return None; // zatím nevíme, čím pokračuje
+                    }
+                    return Some(after);
+                }
+                ',' | ';'
+                    if self.buf[after..].starts_with(' ')
+                        && i > if self.started { LONG / 2 } else { FIRST } =>
+                {
+                    comma = Some(after)
+                }
+                _ => {}
+            }
+            if comma.is_some() && (i > LONG || !self.started) {
+                return comma;
+            }
+        }
+        None
+    }
+}
+
+fn ends_sentence(before: &str, after: &str) -> bool {
+    let word = before
+        .rsplit(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or("");
+    const SHORTCUTS: [&str; 22] = [
+        "např", "tzv", "tzn", "atd", "apod", "tj", "resp", "popř", "příp", "č", "čp", "str", "obr",
+        "tab", "odst", "sv", "mj", "ing", "mgr", "bc", "dr", "min",
+    ];
+    if SHORTCUTS.contains(&word.to_lowercase().as_str()) {
+        return false;
+    }
+    let next = after.trim_start().chars().next();
+    // řadová číslovka nebo datum: za číslem a tečkou pokračuje malé písmeno nebo číslo
+    if word.chars().last().is_some_and(|c| c.is_ascii_digit()) {
+        return next.is_some_and(char::is_uppercase);
+    }
+    true
+}
+
+/// Markdown → to, co by člověk přečetl nahlas.
+pub fn spoken(md: &str) -> String {
+    let line = md.trim();
+    // oddělovač tabulky nebo vodorovná čára
+    if line
+        .chars()
+        .all(|c| matches!(c, '-' | '|' | ':' | ' ' | '*' | '_' | '='))
+    {
+        return String::new();
+    }
+    let line = line.trim_start_matches(['#', '>', ' ']);
+    let line = line
+        .strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .or_else(|| line.strip_prefix("+ "))
+        .unwrap_or(line);
+    let line = line
+        .strip_prefix("[ ] ")
+        .or_else(|| line.strip_prefix("[x] "))
+        .unwrap_or(line);
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(c) = rest.chars().next() {
+        // citace vzpomínky `[m:ABC123]` se nečte
+        if let Some(tail) = rest.strip_prefix("[m:")
+            && let Some((_, tail)) = tail.split_once(']')
+        {
+            rest = tail;
+            continue;
+        }
+        // odkaz nebo obrázek: přečíst jen popisek
+        let label = rest.strip_prefix('!').unwrap_or(rest);
+        if let Some(inner) = label.strip_prefix('[')
+            && let Some((text, tail)) = inner.split_once("](")
+            && !text.contains(['[', '\n'])
+            && let Some((_, tail)) = tail.split_once(')')
+        {
+            out.push_str(text);
+            rest = tail;
+            continue;
+        }
+        if rest.starts_with("http://") || rest.starts_with("https://") {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            out.push_str("odkaz v chatu");
+            rest = &rest[end..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        match c {
+            '*' | '`' | '#' | '~' => {}
+            '_' => out.push(' '),
+            '|' => out.push_str(", "),
+            '→' | '⇒' => out.push_str(" potom "),
+            '&' => out.push_str(" a "),
+            '%' => out.push_str(" procent"),
+            '°' if rest.starts_with('C') => {
+                out.push_str(" stupňů");
+                rest = &rest[1..];
+            }
+            '=' => out.push_str(" se rovná "),
+            '×' => out.push_str(" krát "),
+            '{' | '}' | '<' | '>' | '[' | ']' | '\\' | '"' | '„' | '“' | '”' => out.push(' '),
+            '(' | ')' => out.push_str(", "),
+            '–' | '—' => out.push_str(", "),
+            c if emoji(c) => {}
+            c => out.push(c),
+        }
+    }
+    tidy(&out)
+}
+
+fn emoji(c: char) -> bool {
+    matches!(c as u32, 0x2190..=0x21FF | 0x2300..=0x27BF | 0x2B00..=0x2BFF | 0xFE00..=0xFE0F | 0x1F000..=0x1FAFF | 0x200D)
+}
+
+/// Jedna mezera mezi slovy, žádná před interpunkcí a žádná čárka navíc.
+fn tidy(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        let punct = word
+            .chars()
+            .all(|c| matches!(c, ',' | '.' | ';' | ':' | '!' | '?'));
+        if punct {
+            let Some(mark) = word.chars().rev().find(|c| *c != ',').or(Some(',')) else {
+                continue;
+            };
+            if out.ends_with(',') && mark != ',' {
+                out.pop();
+            }
+            if !out.is_empty() && !out.ends_with([',', '.', ';', ':', '!', '?']) {
+                out.push(mark);
+            }
+            continue;
+        }
+        let word = word.strip_prefix(',').unwrap_or(word);
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out.trim_matches([',', ' ']).to_string()
+}
+
+/// Častý pokyn hlasem, který se provede hned bez modelu.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    Stop,
+    Yes,
+    No,
+    NewChat,
+    ReadLast,
+    Sleep,
+    Open { view: &'static str },
+    Persona { name: String },
+    Mode { mode: &'static str },
+}
+
+fn plain(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.to_lowercase().chars() {
+        out.push(match c {
+            'á' => 'a',
+            'č' => 'c',
+            'ď' => 'd',
+            'é' | 'ě' => 'e',
+            'í' => 'i',
+            'ň' | 'ń' => 'n',
+            'ł' => 'l',
+            'ó' => 'o',
+            'ř' => 'r',
+            'š' => 's',
+            'ť' => 't',
+            'ú' | 'ů' => 'u',
+            'ý' => 'y',
+            'ž' => 'z',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        });
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Oslovení na začátku věty („Goleme, …“): vrátí zbytek věty. `None` = Golema nikdo neoslovil.
+pub fn addressed(text: &str) -> Option<&str> {
+    let mut rest = text.trim_start();
+    for _ in 0..2 {
+        let end = rest
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(rest.len());
+        let word = plain(&rest[..end]);
+        let tail = rest[end..].trim_start_matches(|c: char| !c.is_alphanumeric());
+        // přepis slyší jméno různě (Golem, Goleme, Golém, Gólem, Kolem…)
+        if matches!(
+            word.as_str(),
+            "golem" | "goleme" | "golema" | "golemi" | "gollem" | "golam" | "koleme"
+        ) {
+            return Some(tail);
+        }
+        if !matches!(word.as_str(), "hej" | "ahoj" | "hey" | "no" | "tak" | "ok") {
+            return None;
+        }
+        rest = tail;
+    }
+    None
+}
+
+/// Pozná příkaz jen z celé krátké věty; cokoli navíc patří modelu.
+pub fn command(text: &str) -> Option<Command> {
+    let text = addressed(text).unwrap_or(text);
+    let p = plain(text);
+    Some(match p.as_str() {
+        // vícejazyčný přepis slyší krátká slova i jako jiný slovanský jazyk
+        "stop" | "стоп" | "stoj" | "zastav" | "zastaw" | "zastav se" | "zastaw se" | "ticho"
+        | "tijo" | "tiho" | "dost" | "prestan" | "przestan" | "staci" | "to staci"
+        | "dost to staci" | "stacilo" | "zmlkni" | "pockej" | "esto" | "estol" => Command::Stop,
+        "ano" | "jo" | "ano povol" | "povol" | "povol to" | "povoluji" | "ano povoluji"
+        | "povoluju" | "ano povoluju" | "povoluje" | "souhlasim" | "ano souhlasim"
+        | "ano muzes" | "ano udelej to" => Command::Yes,
+        "ne" | "neh" | "nee" | "zamitam" | "ne zamitam" | "nepovoluji" | "ne nepovoluji"
+        | "nepovoluju" | "ne nepovoluju" | "nepovoluj" | "ne nepovoluj" | "zamitni"
+        | "zamitnout" | "nesouhlasim" | "ne nesouhlasim" | "ne dekuji" => Command::No,
+        "novy chat" | "nova relace" | "novy rozhovor" | "zacni novy chat" | "otevri novy chat" => {
+            Command::NewChat
+        }
+        "precti posledni odpoved"
+        | "precti odpoved"
+        | "precti to"
+        | "zopakuj to"
+        | "rekni to znovu"
+        | "zopakuj odpoved" => Command::ReadLast,
+        "konec poslechu" | "prestan poslouchat" | "vypni mikrofon" | "jdi spat"
+        | "neposlouchej" => Command::Sleep,
+        "otevri pamet" | "ukaz pamet" => Command::Open { view: "memory" },
+        "otevri rutiny" | "ukaz rutiny" => Command::Open { view: "routines" },
+        "otevri monitoring" | "ukaz monitoring" => Command::Open { view: "monitor" },
+        "otevri chat" | "zpet na chat" | "zpet do chatu" => Command::Open { view: "chat" },
+        "zapni planovani" | "rezim planovani" | "prepni na planovani" => {
+            Command::Mode { mode: "plan" }
+        }
+        "ptej se" | "ptej se na zmeny" | "zacni se ptat" => Command::Mode { mode: "ask" },
+        _ => {
+            let name = p
+                .strip_prefix("prepni na ")
+                .or_else(|| p.strip_prefix("prepni se na "))?;
+            let name = name.strip_prefix("personu ").unwrap_or(name);
+            if name.split(' ').count() > 2 {
+                return None;
+            }
+            Command::Persona {
+                name: name.to_string(),
+            }
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feed(text: &str, step: usize) -> Vec<String> {
+        let mut s = Sentences::default();
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = vec![];
+        for c in chars.chunks(step) {
+            out.extend(s.push(&c.iter().collect::<String>()));
+        }
+        out.extend(s.finish());
+        out
+    }
+
+    #[test]
+    fn sentences_do_not_depend_on_chunking() {
+        let t = "Hotovo, test prošel. Verze 3.5 běží od 12. 5. 2026, např. na portu 7700. Ano. To je vše!\n\n- první bod\n- druhý **bod**\n";
+        let whole = feed(t, 1000);
+        assert_eq!(
+            whole,
+            [
+                "Hotovo, test prošel.",
+                "Verze 3.5 běží od 12. 5. 2026, např. na portu 7700.",
+                "Ano. To je vše!",
+                "první bod",
+                "druhý bod"
+            ]
+        );
+        for step in [1, 2, 3, 7] {
+            assert_eq!(feed(t, step), whole, "po {step} znacích");
+        }
+    }
+
+    #[test]
+    fn first_sentence_comes_out_before_the_end() {
+        let mut s = Sentences::default();
+        assert!(
+            s.push("Opravil jsem chybu ve sčítání.").is_empty(),
+            "může přijít cokoli"
+        );
+        assert_eq!(s.push(" Testy"), ["Opravil jsem chybu ve sčítání."]);
+        let long = "Tohle je velmi dlouhé souvětí, které pokračuje dál a dál bez tečky, protože model rád píše, ".repeat(3);
+        let mut s = Sentences::default();
+        assert!(
+            !s.push(&long).is_empty(),
+            "dlouhé souvětí se rozdělí na čárce"
+        );
+    }
+
+    #[test]
+    fn code_and_tables_are_not_read() {
+        let t = "Spusť tohle v konzoli:\n```bash\ncargo test --workspace\n```\nPak je hotovo.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+        for step in [1, 5, 1000] {
+            assert_eq!(
+                feed(t, step),
+                [
+                    "Spusť tohle v konzoli:",
+                    "Ukázka kódu je v chatu.",
+                    "Pak je hotovo.",
+                    "A, B",
+                    "1, 2"
+                ],
+                "{step}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_to_speech() {
+        assert_eq!(
+            spoken("## **Výsledek**: [dokumentace](https://example.com/a) 🎉"),
+            "Výsledek: dokumentace"
+        );
+        assert_eq!(
+            spoken("Viz https://example.com/x (nové)."),
+            "Viz odkaz v chatu, nové."
+        );
+        assert_eq!(
+            spoken("`golem_store` má 85 % a 47 °C"),
+            "golem store má 85 procent a 47 stupňů"
+        );
+        assert_eq!(
+            spoken("Vím z paměti [m:348279], že máš kočku."),
+            "Vím z paměti, že máš kočku."
+        );
+        assert_eq!(spoken("---"), "");
+    }
+
+    #[test]
+    fn commands_only_from_whole_sentence() {
+        assert_eq!(command("Stop."), Some(Command::Stop));
+        assert_eq!(command("Goleme, nový chat!"), Some(Command::NewChat));
+        assert_eq!(command("Ano, povoluji."), Some(Command::Yes));
+        assert_eq!(
+            command("Přepni na kodéra"),
+            Some(Command::Persona {
+                name: "kodera".into()
+            })
+        );
+        assert_eq!(command("Zastaw se."), Some(Command::Stop));
+        assert_eq!(command("Ne, nepovoluji."), Some(Command::No));
+        // „ah no“ je česky ano, anglicky ne → nic se nepovolí
+        assert_eq!(command("Ah no."), None);
+        assert_eq!(command("Ano, ale nejdřív spusť testy"), None);
+        assert_eq!(command("Stop tomu, co dělá ten skript"), None);
+        assert_eq!(
+            command("Otevři paměť"),
+            Some(Command::Open { view: "memory" })
+        );
+    }
+
+    #[test]
+    fn wake_word() {
+        assert_eq!(addressed("Goleme, spusť testy."), Some("spusť testy."));
+        assert_eq!(addressed("Hej Golem! Jak se máš?"), Some("Jak se máš?"));
+        assert_eq!(addressed("Golem"), Some(""));
+        assert_eq!(addressed("Včera jsem četl o golemovi"), None);
+    }
+}

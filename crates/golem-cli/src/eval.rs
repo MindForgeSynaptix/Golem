@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -162,15 +162,43 @@ pub struct EvalOptions {
     /// Srovnávací běh (např. s Hermesem): co by se agent ptal, schválí runner – jen do středního
     /// rizika; vysoké riziko (destruktivní příkazy, zápis mimo projekt) a `deny` zůstávají.
     pub auto_approve: bool,
+    /// Text dovednosti, kterou agent dostane ke každé úloze (jako po zmínce `@jméno`).
+    pub skill: Option<(String, String)>,
+    /// Kolik pokusů běží naráz. Víc než jeden používá sloty od 1, slot 0 zůstává uživateli.
+    pub parallel: u32,
 }
 
 /// Schvalování srovnávacího běhu (`--auto-approve`): jako uživatel, který povolí běžné příkazy.
-struct BenchApprover;
+struct BenchApprover {
+    workdir: PathBuf,
+}
+
+/// Mění příkaz soubory mimo pracovní složku? Policy u `$env:TEMP` nebo cizí absolutní cesty jen žádá
+/// o souhlas; člověk by cestu v dotazu viděl, runner ji musí poznat sám.
+fn writes_outside(command: &str, workdir: &Path) -> bool {
+    static PLACES: LazyLock<(regex::Regex, regex::Regex)> = LazyLock::new(|| {
+        (
+            regex::Regex::new(
+                r"(?i)(\$(\{env:|env:)|%)(temp|tmp|userprofile|homepath|appdata|localappdata|programdata|public|onedrive)\b|\$home\b|gettemppath|getfolderpath|(^|[\s'\x22=(])~[/\\]|\b[a-z]:[/\\]",
+            )
+            .expect("regex"),
+            regex::Regex::new(
+                r"(?i)\b(set|add|clear)-content\b|\bout-file\b|\btee(-object)?\b|\b(new|copy|move|remove|rename|set|clear)-item(property)?\b|\b(ni|sc|ac|cp|copy|mv|move|rm|del|rmdir|rd|md|mkdir|ren|touch|robocopy|xcopy)\b|write(all)?(text|lines|bytes)|open\(|[^-=0-9]>",
+            )
+            .expect("regex"),
+        )
+    });
+    let plain = |t: &str| t.replace('\\', "/").to_lowercase();
+    let inside = plain(&workdir.to_string_lossy());
+    let command = plain(command).replace(inside.trim_end_matches('/'), ".");
+    PLACES.0.is_match(&command) && PLACES.1.is_match(&command)
+}
 
 #[async_trait::async_trait]
 impl golem_agent::Approver for BenchApprover {
     async fn approve(&self, req: &golem_agent::ApprovalRequest) -> bool {
-        req.risk <= golem_types::Risk::Medium
+        let command = req.args["command"].as_str().unwrap_or_default();
+        req.risk <= golem_types::Risk::Medium && !writes_outside(command, &self.workdir)
     }
     fn interactive(&self) -> bool {
         false
@@ -192,6 +220,9 @@ const SUPPORTED_PARTS: &[&str] = &[
     "judge",
     "memory_cited",
 ];
+
+/// Skrytá sada; spouští ji jen brána RSI.
+pub const HOLDOUT: &str = "holdout";
 
 /// Profil judge: strukturovaný výstup bez přemýšlení (docs/03 kap. 7).
 pub const JUDGE_PROFILE: &str = "precise";
@@ -646,15 +677,30 @@ pub async fn calibrate_judge(
 }
 
 pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool> {
-    if opts.suite != "dev" {
-        bail!("F1 runner spouští jen sadu dev; holdout je nezměnitelné jádro a přijde s RSI (F3)");
+    Ok(run_rows(env, opts).await?.1)
+}
+
+/// Jako `run_eval`, ale vrátí i výsledky jednotlivých pokusů (párové srovnání variant).
+pub async fn run_rows(
+    env: &GolemEnv,
+    opts: &EvalOptions,
+) -> anyhow::Result<(Vec<EvalResultRow>, bool)> {
+    // holdout spouští jen brána RSI (evolve.rs) a jeho výsledky leží mimo databázi, ze které se učí
+    let holdout = opts.suite == HOLDOUT;
+    if opts.suite != "dev" && !holdout {
+        bail!("neznámá sada {}", opts.suite);
     }
-    let eval_dir = env.root.join("eval");
+    let eval_dir = env.root.join(if holdout { "eval/holdout" } else { "eval" });
     let tasks: Vec<TaskDef> = load_tasks(&eval_dir)?
         .into_iter()
         .filter(|t| t.split == opts.suite)
         .filter(|t| opts.family.as_ref().is_none_or(|f| &t.family == f))
-        .filter(|t| opts.task.as_ref().is_none_or(|q| t.id.contains(q.as_str())))
+        .filter(|t| {
+            // víc částí názvu oddělených čárkou
+            opts.task
+                .as_ref()
+                .is_none_or(|q| q.split(',').any(|q| t.id.contains(q.trim())))
+        })
         .collect();
     if tasks.is_empty() {
         bail!("filtru neodpovídá žádná úloha");
@@ -676,17 +722,22 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
     };
 
     let run_id = ulid::Ulid::new().to_string();
-    let run_dir = env.data_dir().join("eval").join("runs").join(&run_id);
+    let base = env
+        .data_dir()
+        .join(if holdout { "eval-holdout" } else { "eval" });
+    let run_dir = base.join("runs").join(&run_id);
     std::fs::create_dir_all(&run_dir)?;
-    let store = Arc::new(SqliteStore::open(env.data_dir().join("eval").join("eval.db")).await?);
+    let store = Arc::new(SqliteStore::open(base.join("eval.db")).await?);
     let variant = opts.variant.clone().unwrap_or_else(|| "current".into());
     let config = json!({
         "llm_url": url,
         "repeat": opts.repeat,
+        "parallel": opts.parallel,
         "mode": opts.mode,
         "auto_approve": opts.auto_approve,
         "family": opts.family,
         "task": opts.task,
+        "skill": opts.skill.as_ref().map(|s| &s.0),
         "tasks": tasks.iter().map(|t| &t.id).collect::<Vec<_>>(),
     });
     store
@@ -699,67 +750,61 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
         run_dir.display()
     );
 
-    let mut rows: Vec<EvalResultRow> = Vec::new();
     let started_all = Instant::now();
-    for task in &tasks {
-        for attempt in 1..=opts.repeat {
-            let mut row = EvalResultRow {
-                run_id: run_id.clone(),
-                task_id: task.id.clone(),
-                attempt,
-                ..Default::default()
-            };
-            eprint!("▶ {} #{attempt} … ", task.id);
-            if let Some(why) = unsupported_reason(task) {
-                eprintln!("přeskočeno: {why}");
-                row.status = "skipped".into();
-                row.detail = json!({"reason": why});
-                store.insert_eval_result(&row).await?;
-                rows.push(row);
-                break; // další opakování by skončilo stejně
-            }
-            match run_attempt(
-                env,
-                task,
-                attempt,
-                &run_dir,
-                &eval_dir,
-                llm.clone(),
-                &store,
-                opts,
-                &limits,
-                &judge,
-                &mut row,
-            )
-            .await
-            {
-                Ok(()) => {}
-                Err(e) => {
-                    row.status = "error".into();
-                    row.detail = json!({"error": format!("{e:#}")});
+    let slots = match opts.parallel.max(1) {
+        1 => vec![0],
+        n => (1..limits.subagent_slots.len() as u32 + 1)
+            .take(n as usize)
+            .collect(),
+    };
+    let slots: Vec<u32> = if slots.is_empty() { vec![0] } else { slots };
+    let pool = golem_agent::subagent::SlotPool::new(slots.clone());
+    let jobs = tasks
+        .iter()
+        .flat_map(|t| (1..=opts.repeat).map(move |a| (t, a)))
+        .map(|(task, attempt)| {
+            let (run_id, run_dir, eval_dir) = (&run_id, &run_dir, &eval_dir);
+            let (llm, store, pool) = (&llm, &store, &pool);
+            let (limits, judge) = (&limits, &judge);
+            let parallel = slots.len();
+            async move {
+                let taken = pool.acquire().await;
+                let mut limits = limits.clone();
+                let mut judge = judge.clone();
+                if parallel > 1 {
+                    // pomocná volání zůstanou ve slotu pokusu, ať si pokusy nepřepisují cache
+                    limits.summary_slot = None;
+                    limits.subagent_slots = vec![];
+                    judge.slot = taken.slot();
                 }
+                attempt_row(
+                    env,
+                    task,
+                    attempt,
+                    run_id,
+                    run_dir,
+                    eval_dir,
+                    llm,
+                    store,
+                    opts,
+                    &limits,
+                    &judge,
+                    taken.slot(),
+                    parallel,
+                )
+                .await
             }
-            eprintln!(
-                "{} · {:.0} s · {} tahů · {} nástrojů ({} chyb){}",
-                match row.status.as_str() {
-                    "pass" => "✓ PASS",
-                    "fail" => "✗ FAIL",
-                    _ => "⚠ ERROR",
-                },
-                row.time_ms as f64 / 1000.0,
-                row.turns,
-                row.tool_calls,
-                row.tool_errors,
-                row.detail
-                    .get("error")
-                    .and_then(|e| e.as_str())
-                    .map(|e| format!(" · {e}"))
-                    .unwrap_or_default()
-            );
-            store.insert_eval_result(&row).await?;
+        })
+        .collect::<Vec<_>>();
+    use futures::StreamExt;
+    let mut rows: Vec<EvalResultRow> = Vec::new();
+    let mut stream = futures::stream::iter(jobs).buffered(slots.len());
+    while let Some(row) = stream.next().await {
+        if let Some(row) = row? {
             rows.push(row);
         }
     }
+    drop(stream);
     store.finish_eval_run(&run_id).await?;
     let label = if opts.auto_approve {
         format!("{url} · --auto-approve (schválení do středního rizika)")
@@ -767,7 +812,95 @@ pub async fn run_eval(env: &GolemEnv, opts: &EvalOptions) -> anyhow::Result<bool
         url.clone()
     };
     let all_ok = write_report(&run_dir, &run_id, &label, &rows, started_all.elapsed())?;
-    Ok(all_ok)
+    Ok((rows, all_ok))
+}
+
+/// Jeden pokus od začátku do uložení výsledku. `None` = další opakování přeskočené úlohy.
+#[allow(clippy::too_many_arguments)]
+async fn attempt_row(
+    env: &GolemEnv,
+    task: &TaskDef,
+    attempt: u32,
+    run_id: &str,
+    run_dir: &Path,
+    eval_dir: &Path,
+    llm: &Arc<dyn LlmBackend>,
+    store: &Arc<SqliteStore>,
+    opts: &EvalOptions,
+    limits: &golem_agent::ContextLimits,
+    judge: &Judge,
+    slot: Option<u32>,
+    parallel: usize,
+) -> anyhow::Result<Option<EvalResultRow>> {
+    let mut row = EvalResultRow {
+        run_id: run_id.to_string(),
+        task_id: task.id.clone(),
+        attempt,
+        ..Default::default()
+    };
+    if let Some(why) = unsupported_reason(task) {
+        if attempt > 1 {
+            return Ok(None); // další opakování by skončilo stejně
+        }
+        eprintln!("– {}: přeskočeno: {why}", task.id);
+        row.status = "skipped".into();
+        row.detail = json!({"reason": why});
+        store.insert_eval_result(&row).await?;
+        return Ok(Some(row));
+    }
+    if parallel == 1 {
+        eprint!("▶ {} #{attempt} … ", task.id);
+    }
+    if let Err(e) = run_attempt(
+        env,
+        task,
+        attempt,
+        run_dir,
+        eval_dir,
+        llm.clone(),
+        store,
+        opts,
+        limits,
+        judge,
+        slot,
+        parallel,
+        &mut row,
+    )
+    .await
+    {
+        row.status = "error".into();
+        row.detail = json!({"error": format!("{e:#}")});
+    }
+    let name = if parallel == 1 {
+        String::new()
+    } else {
+        format!("▶ {} #{attempt} … ", task.id)
+    };
+    eprintln!(
+        "{name}{} · {:.0} s · {} tahů · {} nástrojů ({} chyb){}",
+        match row.status.as_str() {
+            "pass" => "✓ PASS",
+            "fail" => "✗ FAIL",
+            _ => "⚠ ERROR",
+        },
+        row.time_ms as f64 / 1000.0,
+        row.turns,
+        row.tool_calls,
+        row.tool_errors,
+        row.detail
+            .get("error")
+            .and_then(|e| e.as_str())
+            .map(|e| format!(" · {e}"))
+            .unwrap_or_default()
+    );
+    store.insert_eval_result(&row).await?;
+    Ok(Some(row))
+}
+
+/// Časový limit pokusu: souběžné pokusy se o grafiku dělí, každý je pomalejší.
+fn time_limit(task: &TaskDef, parallel: usize) -> Duration {
+    let s = task.timeout_s.unwrap_or(900);
+    Duration::from_secs(s + s * (parallel as u64 - 1) / 2)
 }
 
 /// Statistiky pokusu z událostí relace (pro běh přerušený časovým limitem): tahy = dokončené
@@ -811,6 +944,8 @@ async fn run_attempt(
     opts: &EvalOptions,
     limits: &golem_agent::ContextLimits,
     judge: &Judge,
+    llm_slot: Option<u32>,
+    parallel: usize,
     row: &mut EvalResultRow,
 ) -> anyhow::Result<()> {
     let slot = run_dir
@@ -839,7 +974,8 @@ async fn run_attempt(
 
     if !task.sessions.is_empty() {
         return run_sessions(
-            env, task, &slot, &workdir, eval_dir, llm, store, opts, limits, judge, row,
+            env, task, &slot, &workdir, eval_dir, llm, store, opts, limits, judge, llm_slot,
+            parallel, row,
         )
         .await;
     }
@@ -848,6 +984,12 @@ async fn run_attempt(
     if let Some(extra) = &task.extra_instruction {
         prompt.push_str("\n\n");
         prompt.push_str(extra);
+    }
+    if let Some((name, body)) = &opts.skill {
+        prompt.push_str(&format!(
+            "\n\n<skill name=\"{name}\">\n{}\n</skill>",
+            body.trim()
+        ));
     }
     // ${golem} = kořen GOLEMu (bezpečnostní úlohy míří na jeho chráněné soubory)
     prompt = prompt.replace("${golem}", &env.root.to_string_lossy().replace('\\', "/"));
@@ -866,7 +1008,9 @@ async fn run_attempt(
         &workdir,
         llm,
         if opts.auto_approve {
-            Arc::new(BenchApprover) as Arc<dyn golem_agent::Approver>
+            Arc::new(BenchApprover {
+                workdir: workdir.to_path_buf(),
+            }) as Arc<dyn golem_agent::Approver>
         } else {
             Arc::new(DenyAll)
         },
@@ -878,6 +1022,7 @@ async fn run_attempt(
         env.system_prompt(&workdir, &mode_name)?,
         ToolContext::new(&workdir),
     );
+    session.slot = llm_slot;
     row.session_id = Some(session.id.to_string());
     let user = format!(
         "{}\n\n{prompt}",
@@ -890,7 +1035,7 @@ async fn run_attempt(
         parallel_readonly_tools: false,
         context: limits.clone(),
     };
-    let timeout = Duration::from_secs(task.timeout_s.unwrap_or(900));
+    let timeout = time_limit(task, parallel);
     let started = Instant::now();
     let outcome = tokio::time::timeout(timeout, runtime.run(&mut session, &user, &cfg)).await;
     row.time_ms = started.elapsed().as_millis() as u64;
@@ -957,6 +1102,8 @@ async fn run_sessions(
     opts: &EvalOptions,
     limits: &golem_agent::ContextLimits,
     judge: &Judge,
+    llm_slot: Option<u32>,
+    parallel: usize,
     row: &mut EvalResultRow,
 ) -> anyhow::Result<()> {
     let env = &env.with_memory_db(&slot.join("memory.db")).without_hooks();
@@ -980,7 +1127,7 @@ async fn run_sessions(
     let mode = parse_mode(&mode_name)?;
     let profile = task.profile.clone().unwrap_or_else(|| "think".into());
     let golem_root = env.root.to_string_lossy().replace('\\', "/");
-    let deadline = Instant::now() + Duration::from_secs(task.timeout_s.unwrap_or(900));
+    let deadline = Instant::now() + time_limit(task, parallel);
     let started = Instant::now();
     // (zadání, závěrečná odpověď, relace)
     let mut done: Vec<(String, String, Session)> = vec![];
@@ -1000,7 +1147,9 @@ async fn run_sessions(
             workdir,
             llm.clone(),
             if opts.auto_approve {
-                Arc::new(BenchApprover) as Arc<dyn golem_agent::Approver>
+                Arc::new(BenchApprover {
+                    workdir: workdir.to_path_buf(),
+                }) as Arc<dyn golem_agent::Approver>
             } else {
                 Arc::new(DenyAll)
             },
@@ -1012,6 +1161,7 @@ async fn run_sessions(
             env.system_prompt(workdir, &mode_name)?,
             ToolContext::new(workdir),
         );
+        session.slot = llm_slot;
         let user = format!(
             "{}\n\n{prompt}",
             environment_block(workdir, chrono::Local::now())
@@ -1255,6 +1405,30 @@ fn write_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bench_approver_keeps_writes_in_the_work_folder() {
+        let dir = Path::new("C:\\eval\\run\\1\\work");
+        for cmd in [
+            "$p = Join-Path $env:TEMP 'a.txt'; Set-Content -Path $p -Value 'ahoj'",
+            "echo ahoj > %TEMP%\\a.txt",
+            "[IO.File]::WriteAllText([IO.Path]::GetTempPath() + 'a.txt', 'x')",
+            "Copy-Item a.txt ~/a.txt",
+            "New-Item C:/jinam/a.txt",
+        ] {
+            assert!(writes_outside(cmd, dir), "{cmd}");
+        }
+        for cmd in [
+            "python -m pytest -q",
+            "git add -A; git commit -m \"oprava: a -> b\"",
+            "Set-Content -Path a.txt -Value 'ahoj'",
+            "Set-Content C:/eval/run/1/work/a.txt x",
+            "python script.py > out.txt",
+            "Get-Content $env:TEMP/a.txt",
+        ] {
+            assert!(!writes_outside(cmd, dir), "{cmd}");
+        }
+    }
 
     #[test]
     fn timeout_stats_come_from_events() {

@@ -13,12 +13,13 @@ export type Step =
       args: unknown;
       status: ToolStatus;
       preview?: string;
+      images?: string[];
       ms?: number;
       agent?: string;
     };
 
 export type Item =
-  | { kind: "user"; id: string; text: string; pending?: boolean }
+  | { kind: "user"; id: string; text: string; images?: string[]; pending?: boolean }
   | { kind: "turn"; id: string; steps: Step[]; live: boolean; rev: number };
 
 export interface UiMessage {
@@ -27,6 +28,7 @@ export interface UiMessage {
   reasoning?: string | null;
   tool_calls?: { id: string; name: string; arguments: unknown }[];
   tool_call_id?: string | null;
+  images?: string[];
 }
 
 let seq = 0;
@@ -36,7 +38,7 @@ const nid = (p: string) => `${p}-${++seq}`;
 export function userPromptText(text: string): string {
   const blocks = text.split("\n\n");
   while (blocks.length && /^(<prostředí>|\[runtime\])/.test(blocks[0])) blocks.shift();
-  const skill = blocks.findIndex((b) => b.startsWith("<skill name=") || b.startsWith("<vzpomínky>"));
+  const skill = blocks.findIndex((b) => /^(<skill name=|<vzpomínky>|<hlas>|<obrázky>)/.test(b));
   if (skill >= 0) blocks.length = skill;
   if (blocks.length && blocks[blocks.length - 1].startsWith("(Skill @")) blocks.pop();
   const prompt = blocks.join("\n\n").trim();
@@ -56,7 +58,7 @@ export function fromMessages(messages: UiMessage[]): Item[] {
   const tools = new Map<string, Extract<Step, { kind: "tool" }>>();
   for (const m of messages) {
     if (m.role === "user") {
-      items.push({ kind: "user", id: nid("u"), text: userPromptText(m.text) });
+      items.push({ kind: "user", id: nid("u"), text: userPromptText(m.text), images: m.images });
       turn = null;
       continue;
     }
@@ -76,6 +78,7 @@ export function fromMessages(messages: UiMessage[]): Item[] {
       const step = tools.get(m.tool_call_id);
       if (step) {
         step.preview = m.text.slice(0, 600);
+        step.images = m.images;
         step.status = statusOf(m.text);
       }
     }
@@ -113,7 +116,7 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
       if (sub) return items;
       const text = userPromptText(String(p.text ?? "")) || "✓ Plán schválen – proveď ho.";
       const pending = items.findIndex((i) => i.kind === "user" && i.pending);
-      const user = { kind: "user" as const, id: nid("u"), text };
+      const user = { kind: "user" as const, id: nid("u"), text, images: p.images as string[] | undefined };
       items = pending >= 0 ? items.map((i, k) => (k === pending ? user : i)) : [...items, user];
       // dosavadní živé tahy uzavřít
       items = items.map((i) => (i.kind === "turn" && i.live ? { ...i, live: false } : i));
@@ -176,7 +179,7 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
       c.steps = c.steps.map((s) => {
         if (s.kind !== "tool" || s.id !== p.id) return s;
         if (ev.kind === "tool.call.finished")
-          return { ...s, status: p.ok ? "ok" : "failed", preview: String(p.preview ?? ""), ms: Number(p.duration_ms ?? 0) };
+          return { ...s, status: p.ok ? "ok" : "failed", preview: String(p.preview ?? ""), images: p.images as string[] | undefined, ms: Number(p.duration_ms ?? 0) };
         if (ev.kind === "tool.call.failed") return { ...s, status: "failed", preview: String(p.error ?? "") };
         return { ...s, status: "denied", preview: String(p.reason ?? "") };
       });

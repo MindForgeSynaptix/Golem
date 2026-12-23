@@ -829,6 +829,7 @@ mod tests {
                 args: json!({"command": "cargo test"}),
                 reason: "shell".into(),
                 risk: golem_types::Risk::Medium,
+                scope: String::new(),
             },
             reply: None,
         });

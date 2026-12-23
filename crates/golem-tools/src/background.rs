@@ -148,6 +148,20 @@ impl BackgroundTasks {
             .unwrap_or_default()
     }
 
+    /// Vše, co běží, napříč relacemi: (relace, id, popis).
+    pub fn all_pending(&self) -> Vec<(String, String, String)> {
+        let Ok(s) = self.state.lock() else {
+            return vec![];
+        };
+        s.iter()
+            .flat_map(|(p, st)| {
+                st.pending
+                    .iter()
+                    .map(move |(i, l, _)| (p.clone(), i.clone(), l.clone()))
+            })
+            .collect()
+    }
+
     fn ready(&self, parent: &str) -> bool {
         self.state
             .lock()

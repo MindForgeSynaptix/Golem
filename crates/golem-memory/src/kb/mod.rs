@@ -16,7 +16,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use chrono::Utc;
-use golem_llm::{EmbedKind, Embedder};
+use golem_llm::{EmbedKind, Embedder, LlmError, Reranker};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
@@ -42,6 +42,8 @@ pub struct KbConfig {
     pub token_budget: usize,
     /// Nejvýš tolik úseků z jednoho dokumentu ve výsledcích.
     pub per_doc: usize,
+    /// Kolik nejlepších kandidátů přeřadí reranker (když běží); 0 = nikdy.
+    pub rerank_candidates: usize,
 }
 
 impl Default for KbConfig {
@@ -51,6 +53,7 @@ impl Default for KbConfig {
             search_k: 5,
             token_budget: 2500,
             per_doc: 3,
+            rerank_candidates: 20,
         }
     }
 }
@@ -124,7 +127,9 @@ pub struct KbHit {
     pub start_line: i64,
     pub end_line: i64,
     pub score: f64,
-    /// Odkud kandidát přišel: `vec`, `bm25`.
+    /// Skóre rerankeru (jen u kandidátů, které četl).
+    pub rerank: Option<f32>,
+    /// Odkud kandidát přišel: `vec`, `bm25`, `exact`.
     pub via: Vec<&'static str>,
 }
 
@@ -150,6 +155,10 @@ pub struct KbSearch {
     pub hits: Vec<KbHit>,
     pub candidates: usize,
     pub embed_ms: f64,
+    /// 0 = reranker neběžel (vypnutý, nedostupný nebo nestihl limit).
+    pub rerank_ms: f64,
+    /// Proč reranker neodpověděl.
+    pub rerank_error: Option<String>,
     pub total_ms: f64,
 }
 
@@ -163,6 +172,7 @@ impl KbSearch {
 pub struct KnowledgeBase {
     pool: SqlitePool,
     embedder: Option<Arc<dyn Embedder>>,
+    reranker: Option<Arc<dyn Reranker>>,
     index: RwLock<VectorIndex>,
     cfg: KbConfig,
 }
@@ -172,11 +182,34 @@ fn now() -> String {
 }
 
 fn embed_text(title: &str, c: &Chunk) -> String {
-    if c.context.is_empty() {
-        format!("{title}\n{}", c.content)
+    passage_text(title, &c.context, &c.content)
+}
+
+/// Úsek s názvem a nadpisem, jak ho čte embedding i reranker.
+fn passage_text(title: &str, context: &str, content: &str) -> String {
+    if context.is_empty() {
+        format!("{title}\n{content}")
     } else {
-        format!("{title} › {}\n{}", c.context, c.content)
+        format!("{title} › {context}\n{content}")
     }
+}
+
+/// Názvy a čísla z dotazu jako přesné fráze FTS5 (`verify_on_stop` → „verify on stop“ za sebou).
+fn exact_query(text: &str) -> Option<String> {
+    let mut out: Vec<String> = vec![];
+    for w in text.split_whitespace() {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        let joined = w.contains(['_', '-', '.', '/', ':']);
+        let number = w.contains(|c: char| c.is_ascii_digit());
+        if w.chars().count() < 3 || !(joined || number) {
+            continue;
+        }
+        let phrase = format!("\"{}\"", w.replace('"', " "));
+        if !out.contains(&phrase) {
+            out.push(phrase);
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" OR "))
 }
 
 /// Seznam scope jako JSON pro `json_each` (prázdný = všechny).
@@ -208,9 +241,16 @@ impl KnowledgeBase {
         Ok(Self {
             pool,
             embedder,
+            reranker: None,
             index: RwLock::new(index),
             cfg,
         })
+    }
+
+    /// Přesnější řazení výsledků; bez něj (nebo při jeho výpadku) platí pořadí RRF.
+    pub fn with_reranker(mut self, reranker: Option<Arc<dyn Reranker>>) -> Self {
+        self.reranker = reranker;
+        self
     }
 
     pub fn config(&self) -> &KbConfig {
@@ -525,6 +565,7 @@ impl KnowledgeBase {
                     start_line: r.get(7),
                     end_line: r.get(8),
                     score: 0.0,
+                    rerank: None,
                     via: vec![],
                 }
             })
@@ -558,24 +599,15 @@ impl KnowledgeBase {
                 }
             }
         }
-        // fulltext
-        if let Some(q) = fts_query(query) {
-            let ids: Vec<String> = sqlx::query_scalar(
-                "SELECT c.id FROM kb_fts JOIN kb_chunks c ON c.rid = kb_fts.rowid
-                 JOIN kb_documents d ON d.id = c.doc_id
-                 WHERE kb_fts MATCH ? AND d.status = 'active'
-                   AND (? = '[]' OR d.scope IN (SELECT value FROM json_each(?)))
-                 ORDER BY bm25(kb_fts, 1.0, 0.6) LIMIT 60",
-            )
-            .bind(&q)
-            .bind(scope_json(scopes))
-            .bind(scope_json(scopes))
-            .fetch_all(&self.pool)
-            .await?;
-            for (rank, id) in ids.into_iter().enumerate() {
+        // fulltext; přesné názvy (`verify_on_stop`, `7702`, `--fit`) zvlášť, ve slovech dotazu
+        // by z nich zbyl jen začátek
+        let queries = [("bm25", fts_query(query)), ("exact", exact_query(query))];
+        for (via, q) in queries {
+            let Some(q) = q else { continue };
+            for (rank, id) in self.fulltext(&q, scopes).await?.into_iter().enumerate() {
                 let s = score.entry(id).or_insert((0.0, vec![]));
                 s.0 += 1.0 / (RRF_K + rank as f64 + 1.0);
-                s.1.push("bm25");
+                s.1.push(via);
             }
         }
         out.candidates = score.len();
@@ -588,6 +620,10 @@ impl KnowledgeBase {
             }
         }
         hits.sort_by(|a, b| b.score.total_cmp(&a.score));
+        match self.rerank(query, &mut hits).await {
+            Ok(ms) => out.rerank_ms = ms,
+            Err(e) => out.rerank_error = Some(e.to_string()),
+        }
         let k = if k == 0 { self.cfg.search_k } else { k };
         let mut per_doc: HashMap<String, usize> = HashMap::new();
         let mut used = 0;
@@ -609,6 +645,49 @@ impl KnowledgeBase {
         }
         out.total_ms = t0.elapsed().as_secs_f64() * 1000.0;
         Ok(out)
+    }
+
+    /// Id úseků podle BM25 (nejvýš 60).
+    async fn fulltext(&self, q: &str, scopes: &[String]) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT c.id FROM kb_fts JOIN kb_chunks c ON c.rid = kb_fts.rowid
+             JOIN kb_documents d ON d.id = c.doc_id
+             WHERE kb_fts MATCH ? AND d.status = 'active'
+               AND (? = '[]' OR d.scope IN (SELECT value FROM json_each(?)))
+             ORDER BY bm25(kb_fts, 1.0, 0.6) LIMIT 60",
+        )
+        .bind(q)
+        .bind(scope_json(scopes))
+        .bind(scope_json(scopes))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Přeřadí nejlepší kandidáty podle rerankeru; ostatní zůstanou za nimi. Vrací čas (ms);
+    /// 0 = reranker není nebo nemá co řadit. Při chybě se pořadí nezmění.
+    async fn rerank(&self, query: &str, hits: &mut [KbHit]) -> std::result::Result<f64, LlmError> {
+        let n = self.cfg.rerank_candidates.min(hits.len());
+        let Some(r) = self.reranker.as_ref().filter(|_| n > 1) else {
+            return Ok(0.0);
+        };
+        let t = Instant::now();
+        let docs: Vec<String> = hits[..n]
+            .iter()
+            .map(|h| passage_text(&h.title, &h.context, &h.content))
+            .collect();
+        let scores = r.rerank(query, &docs).await?;
+        if scores.len() != n {
+            return Err(LlmError::Protocol(format!(
+                "reranker vrátil {} skóre místo {n}",
+                scores.len()
+            )));
+        }
+        for (h, s) in hits.iter_mut().zip(scores) {
+            h.rerank = Some(s);
+        }
+        let key = |h: &KbHit| h.rerank.unwrap_or(f32::MIN);
+        hits[..n].sort_by(|a, b| key(b).total_cmp(&key(a)));
+        Ok(t.elapsed().as_secs_f64() * 1000.0)
     }
 
     /// Úsek podle id (plného nebo krátkého) a jeho sousedé v dokumentu (± `around`); jen
@@ -694,5 +773,21 @@ impl KnowledgeBase {
             "missing_vectors": self.missing_vectors().await?,
             "scope": by,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_names_become_phrases() {
+        assert_eq!(
+            exact_query("Co dělá verify_on_stop na portu 7702?").unwrap(),
+            "\"verify_on_stop\" OR \"7702\""
+        );
+        assert_eq!(exact_query("(--fit-target)").unwrap(), "\"fit-target\"");
+        assert_eq!(exact_query("Jak zálohovat data?"), None);
+        assert!(!exact_query("a\"b_c").unwrap().contains("a\"b"));
     }
 }

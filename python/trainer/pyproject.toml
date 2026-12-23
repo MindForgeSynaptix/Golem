@@ -2,27 +2,23 @@
 name = "golem-trainer"
 version = "0.1.0"
 license = "Apache-2.0"
-description = "Trenažér GOLEMu – MCP server pro trénink (Unsloth/TRL/PEFT), docs/09"
+description = "Trenažér GOLEMu – trénink malých modelů (Transformers, PEFT, TRL), docs/09"
 requires-python = ">=3.12,<3.14"
-dependencies = ["mcp>=1.0"]
+dependencies = []
 
 [project.optional-dependencies]
+# Unsloth tu není: vyžaduje torchao a to nemá pro PyTorch cu130 balíček pro Windows (23. 12. 2026, ADR-019).
 ml = [
-  "torch",
-  "unsloth",
+  "torch>=2.14",
   "transformers>=5.18",
-  "trl",
-  "peft",
+  "trl>=1.20",
+  "peft>=0.22",
   "datasets",
-  "bitsandbytes",
+  "bitsandbytes>=0.51",
   "accelerate",
-  "optuna",
-  "gguf>=0.17",
-  "datasketch",
+  "gguf>=0.19",
+  "sentencepiece",
 ]
-
-[project.scripts]
-golem-trainer-mcp = "golem_trainer.server:main"
 
 [build-system]
 requires = ["hatchling"]

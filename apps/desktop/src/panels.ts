@@ -1,0 +1,244 @@
+// Dotazy panelů na démona (`panel` na /ws) a jejich typy.
+import { useEffect, useRef, useState } from "react";
+import { useGolem, wsSend } from "./store";
+
+type Waiting = { ok: (v: unknown) => void; fail: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+const waiting = new Map<number, Waiting>();
+let seq = 0;
+
+/** Pošle dotaz a počká na odpověď; chyba démona = vyhozená výjimka s jeho textem. */
+export function panel<T>(request: { op: string; [k: string]: unknown }): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const req = ++seq;
+    const timer = setTimeout(() => {
+      waiting.delete(req);
+      reject(new Error("démon neodpověděl"));
+    }, 20000);
+    waiting.set(req, { ok: resolve as (v: unknown) => void, fail: reject, timer });
+    wsSend({ type: "panel", req, request });
+  });
+}
+
+export function settlePanel(req: number, result: { error?: string }) {
+  const w = waiting.get(req);
+  if (!w) return;
+  waiting.delete(req);
+  clearTimeout(w.timer);
+  if (result && typeof result.error === "string") w.fail(new Error(result.error));
+  else w.ok(result);
+}
+
+/** Data panelu, která se sama obnovují, dokud je panel otevřený. */
+export function usePanel<T>(request: { op: string; [k: string]: unknown } | null, everyMs: number, deps: unknown[] = []) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const link = useGolem((s) => s.link);
+  const key = JSON.stringify(request);
+  const again = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (link !== "open" || key === "null") return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => {
+      clearTimeout(timer);
+      panel<T>(JSON.parse(key))
+        .then((d) => alive && (setData(d), setError(null)))
+        .catch((e: Error) => alive && setError(e.message))
+        .finally(() => {
+          if (alive && everyMs > 0) timer = setTimeout(load, everyMs);
+        });
+    };
+    again.current = load;
+    load();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, everyMs, link, ...deps]);
+  return { data, error, reload: () => again.current(), setData };
+}
+
+export interface ShellJob {
+  id: string;
+  session_id: string;
+  command: string;
+  running: boolean;
+  state: string;
+  elapsed_s: number;
+  tail: string;
+}
+export interface Processes {
+  running_session: string | null;
+  shell: ShellJob[];
+  agents: { id: string; session_id: string; label: string }[];
+  gpu: {
+    lease: { kind: string; owner: string; ready: boolean; held_s: number } | null;
+    queue: { id: number; kind: string; owner: string }[];
+    evicted: string[];
+    restoring: boolean;
+  } | null;
+}
+export interface ContextInfo {
+  busy?: boolean;
+  tokens: number;
+  parts: { kind: string; tokens: number }[];
+  tool_names: string[];
+  messages: number;
+  compactions: number;
+  tainted: boolean;
+  files: string[];
+}
+export interface Connector {
+  id?: string;
+  name: string;
+  state: "on" | "off" | "setup" | "error";
+  detail: string;
+}
+export interface Connectors {
+  items: Connector[];
+  mcp: Connector[];
+  skills: { name: string; description: string }[];
+}
+export interface Routine {
+  id: string;
+  name: string | null;
+  active: boolean;
+  schedule: string;
+  prompt: string;
+  project: string;
+  mode: string;
+  workflow: string | null;
+  next_run: string | null;
+  last_run: string | null;
+  last_status: string | null;
+}
+export interface SkillInfo {
+  name: string;
+  description: string;
+  version: number;
+  origin: string;
+  state: "waiting" | "active" | "external";
+  ab: { tasks: number; with_skill: number; without: number; delta: number; ci: [number, number] } | null;
+  blocked: string[];
+  usage: { count: number; last: string | null };
+  chars: number;
+}
+export interface Gap {
+  topic: string;
+  kind: "kb" | "web" | "skill";
+  count: number;
+  last: string;
+}
+export interface SkillsData {
+  skills: SkillInfo[];
+  gaps: Gap[];
+  job: { name: string; topic: string; started: string; log: string[]; state: "running" | "done" | "failed" | "stopped" } | null;
+}
+export interface EvolveVariant {
+  id: string;
+  parent: string | null;
+  level: string;
+  target: string;
+  weakness: string;
+  hypothesis: string;
+  risk: string;
+  diff: string;
+  state: "testing" | "rejected" | "proposed" | "canary" | "active" | "rolled_back";
+  reason: string;
+  created_at: string;
+  canary: { with: [number, number]; without: [number, number] };
+  outcome: {
+    tasks: number;
+    before: number;
+    after: number;
+    delta_pp: number;
+    ci_pp: [number, number];
+    safety: number;
+    regression: number;
+    cost_ratio: number;
+    holdout_delta_pp: number | null;
+  } | null;
+}
+export interface EvolveData {
+  variants: EvolveVariant[];
+  round: { label: string; started: string; state: "running" | "done" | "failed" | "stopped"; log: string[] } | null;
+  nightly: boolean;
+  cron: string | null;
+  holdout: boolean;
+}
+export interface KbDoc {
+  id: string;
+  source: string;
+  scope: string;
+  title: string;
+  bytes: number;
+  trust: string;
+  updated_at: string;
+}
+export interface KbHit {
+  id: string;
+  title: string;
+  context: string;
+  content: string;
+  start_line: number;
+  end_line: number;
+}
+export interface KbData {
+  documents: KbDoc[];
+  total: number;
+  /** Úseky, které zatím jde najít jen podle slov. */
+  missing: number;
+  import: { state: "running" | "done"; now: string; added: number; updated: number; unchanged: number; problems: [string, string][] } | null;
+}
+export interface TrainScore {
+  correct: number;
+  total: number;
+  ms: number;
+}
+export interface TrainRun {
+  id: string;
+  state: "running" | "failed" | "stopped" | "candidate" | "active" | "archived";
+  created_at: string;
+  dataset: string;
+  elapsed_s: number;
+  vram_mib: number | null;
+  model_bytes: number | null;
+  error: string | null;
+  measured: { base: TrainScore; tuned: TrainScore; main: TrainScore | null; delta: number; ci: [number, number] } | null;
+  curve: { train: [number, number][]; val: [number, number][] };
+}
+export interface TrainData {
+  specialists: {
+    name: string;
+    error?: string;
+    base_model: string;
+    labels: string[];
+    test: number;
+    datasets: { id: string; train: number; val: number; created_at: string }[];
+    runs: TrainRun[];
+  }[];
+  job: { label: string; started: string; state: "running" | "done" | "failed" | "stopped"; log: string[] } | null;
+  /** Co doinstalovat, aby šlo trénovat. */
+  ready: string | null;
+}
+export interface Folder {
+  path: string;
+  parent: string | null;
+  dirs: string[];
+  roots: string[];
+}
+export interface MediaItem {
+  file: string;
+  /** Jen nahrávky a videa; obrázek druh nemá. */
+  kind?: "speech" | "music" | "sfx" | "video";
+  lyrics?: string;
+  seconds?: number;
+  prompt: string;
+  model: string;
+  width: number;
+  height: number;
+  seed: number;
+  elapsed_s: number;
+  created_at: string;
+}

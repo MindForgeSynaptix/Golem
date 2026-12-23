@@ -1,15 +1,22 @@
-import { useMemo, useState } from "react";
-import { useGolem, type SessionSummary } from "../store";
+import { useEffect, useMemo, useRef, useState } from "react";
+import logo from "../assets/golem.webp";
+import { samePath, modelState, useGolem, type Project, type SessionSummary } from "../store";
+import { FolderPicker } from "./FolderPicker";
+import { Icon } from "./Icon";
+import { Menu } from "./Menu";
+
+const SHOWN = 6;
 
 function when(iso: string) {
-  const d = new Date(iso);
-  const today = new Date().toDateString() === d.toDateString();
-  return today
-    ? d.toLocaleTimeString("cs-CZ", { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString("cs-CZ", { day: "numeric", month: "numeric" });
+  const min = (Date.now() - Date.parse(iso)) / 60000;
+  if (min < 1) return "teď";
+  if (min < 60) return `${Math.floor(min)} min`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
+  if (min < 7 * 24 * 60) return `${Math.floor(min / 1440)} d`;
+  return new Date(iso).toLocaleDateString("cs-CZ", { day: "numeric", month: "numeric" });
 }
 
-/** Relace jako strom: větve pod rodičem. */
+/** Chaty jako strom: větve pod rodičem. */
 function tree(sessions: SessionSummary[]) {
   const ids = new Set(sessions.map((s) => s.id));
   const out: { s: SessionSummary; depth: number }[] = [];
@@ -21,122 +28,278 @@ function tree(sessions: SessionSummary[]) {
   return out;
 }
 
-export function Sidebar({ onPick }: { onPick?: () => void }) {
-  const { projects, project, sessions, session, running, selectProject, openSession: open, personas, persona, selectPersona, memoryOpen, setMemoryOpen, link } = useGolem();
-  const openSession = (id?: string) => {
-    open(id);
-    onPick?.();
-  };
-  const [path, setPath] = useState("");
-  const rows = useMemo(() => tree(sessions), [sessions]);
-  const known = projects.some((p) => p.path === project);
-
+function ChatRow({ s, depth, project, onPick }: { s: SessionSummary; depth: number; project: string; onPick?: () => void }) {
+  const active = useGolem((g) => g.session?.id === s.id && g.view === "chat");
+  const working = useGolem((g) => g.running === s.id);
+  const waiting = useGolem((g) => g.approvals.some((a) => a.session_id === s.id));
+  const { openSession, renameSession, archiveSession } = useGolem.getState();
+  const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const title = s.title?.trim() || "Bez názvu";
+  if (editing)
+    return (
+      <input
+        autoFocus
+        defaultValue={title}
+        aria-label="Nový název chatu"
+        onFocus={(e) => e.currentTarget.select()}
+        onBlur={(e) => {
+          const t = e.currentTarget.value.trim();
+          if (t && t !== title) renameSession(s.id, project, t);
+          setEditing(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+          else if (e.key === "Escape") {
+            e.currentTarget.value = title;
+            e.currentTarget.blur();
+          }
+        }}
+        className="w-full rounded-lg border border-glow-dim bg-rock-900 px-2 py-1 text-[13.5px]"
+      />
+    );
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-clay-700 bg-clay-850">
-      <div className="px-4 pt-4 pb-3">
-        <div className="font-display text-lg font-semibold tracking-wide text-parchment">GOLEM</div>
-      </div>
+    <div className={`row relative flex items-center rounded-lg ${active ? "bg-rock-700/80" : "hover:bg-rock-800"}`}>
+      <button
+        type="button"
+        onClick={() => {
+          openSession(s.id, project);
+          onPick?.();
+        }}
+        onDoubleClick={() => setEditing(true)}
+        title={s.branch_turn != null ? `${title} (větev po tahu ${s.branch_turn})` : title}
+        aria-current={active ? "page" : undefined}
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-1 text-left text-[13.5px] ${active ? "text-chalk" : "text-chalk-dim"}`}
+        style={{ paddingLeft: 12 + depth * 14 }}
+      >
+        <span className="flex w-3.5 shrink-0 justify-center">
+          {waiting ? (
+            <span className="h-2 w-2 rounded-full bg-brass" title="Čeká na tvoje povolení" />
+          ) : working ? (
+            <span className="node running static! h-2! w-2! border-0! bg-glow" title="Agent pracuje" />
+          ) : depth > 0 ? (
+            <Icon name="branch" size={13} className="text-rock-500" />
+          ) : null}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+      </button>
+      <span className="grid shrink-0 items-center justify-items-end pr-1 *:[grid-area:1/1]">
+        <span className={`pr-1.5 text-[12px] text-rock-400 ${menu ? "invisible" : "[.row:hover_&]:invisible [.row:focus-within_&]:invisible"}`}>{when(s.updated_at)}</span>
+        <span className="row-actions" data-open={menu}>
+          <Menu
+            place="below-end"
+            label={`Možnosti chatu ${title}`}
+            className="rounded-md p-0.5 text-chalk-dim hover:bg-rock-600"
+            onOpenChange={setMenu}
+            items={[
+              { id: "rename", label: "Přejmenovat", icon: <Icon name="pencil" size={16} />, onSelect: () => setEditing(true) },
+              { id: "archive", label: "Archivovat", icon: <Icon name="archive" size={16} />, onSelect: () => archiveSession(s.id, project) },
+            ]}
+          >
+            <Icon name="more" size={18} />
+          </Menu>
+        </span>
+      </span>
+    </div>
+  );
+}
 
-      <nav aria-label="Projekty" className="px-2">
-        <h2 className="px-2 pb-1 font-display text-[13px] text-clay-400">Projekty</h2>
-        <ul className="max-h-[38vh] overflow-y-auto">
-          {[...projects, ...(project && !known ? [{ path: project, name: project.split(/[\\/]/).pop() ?? project, sessions: 0, updated_at: "" }] : [])].map((p) => (
-            <li key={p.path}>
-              <button
-                onClick={() => selectProject(p.path)}
-                title={p.path}
-                className={`w-full truncate rounded px-2 py-1 text-left ${p.path === project ? "bg-clay-700 text-parchment" : "text-parchment-dim hover:bg-clay-800"}`}
-              >
-                {p.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <form
-          className="mt-1 px-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (path.trim()) selectProject(path.trim());
-            setPath("");
-          }}
-        >
-          <input
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            placeholder="Otevřít složku projektu…"
-            aria-label="Cesta ke složce projektu"
-            className="w-full rounded border border-clay-700 bg-clay-900 px-2 py-1 text-[13px] placeholder:text-clay-500"
-          />
-        </form>
-      </nav>
-
-      {project && (
-        <nav aria-label="Relace" className="mt-4 flex min-h-0 flex-1 flex-col px-2">
-          <div className="flex items-center justify-between px-2 pb-1">
-            <h2 className="font-display text-[13px] text-clay-400">Relace</h2>
-            <button onClick={() => openSession()} className="rounded px-1.5 text-[13px] text-verdigris hover:bg-clay-800">
-              Nová relace
-            </button>
-          </div>
-          {personas.length > 1 && (
-            <label className="flex items-center gap-2 px-2 pb-2 text-[12.5px] text-clay-400">
-              Persona
-              <select
-                value={persona ?? ""}
-                onChange={(e) => selectPersona(e.target.value || null)}
-                className="min-w-0 flex-1 rounded border border-clay-700 bg-clay-900 px-1 py-0.5 text-[13px] text-parchment"
-                title={personas.find((p) => p.id === persona)?.description ?? "Persona nových relací"}
-              >
-                <option value="">výchozí</option>
-                {personas.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                    {p.public ? " (omezená)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <ul className="min-h-0 flex-1 overflow-y-auto pb-2">
-            {rows.length === 0 && (
-              <li className="px-2 py-1 text-[13px] text-clay-400">Zatím žádná relace – začni novou.</li>
-            )}
-            {rows.map(({ s, depth }) => (
-              <li key={s.id}>
-                <button
-                  onClick={() => openSession(s.id)}
-                  className={`flex w-full items-baseline gap-2 rounded py-1 pr-2 text-left ${s.id === session?.id ? "bg-clay-700" : "hover:bg-clay-800"}`}
-                  style={{ paddingLeft: 8 + depth * 14 }}
-                  title={s.branch_turn != null ? `Větev po tahu ${s.branch_turn}` : undefined}
-                >
-                  {depth > 0 && <span className="text-clay-500">↳</span>}
-                  <span className="min-w-0 flex-1 truncate text-[13.5px]">{s.title ?? "Bez názvu"}</span>
-                  {running === s.id ? (
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-verdigris" aria-label="pracuje" />
-                  ) : (
-                    <span className="shrink-0 text-[12px] text-clay-400">{when(s.updated_at)}</span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      )}
-
-      <div className={`border-t border-clay-700 px-2 py-2 ${project ? "" : "mt-auto"}`}>
+function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPick?: () => void }) {
+  const open = useGolem((s) => s.expanded.some((x) => samePath(x, p.path)));
+  const current = useGolem((s) => samePath(s.project, p.path));
+  const sessions = useGolem((s) => s.sessions[p.path]);
+  const { toggleProject, newSession } = useGolem.getState();
+  const [all, setAll] = useState(false);
+  const rows = useMemo(() => tree(sessions ?? []), [sessions]);
+  const found = filter ? rows.filter(({ s }) => (s.title ?? "").toLocaleLowerCase("cs").includes(filter)) : rows;
+  if (filter && !found.length && !p.name.toLocaleLowerCase("cs").includes(filter)) return null;
+  const shown = all || filter ? found : found.slice(0, SHOWN);
+  return (
+    <li>
+      <div className="row flex items-center rounded-lg hover:bg-rock-800">
         <button
+          type="button"
+          onClick={() => toggleProject(p.path)}
+          aria-expanded={open}
+          title={p.path}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left"
+        >
+          <span className="relative h-[17px] w-[17px] shrink-0 text-rock-400">
+            <Icon name="folder" size={17} className="absolute inset-0 [.row:hover_&]:opacity-0" />
+            <Icon name="chevron" size={15} className={`absolute inset-px opacity-0 transition-transform [.row:hover_&]:opacity-100 ${open ? "rotate-90" : ""}`} />
+          </span>
+          <span className={`min-w-0 flex-1 truncate ${current ? "font-medium text-chalk" : "text-chalk-dim"}`}>{p.name}</span>
+        </button>
+        <button
+          type="button"
           onClick={() => {
-            setMemoryOpen(!memoryOpen);
+            newSession(p.path);
             onPick?.();
           }}
-          disabled={link !== "open"}
-          aria-pressed={memoryOpen}
-          className={`w-full rounded px-2 py-1 text-left text-[13.5px] disabled:opacity-50 ${memoryOpen ? "bg-clay-700 text-parchment" : "text-parchment-dim hover:bg-clay-800"}`}
-          title="Co si agent pamatuje: vzpomínky, vazby, konsolidace"
+          aria-label={`Nový chat v projektu ${p.name}`}
+          title="Nový chat v projektu"
+          className="row-actions mr-1 rounded-md p-0.5 text-chalk-dim hover:bg-rock-600"
         >
-          Paměť
+          <Icon name="plus" size={17} />
         </button>
       </div>
+      {(open || (filter && found.length > 0)) && (
+        <ul className="mt-0.5 mb-2 space-y-px">
+          {shown.map(({ s, depth }) => (
+            <li key={s.id}>
+              <ChatRow s={s} depth={filter ? 0 : depth} project={p.path} onPick={onPick} />
+            </li>
+          ))}
+          {sessions && sessions.length === 0 && <li className="py-1 pl-[34px] text-[13px] text-rock-400">Zatím bez chatů</li>}
+          {found.length > shown.length && (
+            <li>
+              <button type="button" onClick={() => setAll(true)} className="w-full rounded-lg py-1 pl-[34px] text-left text-[13px] text-rock-400 hover:bg-rock-800 hover:text-chalk">
+                Zobrazit dalších {found.length - shown.length}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+const MODEL_TEXT: Partial<Record<string, string>> = { loading: "Načítá se model", paused: "Grafika má jinou práci", failed: "Model nejde spustit", off: "Model neběží" };
+
+export function Sidebar({ onPick }: { onPick?: () => void }) {
+  const model = useGolem((s) => modelState(s.monitor));
+  const why = useGolem((s) => s.monitor?.llm.reason);
+  const { projects, project, running, link, view, newSession, setView, session } = useGolem();
+  const [picking, setPicking] = useState(false);
+  const [filter, setFilter] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const known = !project || projects.some((p) => samePath(p.path, project));
+  const list: Project[] = known ? projects : [{ path: project!, name: project!.split(/[\\/]/).filter(Boolean).pop() ?? project!, sessions: 0, updated_at: "" }, ...projects];
+  const online = link === "open";
+  const fresh = !session && view === "chat";
+
+  // hledání prochází i sbalené projekty → jejich chaty je potřeba nejdřív načíst
+  useEffect(() => {
+    if (filter === null) return;
+    const s = useGolem.getState();
+    for (const p of s.projects) if (!s.sessions[p.path]) s.toggleProject(p.path, true);
+  }, [filter === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const go = (v: "routines" | "memory" | "monitor" | "skills" | "evolve" | "train" | "documents") => {
+    setView(v);
+    onPick?.();
+  };
+
+  return (
+    <aside aria-label="Projekty a chaty" className="flex h-full w-full flex-col bg-rock-850">
+      <div className="space-y-0.5 px-2.5 pt-3">
+        <button
+          type="button"
+          onClick={() => {
+            newSession();
+            onPick?.();
+          }}
+          title="Nová relace (Ctrl+N)"
+          aria-current={fresh ? "page" : undefined}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left font-medium ${fresh ? "bg-rock-700/80" : "hover:bg-rock-800"}`}
+        >
+          <Icon name="chat" className="text-glow" />
+          Nová relace
+        </button>
+        <Menu
+          hover
+          place="right"
+          disabled={!online}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:opacity-50 aria-expanded:bg-rock-800 aria-expanded:text-chalk"
+          items={[
+            { id: "project", label: "Nový projekt", hint: "Složka, ve které bude Golem pracovat", icon: <Icon name="folderPlus" />, onSelect: () => setPicking(true) },
+            { id: "routine", label: "Rutina", hint: "Úkol, který se spouští sám v daný čas", icon: <Icon name="clock" />, onSelect: () => go("routines") },
+          ]}
+        >
+          <Icon name="plus" />
+          <span className="flex-1">Vytvořit</span>
+          <Icon name="chevron" size={15} className="text-rock-400" />
+        </Menu>
+      </div>
+
+      <div className="mt-5 flex items-center justify-between px-4 pb-1">
+        <h2 className="text-[13px] font-medium text-rock-400">Projekty</h2>
+        <button
+          type="button"
+          onClick={() => {
+            setFilter(filter === null ? "" : null);
+            requestAnimationFrame(() => search.current?.focus());
+          }}
+          aria-expanded={filter !== null}
+          aria-label="Hledat v chatech"
+          title="Hledat v chatech"
+          className="rounded-md p-1 text-rock-400 hover:bg-rock-800 hover:text-chalk"
+        >
+          <Icon name="search" size={16} />
+        </button>
+      </div>
+      {filter !== null && (
+        <div className="px-2.5 pb-1.5">
+          <input
+            ref={search}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setFilter(null)}
+            placeholder="Název chatu nebo projektu"
+            aria-label="Hledat v chatech"
+            className="w-full rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1 text-[13.5px] placeholder:text-rock-500"
+          />
+        </div>
+      )}
+      <nav aria-label="Projekty" className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+        <ul className="space-y-0.5">
+          {list.map((p) => (
+            <ProjectGroup key={p.path} p={p} filter={(filter ?? "").trim().toLocaleLowerCase("cs")} onPick={onPick} />
+          ))}
+        </ul>
+        {online && list.length === 0 && (
+          <button type="button" onClick={() => setPicking(true)} className="mt-1 w-full rounded-lg border border-dashed border-rock-600 px-3 py-3 text-left text-chalk-dim hover:bg-rock-800">
+            Vyber první složku, ve které má Golem pracovat.
+          </button>
+        )}
+      </nav>
+
+      <div className="flex items-center gap-2.5 border-t border-rock-700 px-3 py-2">
+        <img src={logo} alt="" width={44} height={44} className={`head h-11 w-11 ${running ? "awake" : ""}`} />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className="font-display text-[15px] font-semibold">Golem v1.0</div>
+          <div className="flex items-center gap-1.5 truncate text-[12.5px] text-rock-400" title={why ?? undefined}>
+            <span className={`h-1.5 w-1.5 rounded-full ${online ? (model === "failed" || model === "off" ? "bg-cinnabar" : model === "loading" || model === "paused" ? "bg-brass" : running ? "bg-glow" : "bg-moss") : link === "connecting" ? "bg-rock-400" : "bg-cinnabar"}`} />
+            {online ? ((model && MODEL_TEXT[model]) ?? (running ? "Pracuje" : "Připravený")) : link === "connecting" ? "Připojuji se" : link === "closed" ? "Démon neběží" : "Bez přístupu"}
+          </div>
+        </div>
+        <Menu
+          place="above"
+          label="Další části aplikace"
+          className="rounded-lg p-1.5 text-rock-400 hover:bg-rock-800 hover:text-chalk aria-expanded:bg-rock-800"
+          panelClass="-translate-x-[calc(100%-32px)]"
+          disabled={!online}
+          items={[
+            { id: "memory", label: "Paměť", hint: "Co si Golem pamatuje", icon: <Icon name="memory" />, selected: view === "memory", onSelect: () => go("memory") },
+            { id: "documents", label: "Dokumenty", hint: "Kde má Golem hledat odpovědi", icon: <Icon name="layers" />, selected: view === "documents", onSelect: () => go("documents") },
+            { id: "skills", label: "Dovednosti", hint: "Co Golem umí a co se učí", icon: <Icon name="book" />, selected: view === "skills", onSelect: () => go("skills") },
+            { id: "evolve", label: "Zlepšování", hint: "Co na sobě Golem zkouší změnit", icon: <Icon name="up" />, selected: view === "evolve", onSelect: () => go("evolve") },
+            { id: "train", label: "Trénink", hint: "Malé modely na jednu věc", icon: <Icon name="target" />, selected: view === "train", onSelect: () => go("train") },
+            { id: "routines", label: "Rutiny", hint: "Naplánované úkoly", icon: <Icon name="clock" />, selected: view === "routines", onSelect: () => go("routines") },
+            { id: "monitor", label: "Monitoring", hint: "Grafika, model a zálohy", icon: <Icon name="gauge" />, selected: view === "monitor", onSelect: () => go("monitor") },
+          ]}
+        >
+          <Icon name="more" />
+        </Menu>
+      </div>
+      {picking && (
+        <FolderPicker
+          onClose={() => {
+            setPicking(false);
+            onPick?.();
+          }}
+        />
+      )}
     </aside>
   );
 }

@@ -1,7 +1,12 @@
-import { memo } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { openMemory } from "../memory";
+import { mediaUrl } from "../connection";
+import { ChatImages } from "./ChatImages";
+import { openMemory, useMemory } from "../memory";
+import { useGolem } from "../store";
+import { Icon } from "./Icon";
+import { Lightbox } from "./Lightbox";
 
 /** Rozdělí Markdown na bloky u prázdných řádků mimo bloky kódu. */
 export function splitBlocks(text: string): string[] {
@@ -39,18 +44,94 @@ export function linkCitations(text: string): string {
     .join("\n");
 }
 
+const MEDIA = "golem-media:";
+/** Adresa z knihovny médií: jen tvar, který démon sám vytváří. */
+const mediaFile = (src: unknown) => (typeof src === "string" && /^golem-media:\d{4}-\d{2}\/[\w-]+\.(png|wav|mp3|mp4)$/.test(src) ? src.slice(MEDIA.length) : null);
+
+/** Obrázek z chatu nebo projektu, který model přečetl: (zkrácená) adresa uloženého obsahu. */
+const storedImage = (src: unknown) => (typeof src === "string" && /^b3:[0-9a-f]{12,64}$/.test(src) ? src : null);
+
+function MediaImage({ file, alt }: { file: string; alt: string }) {
+  const [open, setOpen] = useState(false);
+  const [gone, setGone] = useState(false);
+  if (gone) return <span className="text-rock-400">Obrázek už v knihovně není: {alt}</span>;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} title="Zvětšit" className="block">
+        <img src={mediaUrl(file)} alt={alt} onError={() => setGone(true)} />
+      </button>
+      {open && <Lightbox item={{ file, prompt: alt }} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function Code({ text, children }: { text: string; children: React.ReactNode }) {
+  const [done, setDone] = useState(false);
+  return (
+    <div className="group/code relative">
+      <pre>{children}</pre>
+      <button
+        type="button"
+        onClick={() =>
+          navigator.clipboard.writeText(text).then(() => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          })
+        }
+        aria-label={done ? "Zkopírováno" : "Kopírovat kód"}
+        title={done ? "Zkopírováno" : "Kopírovat"}
+        className="absolute top-1.5 right-1.5 rounded-md bg-rock-800 p-1.5 text-chalk-dim opacity-0 group-hover/code:opacity-100 hover:text-chalk focus-visible:opacity-100"
+      >
+        <Icon name={done ? "check" : "copy"} size={15} />
+      </button>
+    </div>
+  );
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const plain = (n: any): string => (n?.type === "text" ? n.value : (n?.children ?? []).map(plain).join(""));
+
+/** Citace vzpomínky. Model si ji umí i vymyslet, proto se ověří proti paměti. */
+function Cite({ id, children }: { id: string; children: ReactNode }) {
+  const open = useGolem((s) => s.link === "open");
+  const known = useMemory((s) => s.cites[id]);
+  useEffect(() => {
+    if (open) useMemory.getState().checkCite(id);
+  }, [id, open]);
+  if (known === false) {
+    return (
+      <span className="cite-missing" title="Taková vzpomínka v paměti není. Golem si ji vymyslel, nebo už byla smazaná.">
+        neověřená vzpomínka
+      </span>
+    );
+  }
+  return (
+    <button type="button" className="cite" onClick={() => openMemory(id)} title="Otevřít vzpomínku v panelu Paměť">
+      {children}
+    </button>
+  );
+}
+
 const components: Components = {
+  img({ src, alt }) {
+    const file = mediaFile(src);
+    const stored = storedImage(src);
+    if (stored) return <ChatImages images={[stored]} size={260} />;
+    if (file && file.endsWith(".png")) return <MediaImage file={file} alt={alt ?? ""} />;
+    if (file?.endsWith(".mp4")) return <video controls preload="metadata" src={mediaUrl(file)} className="max-h-[420px] max-w-full rounded-xl" />;
+    if (file) return <audio controls src={mediaUrl(file)} className="w-full max-w-[520px]" />;
+    // cizí obrázky se nenačítají (adresa by mohla vynést obsah chatu)
+    return <span className="text-rock-400">[obrázek: {alt || String(src ?? "")}]</span>;
+  },
+  pre({ children, node }) {
+    return <Code text={plain(node)}>{children}</Code>;
+  },
   a({ href, children, ...rest }) {
     if (href?.startsWith("#m:")) {
-      const id = href.slice(3);
-      return (
-        <button type="button" className="cite" onClick={() => openMemory(id)} title="Otevřít vzpomínku v panelu Paměť">
-          {children}
-        </button>
-      );
+      return <Cite id={href.slice(3)}>{children}</Cite>;
     }
     return (
-      <a href={href} {...rest}>
+      <a href={href} target="_blank" rel="noreferrer" {...rest}>
         {children}
       </a>
     );
@@ -59,7 +140,7 @@ const components: Components = {
 
 const Block = memo(function Block({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={(u) => (mediaFile(u) || storedImage(u) ? u : defaultUrlTransform(u))}>
       {linkCitations(text)}
     </ReactMarkdown>
   );

@@ -1,0 +1,17 @@
+id = "coding-new/parse-duration"
+family = "coding-new"
+split = "dev"
+difficulty = 3
+timeout_s = 900
+max_turns = 30
+profile = "think"
+prompt_file = "parse-duration.prompt.md"
+fixture = "fixtures/parse-duration"
+
+[verifier]
+kind = "command"
+command = "python -m pytest -q -p no:cacheprovider tests_hidden"
+pass_if = "exit_code == 0"
+
+[metrics]
+record = ["time", "turns", "tool_errors", "tokens_out"]

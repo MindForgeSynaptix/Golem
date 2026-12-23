@@ -180,7 +180,7 @@ impl SlotPool {
             .max(self.sem.available_permits())
     }
 
-    async fn acquire(&self) -> SlotGuard<'_> {
+    pub async fn acquire(&self) -> SlotGuard<'_> {
         let permit = self.sem.acquire().await.expect("semafor slotů se nezavírá");
         let slot = self.free.lock().ok().and_then(|mut f| f.pop()).flatten();
         SlotGuard {
@@ -191,10 +191,17 @@ impl SlotPool {
     }
 }
 
-struct SlotGuard<'a> {
+/// Obsazený slot; uvolní se zahozením.
+pub struct SlotGuard<'a> {
     pool: &'a SlotPool,
     slot: Option<u32>,
     _permit: tokio::sync::SemaphorePermit<'a>,
+}
+
+impl SlotGuard<'_> {
+    pub fn slot(&self) -> Option<u32> {
+        self.slot
+    }
 }
 
 impl Drop for SlotGuard<'_> {
@@ -759,6 +766,7 @@ impl Tool for SubagentMergeTool {
                 args: json!({"branch": branch, "files": needs_approval}),
                 reason: "kontext obsahuje nedůvěryhodný obsah – přenos změn do projektu".into(),
                 risk: Risk::High,
+                scope: String::new(),
             };
             if !self.approver.approve(&req).await {
                 return Ok(ToolOutput::text(

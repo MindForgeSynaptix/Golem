@@ -158,7 +158,7 @@ impl SqliteStore {
         let rows = sqlx::query(
             "SELECT s.id, s.title, s.updated_at, s.parent_session_id, s.branch_turn,
                     (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'user') AS users
-             FROM sessions s WHERE s.project = ? ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
+             FROM sessions s WHERE s.project = ? AND s.status != 'archived' ORDER BY s.updated_at DESC, s.id DESC LIMIT ?",
         )
         .bind(project)
         .bind(limit as i64)
@@ -182,7 +182,7 @@ impl SqliteStore {
     pub async fn list_projects(&self) -> Result<Vec<(String, u32, String)>, StoreError> {
         let rows = sqlx::query(
             "SELECT project, COUNT(*) AS n, MAX(updated_at) AS last FROM sessions
-             GROUP BY project ORDER BY last DESC",
+             WHERE status != 'archived' GROUP BY project ORDER BY last DESC",
         )
         .fetch_all(self.pool())
         .await
@@ -197,6 +197,28 @@ impl SqliteStore {
                 )
             })
             .collect())
+    }
+
+    /// Přejmenuje relaci (čas poslední změny zůstane, pořadí v seznamu se nemění).
+    pub async fn rename_session(&self, id: &str, title: &str) -> Result<bool, StoreError> {
+        let r = sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")
+            .bind(title)
+            .bind(id)
+            .execute(self.pool())
+            .await
+            .map_err(backend)?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    /// `open` / `archived` (archivovaná relace není ve výpisech, data zůstanou).
+    pub async fn set_session_status(&self, id: &str, status: &str) -> Result<bool, StoreError> {
+        let r = sqlx::query("UPDATE sessions SET status = ? WHERE id = ?")
+            .bind(status)
+            .bind(id)
+            .execute(self.pool())
+            .await
+            .map_err(backend)?;
+        Ok(r.rows_affected() > 0)
     }
 
     /// Relace podle id nebo jednoznačného začátku id (pro přepínání větví).
@@ -264,6 +286,29 @@ mod tests {
             tool_call_id: None,
             reasoning: None,
         }
+    }
+
+    #[tokio::test]
+    async fn rename_and_archive() {
+        let store = SqliteStore::in_memory().await.unwrap();
+        let rec = SessionRecord {
+            id: "S1".into(),
+            project: "C:/p".into(),
+            ..Default::default()
+        };
+        let msgs = vec![text(Role::System, "sys"), text(Role::User, "ahoj")];
+        store.save_session(&rec, &msgs).await.unwrap();
+        assert!(store.rename_session("S1", "Nový název").await.unwrap());
+        assert!(!store.rename_session("S9", "x").await.unwrap());
+        let list = store.list_sessions("C:/p", 10).await.unwrap();
+        assert_eq!(list[0].title.as_deref(), Some("Nový název"));
+
+        assert!(store.set_session_status("S1", "archived").await.unwrap());
+        assert!(store.list_sessions("C:/p", 10).await.unwrap().is_empty());
+        let (_, m) = store.load_session("S1").await.unwrap().unwrap();
+        assert_eq!(m.len(), 2, "archivovaná se dál dá načíst");
+        assert!(store.set_session_status("S1", "open").await.unwrap());
+        assert_eq!(store.list_sessions("C:/p", 10).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

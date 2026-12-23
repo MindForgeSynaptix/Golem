@@ -130,6 +130,36 @@ impl ShellJobs {
         v
     }
 
+    /// Všechny příkazy (napříč relacemi) pro přehled v UI, nejnovější první.
+    pub fn overview(&self) -> Vec<serde_json::Value> {
+        let mut v: Vec<Arc<Job>> =
+            self.jobs.lock().map(|j| j.values().cloned().collect()).unwrap_or_default();
+        v.sort_by_key(|j| std::cmp::Reverse(j.started));
+        v.iter()
+            .map(|j| {
+                let state = j.state();
+                json!({
+                    "id": j.id, "session_id": j.session, "command": j.command, "pid": j.pid,
+                    "running": state == JobState::Running, "state": state.label(),
+                    "elapsed_s": j.started.elapsed().as_secs(),
+                    "tail": j.out.lock().map(|o| o.tail(4000)).unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Ukončí běžící příkaz i s jeho procesy; `false` = takový neběží.
+    pub fn stop(&self, id: &str) -> bool {
+        let job = self.jobs.lock().ok().and_then(|j| j.get(id).cloned());
+        match job {
+            Some(j) if j.state() == JobState::Running => {
+                j.kill.notify_one();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn get(&self, session: &str, id: &str) -> Option<Arc<Job>> {
         self.jobs.lock().ok()?.get(id).filter(|j| j.session == session).cloned()
     }

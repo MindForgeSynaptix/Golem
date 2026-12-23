@@ -275,3 +275,72 @@ async fn web_content_taints_and_budget_limits() {
     assert_eq!(r.hits.len(), 2, "{:#?}", r.hits);
     assert!(r.tainted(), "výsledek z webu = nedůvěryhodný obsah");
 }
+
+/// Nejvyšší skóre dostane pasáž s `best`; `down` = server neběží.
+struct Fake {
+    best: &'static str,
+    down: bool,
+}
+
+#[async_trait]
+impl golem_llm::Reranker for Fake {
+    async fn rerank(&self, _q: &str, docs: &[String]) -> Result<Vec<f32>, LlmError> {
+        if self.down {
+            return Err(LlmError::Connection("reranker neběží".into()));
+        }
+        Ok(docs
+            .iter()
+            .map(|d| if d.contains(self.best) { 9.0 } else { -3.0 })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn reranker_reorders_and_failure_keeps_order() {
+    let ask = |best, down, candidates| async move {
+        let (_s, kb, _) = kb(KbConfig {
+            rerank_candidates: candidates,
+            ..small()
+        })
+        .await;
+        let kb = kb.with_reranker(Some(Arc::new(Fake { best, down })));
+        kb.add(doc("c:/d/provoz.md", "global", GUIDE, DocFormat::Markdown))
+            .await
+            .unwrap();
+        kb.search("na jakém portu poslouchá démon", &[], 5)
+            .await
+            .unwrap()
+    };
+    let plain = ask("golem update", false, 0).await;
+    assert!(plain.hits[0].content.contains("7700") && plain.rerank_ms == 0.0);
+    let ranked = ask("golem update", false, 20).await;
+    assert!(
+        ranked.hits[0].content.contains("golem update"),
+        "{:#?}",
+        ranked.hits
+    );
+    assert!(ranked.hits[0].rerank == Some(9.0) && ranked.rerank_ms > 0.0);
+    // výpadek: stejné pořadí jako bez něj a důvod
+    let down = ask("golem update", true, 20).await;
+    let order = |r: &golem_memory::KbSearch| -> Vec<String> {
+        r.hits.iter().map(|h| h.content.clone()).collect()
+    };
+    assert_eq!(order(&down), order(&plain));
+    assert!(down.rerank_error.is_some() && down.hits[0].rerank.is_none());
+}
+
+#[tokio::test]
+async fn exact_name_beats_similar_words() {
+    let (_s, kb, _) = kb(small()).await;
+    let text = "# Volby\n\n## A\n\nverify verify stop stop: verify stop verify stop.\n\n## B\n\nVolba verify_on_stop vyzve agenta, aby změnu ověřil.\n\n## C\n\nstop verify, verify a stop, nic víc.\n";
+    kb.add(doc("c:/d/volby.md", "global", text, DocFormat::Markdown))
+        .await
+        .unwrap();
+    let r = kb.search("verify_on_stop", &[], 3).await.unwrap();
+    assert!(
+        r.hits[0].content.contains("verify_on_stop"),
+        "{:#?}",
+        r.hits
+    );
+    assert!(r.hits[0].via.contains(&"exact"));
+}

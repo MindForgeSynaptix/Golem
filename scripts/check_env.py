@@ -129,9 +129,6 @@ def main() -> int:
     else:
         add("inference", "llama-server", FAIL, f"nenalezen: {server}", "F0")
 
-    sd = resolve(cfg["paths"]["sdcpp_dir"]) / exe("sd-server")
-    add("inference", "sd-server (obrázky)", OK if sd.exists() else WARN, str(sd) if sd.exists() else f"nenalezen: {sd}", "F4")
-
     backend = cfg.get("inference", {}).get("backend", "llama.cpp")
     add("inference", "zvolený backend", OK, f"{backend} ([inference] backend v config/golem.toml)", "F0")
     if backend == "strata" and not shutil.which(cfg["llm"]["strata"].get("cli", "strata")):
@@ -155,6 +152,16 @@ def main() -> int:
     for lora in m.get("lora", []):
         lp = resolve(lora["path"])
         add("model", f"LoRA {lp.name}", OK if lp.exists() else FAIL, str(lp), "F0")
+
+    # --- média ---------------------------------------------------------------------------
+    media = cfg.get("media", {})
+    for part, label in [("image", "obrázky"), ("audio", "hudba a zvuky")]:
+        prog = resolve(media.get(part, {}).get("exe", "?"))
+        add("média", label, OK if prog.is_file() else WARN,
+            str(prog) if prog.is_file() else f"chybí: python scripts/fetch_models.py {part}", "F4")
+    voice = resolve(exe(cfg.get("voice", {}).get("exe", "?")))
+    add("média", "hlas (golem-voice)", OK if voice.is_file() else WARN,
+        str(voice) if voice.is_file() else "chybí: python scripts/fetch_models.py voice, pak scripts/build_voice.py", "F4")
 
     # --- porty ---------------------------------------------------------------------------
     for label, port in [("golem-daemon", cfg["server"]["port"]), ("llm.main", m["port"])]:

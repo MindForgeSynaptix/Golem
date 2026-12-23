@@ -41,8 +41,8 @@ function Figure({ value, label, note }: { value: string; label: string; note?: s
   return (
     <div className="min-w-0">
       <div className="font-display text-[22px] leading-tight font-semibold tabular-nums">{value}</div>
-      <div className="text-[13px] text-parchment-dim">{label}</div>
-      {note && <div className="truncate text-[12.5px] text-clay-400" title={note}>{note}</div>}
+      <div className="text-[13px] text-chalk-dim">{label}</div>
+      {note && <div className="truncate text-[12.5px] text-rock-400" title={note}>{note}</div>}
     </div>
   );
 }
@@ -61,9 +61,9 @@ function Timeline({ days }: { days: MemoryOverview["timeline"] }) {
   const total = totals.reduce((a, b) => a + b, 0);
   return (
     <div className="relative">
-      <div className="mb-1 flex items-baseline justify-between text-[13px] text-parchment-dim">
+      <div className="mb-1 flex items-baseline justify-between text-[13px] text-chalk-dim">
         <span>Nové vzpomínky za {days.length} dní: {nf(total)}</span>
-        <span className="text-clay-400 tabular-nums">nejvíc {nf(max)} za den</span>
+        <span className="text-rock-400 tabular-nums">nejvíc {nf(max)} za den</span>
       </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
@@ -73,7 +73,7 @@ function Timeline({ days }: { days: MemoryOverview["timeline"] }) {
         aria-label={`Nové vzpomínky po dnech, celkem ${total}`}
         onMouseLeave={() => setHover(null)}
       >
-        <line x1={0} x2={W} y1={H - 1} y2={H - 1} className="stroke-clay-700" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+        <line x1={0} x2={W} y1={H - 1} y2={H - 1} className="stroke-rock-700" strokeWidth={1} vectorEffect="non-scaling-stroke" />
         {days.map((d, i) => {
           const v = totals[i];
           const bh = v ? Math.max(3, (v / max) * (H - 6)) : 0;
@@ -87,23 +87,23 @@ function Timeline({ days }: { days: MemoryOverview["timeline"] }) {
                   width={bar}
                   height={bh}
                   rx={2}
-                  className={hover === i ? "fill-verdigris" : "fill-verdigris-dim"}
+                  className={hover === i ? "fill-glow" : "fill-glow-dim"}
                 />
               )}
             </g>
           );
         })}
       </svg>
-      <div className="mt-0.5 flex justify-between text-[12px] text-clay-400 tabular-nums">
+      <div className="mt-0.5 flex justify-between text-[12px] text-rock-400 tabular-nums">
         <span>{label(days[0].day)}</span>
         <span>dnes</span>
       </div>
       {h && (
         <div
-          className="pointer-events-none absolute top-5 z-10 rounded border border-clay-700 bg-clay-950 px-2 py-1 text-[12.5px] whitespace-nowrap shadow-lg"
+          className="pointer-events-none absolute top-5 z-10 rounded border border-rock-700 bg-rock-950 px-2 py-1 text-[12.5px] whitespace-nowrap shadow-lg"
           style={{ left: `min(calc(${((hover! + 0.5) / days.length) * 100}% + 8px), calc(100% - 14rem))` }}
         >
-          <span className="text-parchment-dim">{label(h.day)}:</span> {sum(h.kinds) ? kindBreakdown(h.kinds) : "nic nového"}
+          <span className="text-chalk-dim">{label(h.day)}:</span> {sum(h.kinds) ? kindBreakdown(h.kinds) : "nic nového"}
         </div>
       )}
       <table className="sr-only">
@@ -128,7 +128,7 @@ function Overview({ o }: { o: MemoryOverview }) {
   const c = o.consolidation;
   const last = c.last_report;
   return (
-    <section aria-label="Přehled paměti" className="border-b border-clay-700 px-4 py-4 min-[760px]:px-6">
+    <section aria-label="Přehled paměti" className="border-b border-rock-700 px-4 py-4 min-[760px]:px-6">
       <div className="grid grid-cols-2 gap-x-6 gap-y-3 min-[760px]:grid-cols-4">
         <Figure value={nf(active)} label={word(active, ["aktivní vzpomínka", "aktivní vzpomínky", "aktivních vzpomínek"])} note={kindBreakdown(o.stats.kind)} />
         <Figure
@@ -173,7 +173,7 @@ function Overview({ o }: { o: MemoryOverview }) {
 function ConsolidationResult({ r }: { r: ConsolidationReport }) {
   const select = useMemory((s) => s.select);
   const Id = ({ id }: { id: string }) => (
-    <button onClick={() => select(id)} className="font-mono text-[12.5px] text-verdigris hover:underline">
+    <button onClick={() => select(id)} className="font-mono text-[12.5px] text-glow hover:underline">
       m:{id.slice(-6)}
     </button>
   );
@@ -201,11 +201,11 @@ function ConsolidationResult({ r }: { r: ConsolidationReport }) {
       ))}
       {r.contradictions.map((k, i) => (
         <p key={i} className="text-brass">
-          ▲ Rozpor {k.ids.map((id) => <Id key={id} id={id} />)}: <span className="text-parchment">{k.description}</span>
+          ▲ Rozpor {k.ids.map((id) => <Id key={id} id={id} />)}: <span className="text-chalk">{k.description}</span>
         </p>
       ))}
       {r.errors.map((e, i) => (
-        <p key={i} className="text-clay-400">{e}</p>
+        <p key={i} className="text-rock-400">{e}</p>
       ))}
     </div>
   );
@@ -218,16 +218,16 @@ function Filters({ o }: { o: MemoryOverview | null }) {
   const scopes = Object.keys(o?.stats.scope ?? {});
   const kinds = Object.keys(KIND_LABEL);
   const records = filter.status === RECORDS;
-  const sel = "rounded border border-clay-700 bg-clay-900 px-1.5 py-1 text-[13px] text-parchment";
+  const sel = "rounded border border-rock-700 bg-rock-900 px-1.5 py-1 text-[13px] text-chalk";
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-clay-700 px-3 py-2">
+    <div className="flex flex-wrap items-center gap-2 border-b border-rock-700 px-3 py-2">
       <input
         type="search"
         value={filter.text}
         onChange={(e) => setFilter({ text: e.target.value })}
         placeholder="Hledat ve vzpomínkách…"
         aria-label="Hledat ve vzpomínkách"
-        className="min-w-0 flex-1 basis-40 rounded border border-clay-700 bg-clay-900 px-2 py-1 text-[13.5px] placeholder:text-clay-500"
+        className="min-w-0 flex-1 basis-40 rounded border border-rock-700 bg-rock-900 px-2 py-1 text-[13.5px] placeholder:text-rock-500"
       />
       <select value={filter.scope} onChange={(e) => setFilter({ scope: e.target.value })} aria-label="Rozsah" className={sel}>
         <option value="">všechny rozsahy</option>
@@ -252,8 +252,8 @@ function Filters({ o }: { o: MemoryOverview | null }) {
         <option value="all">všechny</option>
         <option value={RECORDS}>rozhovory bez vzpomínky{o?.stats.records ? ` (${nf(o.stats.records)})` : ""}</option>
       </select>
-      {!records && <label className="flex items-center gap-1.5 text-[13px] text-parchment-dim">
-        <input type="checkbox" checked={filter.pinned} onChange={(e) => setFilter({ pinned: e.target.checked })} className="accent-verdigris" />
+      {!records && <label className="flex items-center gap-1.5 text-[13px] text-chalk-dim">
+        <input type="checkbox" checked={filter.pinned} onChange={(e) => setFilter({ pinned: e.target.checked })} className="accent-glow" />
         připnuté
       </label>}
     </div>
@@ -266,17 +266,17 @@ function Row({ m, active, onPick }: { m: MemoryItem; active: boolean; onPick: ()
       <button
         onClick={onPick}
         aria-current={active || undefined}
-        className={`block w-full border-l-2 px-3 py-2 text-left ${active ? "border-verdigris bg-clay-800" : "border-transparent hover:bg-clay-850"}`}
+        className={`block w-full border-l-2 px-3 py-2 text-left ${active ? "border-glow bg-rock-800" : "border-transparent hover:bg-rock-850"}`}
       >
-        <div className="flex items-baseline gap-2 text-[12.5px] text-clay-400">
-          <span className={m.kind === "reflection" ? "text-verdigris" : "text-parchment-dim"}>{KIND_LABEL[m.kind] ?? m.kind}</span>
+        <div className="flex items-baseline gap-2 text-[12.5px] text-rock-400">
+          <span className={m.kind === "reflection" ? "text-glow" : "text-chalk-dim"}>{KIND_LABEL[m.kind] ?? m.kind}</span>
           <span className="truncate" title={m.scope}>{scopeLabel(m.scope)}</span>
           <span className="ml-auto shrink-0 tabular-nums">{date(m.created_at)}</span>
         </div>
-        <div className={`mt-0.5 line-clamp-2 text-[13.5px] ${m.status === "active" ? "" : "text-parchment-dim line-through decoration-clay-500"}`}>
+        <div className={`mt-0.5 line-clamp-2 text-[13.5px] ${m.status === "active" ? "" : "text-chalk-dim line-through decoration-rock-500"}`}>
           {m.content}
         </div>
-        <div className="mt-0.5 flex gap-3 text-[12px] text-clay-400">
+        <div className="mt-0.5 flex gap-3 text-[12px] text-rock-400">
           <span className="font-mono">m:{m.short}</span>
           {m.pinned && <span className="text-brass">připnutá</span>}
           {m.status !== "active" && <span>{STATUS_LABEL[m.status]}</span>}
@@ -290,7 +290,7 @@ function Row({ m, active, onPick }: { m: MemoryItem; active: boolean; onPick: ()
 // ——— rozhovory bez vzpomínky ———
 
 function Trust({ r }: { r: MemoryRecord }) {
-  return r.origin === "tools" ? <span className="text-verdigris">zjištěno nástrojem</span> : <span className="text-brass">▲ neověřeno</span>;
+  return r.origin === "tools" ? <span className="text-glow">zjištěno nástrojem</span> : <span className="text-brass">▲ neověřeno</span>;
 }
 
 function RecordRow({ r, active, onPick }: { r: MemoryRecord; active: boolean; onPick: () => void }) {
@@ -300,18 +300,18 @@ function RecordRow({ r, active, onPick }: { r: MemoryRecord; active: boolean; on
       <button
         onClick={onPick}
         aria-current={active || undefined}
-        className={`block w-full border-l-2 px-3 py-2 text-left ${active ? "border-verdigris bg-clay-800" : "border-transparent hover:bg-clay-850"}`}
+        className={`block w-full border-l-2 px-3 py-2 text-left ${active ? "border-glow bg-rock-800" : "border-transparent hover:bg-rock-850"}`}
       >
-        <div className="flex items-baseline gap-2 text-[12.5px] text-clay-400">
+        <div className="flex items-baseline gap-2 text-[12.5px] text-rock-400">
           <Trust r={r} />
           {r.scope && <span className="truncate" title={r.scope}>{scopeLabel(r.scope)}</span>}
           <span className="ml-auto shrink-0 tabular-nums">{date(r.created_at)}</span>
         </div>
-        <div className={`mt-0.5 line-clamp-1 text-[13.5px] ${r.hidden ? "text-parchment-dim line-through decoration-clay-500" : ""}`}>
+        <div className={`mt-0.5 line-clamp-1 text-[13.5px] ${r.hidden ? "text-chalk-dim line-through decoration-rock-500" : ""}`}>
           {question.replace(/^Uživatel: /, "")}
         </div>
-        <div className="line-clamp-2 text-[13px] text-parchment-dim">{answer.join(" ").replace(/^Agent \(závěr\): /, "")}</div>
-        <div className="mt-0.5 flex gap-3 text-[12px] text-clay-400">
+        <div className="line-clamp-2 text-[13px] text-chalk-dim">{answer.join(" ").replace(/^Agent \(závěr\): /, "")}</div>
+        <div className="mt-0.5 flex gap-3 text-[12px] text-rock-400">
           <span className="font-mono">m:{r.short}</span>
           {r.hidden && <span>agent ho nepoužívá</span>}
           {r.uses > 0 && <span>použit {r.uses}×</span>}
@@ -327,13 +327,13 @@ function RecordDetail({ r }: { r: MemoryRecord }) {
     <article className="max-w-[70ch] space-y-4">
       <div className="flex items-baseline gap-3 text-[13px]">
         <Trust r={r} />
-        <span className="font-mono text-clay-400">m:{r.short}</span>
-        <span className="ml-auto text-clay-400">{dateTime(r.created_at)}</span>
+        <span className="font-mono text-rock-400">m:{r.short}</span>
+        <span className="ml-auto text-rock-400">{dateTime(r.created_at)}</span>
       </div>
       <p className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">{r.text}</p>
-      <p className="text-[13px] text-parchment-dim">
+      <p className="text-[13px] text-chalk-dim">
         {r.origin === "tools" ? (
-          <>Údaj z odpovědi stál ve výstupu nástroje{r.source && <>: <code className="font-mono text-[12.5px] break-all text-parchment">{r.source}</code></>}.</>
+          <>Údaj z odpovědi stál ve výstupu nástroje{r.source && <>: <code className="font-mono text-[12.5px] break-all text-chalk">{r.source}</code></>}.</>
         ) : (
           "Agent odpověděl bez podkladu. Dostane ji jen s upozorněním, že je neověřená."
         )}{" "}
@@ -342,7 +342,7 @@ function RecordDetail({ r }: { r: MemoryRecord }) {
       </p>
       <button
         onClick={forgetRecord}
-        className="rounded border border-clay-700 px-2 py-1 text-[13px] hover:bg-clay-800"
+        className="rounded border border-rock-700 px-2 py-1 text-[13px] hover:bg-rock-800"
         title="Smaže jen záznam v paměti, relace zůstane"
       >
         Smazat záznam
@@ -356,8 +356,8 @@ function RecordDetail({ r }: { r: MemoryRecord }) {
 function edgeClass(kind: string) {
   if (kind === "contradicts") return { stroke: "stroke-cinnabar", text: "text-cinnabar", dash: "5 4" };
   if (kind === "supersedes") return { stroke: "stroke-brass", text: "text-brass", dash: undefined };
-  if (kind === "derived_from") return { stroke: "stroke-verdigris", text: "text-verdigris", dash: undefined };
-  return { stroke: "stroke-clay-500", text: "text-parchment-dim", dash: undefined };
+  if (kind === "derived_from") return { stroke: "stroke-glow", text: "text-glow", dash: undefined };
+  return { stroke: "stroke-rock-500", text: "text-chalk-dim", dash: undefined };
 }
 
 function edgeLabel(e: MemoryEdge) {
@@ -369,7 +369,7 @@ function edgeLabel(e: MemoryEdge) {
 function EgoGraph({ node, onPick }: { node: MemoryNode; onPick: (id: string) => void }) {
   const [hover, setHover] = useState<number | null>(null);
   const edges = node.edges.slice(0, 12);
-  if (!edges.length) return <p className="text-[13px] text-clay-400">Zatím žádné vazby na jiné vzpomínky.</p>;
+  if (!edges.length) return <p className="text-[13px] text-rock-400">Zatím žádné vazby na jiné vzpomínky.</p>;
   const W = 360;
   const H = 220;
   const cx = W / 2;
@@ -400,7 +400,7 @@ function EgoGraph({ node, onPick }: { node: MemoryNode; onPick: (id: string) => 
               />
             );
           })}
-          <circle cx={cx} cy={cy} r={11} className="fill-verdigris stroke-clay-900" strokeWidth={2} />
+          <circle cx={cx} cy={cy} r={11} className="fill-glow stroke-rock-900" strokeWidth={2} />
           {edges.map((e, i) => (
             <g
               key={i}
@@ -420,17 +420,17 @@ function EgoGraph({ node, onPick }: { node: MemoryNode; onPick: (id: string) => 
                 cx={pos[i].x}
                 cy={pos[i].y}
                 r={7}
-                className={`${e.other.status === "active" ? "fill-parchment-dim" : "fill-clay-500"} stroke-clay-900 ${hover === i ? "stroke-verdigris" : ""}`}
+                className={`${e.other.status === "active" ? "fill-chalk-dim" : "fill-rock-500"} stroke-rock-900 ${hover === i ? "stroke-glow" : ""}`}
                 strokeWidth={2}
               />
-              <text x={pos[i].x} y={pos[i].y + (pos[i].y >= cy ? 24 : -14)} textAnchor="middle" className="fill-clay-400 font-mono text-[14px]">
+              <text x={pos[i].x} y={pos[i].y + (pos[i].y >= cy ? 24 : -14)} textAnchor="middle" className="fill-rock-400 font-mono text-[14px]">
                 {e.other.short}
               </text>
             </g>
           ))}
         </svg>
         {h && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded border border-clay-700 bg-clay-950/95 px-2 py-1 text-[12.5px]">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded border border-rock-700 bg-rock-950/95 px-2 py-1 text-[12.5px]">
             <span className={edgeClass(h.kind).text}>{edgeLabel(h)}</span> · {KIND_LABEL[h.other.kind] ?? h.other.kind}: {h.other.content}
           </div>
         )}
@@ -469,14 +469,14 @@ function Detail({ d }: { d: MemoryNode }) {
   const counts = Object.entries(d.access.counts)
     .map(([k, n]) => `${ACCESS_LABEL[k] ?? k} ${n}×`)
     .join(", ");
-  const btn = "rounded border border-clay-700 px-2.5 py-1 text-[13px] hover:bg-clay-800 disabled:opacity-50";
+  const btn = "rounded border border-rock-700 px-2.5 py-1 text-[13px] hover:bg-rock-800 disabled:opacity-50";
   return (
     <article className="space-y-5" aria-label={`Vzpomínka m:${d.short}`}>
       <div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-parchment-dim">
-          <span className={d.kind === "reflection" ? "text-verdigris" : ""}>{KIND_LABEL[d.kind] ?? d.kind}</span>
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] text-chalk-dim">
+          <span className={d.kind === "reflection" ? "text-glow" : ""}>{KIND_LABEL[d.kind] ?? d.kind}</span>
           <span title={d.scope}>{scopeLabel(d.scope)}</span>
-          <span className="font-mono text-clay-400">m:{d.short}</span>
+          <span className="font-mono text-rock-400">m:{d.short}</span>
           {d.status !== "active" && <span className="text-brass">{STATUS_LABEL[d.status]}</span>}
           {d.pinned && <span className="text-brass">připnutá</span>}
         </div>
@@ -493,12 +493,12 @@ function Detail({ d }: { d: MemoryNode }) {
               onChange={(e) => setText(e.target.value)}
               rows={Math.min(10, Math.max(3, Math.ceil(text.length / 70)))}
               aria-label="Opravený obsah vzpomínky"
-              className="w-full rounded border border-verdigris-dim bg-clay-900 px-2 py-1.5 text-[14.5px] leading-relaxed"
+              className="w-full rounded border border-glow-dim bg-rock-900 px-2 py-1.5 text-[14.5px] leading-relaxed"
               autoFocus
             />
-            <p className="mt-1 text-[12.5px] text-clay-400">Uloží se jako nová verze; původní zůstane v historii jako nahrazená.</p>
+            <p className="mt-1 text-[12.5px] text-rock-400">Uloží se jako nová verze; původní zůstane v historii jako nahrazená.</p>
             <div className="mt-2 flex gap-2">
-              <button type="submit" disabled={!text.trim() || text.trim() === d.content} className="rounded bg-verdigris px-3 py-1 text-[13px] font-medium text-clay-950 disabled:opacity-50">
+              <button type="submit" disabled={!text.trim() || text.trim() === d.content} className="rounded bg-glow px-3 py-1 text-[13px] font-medium text-rock-950 disabled:opacity-50">
                 Uložit opravu
               </button>
               <button type="button" onClick={() => setEditing(false)} className={btn}>
@@ -512,7 +512,7 @@ function Detail({ d }: { d: MemoryNode }) {
         {supersededBy && (
           <p className="mt-2 text-[13px] text-brass">
             ▲ Nahrazena novější verzí{" "}
-            <button onClick={() => select(supersededBy.other.id)} className="font-mono text-verdigris hover:underline">
+            <button onClick={() => select(supersededBy.other.id)} className="font-mono text-glow hover:underline">
               m:{supersededBy.other.short}
             </button>
           </p>
@@ -542,48 +542,48 @@ function Detail({ d }: { d: MemoryNode }) {
       </div>
 
       <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-1 text-[13px]">
-        <dt className="text-clay-400">Vznikla</dt>
+        <dt className="text-rock-400">Vznikla</dt>
         <dd>{dateTime(d.created_at)}</dd>
-        <dt className="text-clay-400">Zdroj</dt>
+        <dt className="text-rock-400">Zdroj</dt>
         <dd>
           {author}
           {prov.revised_from && (
             <>
               {" "}
               · oprava{" "}
-              <button onClick={() => select(prov.revised_from!)} className="font-mono text-verdigris hover:underline">
+              <button onClick={() => select(prov.revised_from!)} className="font-mono text-glow hover:underline">
                 m:{prov.revised_from.slice(-6)}
               </button>
             </>
           )}
         </dd>
-        <dt className="text-clay-400">Důležitost / jistota</dt>
+        <dt className="text-rock-400">Důležitost / jistota</dt>
         <dd className="tabular-nums">
           {nf(d.importance, 2)} / {nf(d.confidence, 2)} · síla {nf(d.strength, 1)}
         </dd>
         {d.entities.length > 0 && (
           <>
-            <dt className="text-clay-400">Entity</dt>
+            <dt className="text-rock-400">Entity</dt>
             <dd>{d.entities.join(", ")}</dd>
           </>
         )}
         {d.tags.length > 0 && (
           <>
-            <dt className="text-clay-400">Štítky</dt>
+            <dt className="text-rock-400">Štítky</dt>
             <dd>{d.tags.join(", ")}</dd>
           </>
         )}
-        <dt className="text-clay-400">Přístupy</dt>
+        <dt className="text-rock-400">Přístupy</dt>
         <dd>{counts || "–"}</dd>
         {d.last_access && (
           <>
-            <dt className="text-clay-400">Naposledy</dt>
+            <dt className="text-rock-400">Naposledy</dt>
             <dd>{dateTime(d.last_access)}</dd>
           </>
         )}
         {!d.has_vector && (
           <>
-            <dt className="text-clay-400">Vektor</dt>
+            <dt className="text-rock-400">Vektor</dt>
             <dd className="text-brass">▲ chybí (najde se jen fulltextem)</dd>
           </>
         )}
@@ -594,8 +594,8 @@ function Detail({ d }: { d: MemoryNode }) {
           <h3 className="mb-2 font-display text-[14px] font-semibold">Původní záznam</h3>
           {d.episodes.map((e, i) => (
             <details key={e.id} open={i === 0} className="mb-2 text-[13px]">
-              <summary className="cursor-pointer text-parchment-dim">{dateTime(e.created_at)}</summary>
-              <p className="mt-1 max-h-72 max-w-[70ch] overflow-y-auto border-l border-clay-700 pl-3 leading-relaxed break-words whitespace-pre-wrap">{e.text}</p>
+              <summary className="cursor-pointer text-chalk-dim">{dateTime(e.created_at)}</summary>
+              <p className="mt-1 max-h-72 max-w-[70ch] overflow-y-auto border-l border-rock-700 pl-3 leading-relaxed break-words whitespace-pre-wrap">{e.text}</p>
             </details>
           ))}
         </section>
@@ -609,9 +609,9 @@ function Detail({ d }: { d: MemoryNode }) {
             {d.edges.map((e, i) => (
               <li key={i} className="grid grid-cols-[8.5rem_1fr] gap-3">
                 <span className={edgeClass(e.kind).text}>{edgeLabel(e)}</span>
-                <button onClick={() => select(e.other.id)} className="text-left hover:text-verdigris">
-                  <span className="font-mono text-clay-400">m:{e.other.short}</span>{" "}
-                  <span className={e.other.status === "active" ? "" : "text-parchment-dim line-through decoration-clay-500"}>{e.other.content}</span>
+                <button onClick={() => select(e.other.id)} className="text-left hover:text-glow">
+                  <span className="font-mono text-rock-400">m:{e.other.short}</span>{" "}
+                  <span className={e.other.status === "active" ? "" : "text-chalk-dim line-through decoration-rock-500"}>{e.other.content}</span>
                 </button>
               </li>
             ))}
@@ -625,7 +625,6 @@ function Detail({ d }: { d: MemoryNode }) {
 // ——— panel ———
 
 export function MemoryPanel() {
-  const setMemoryOpen = useGolem((s) => s.setMemoryOpen);
   const link = useGolem((s) => s.link);
   const { overview, filter, records, record, items, next, loading, selected, detail, error, consolidating, consolidation, select, loadMore, consolidate, dismissConsolidation } = useMemory();
   const listRef = useRef<HTMLUListElement>(null);
@@ -637,13 +636,16 @@ export function MemoryPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-clay-700 px-4 min-[760px]:px-6">
-        <h1 className="font-display text-[15px] font-semibold">Paměť</h1>
-        <div className="ml-auto flex items-center gap-2">
+      <header className="flex shrink-0 flex-wrap items-end gap-x-4 gap-y-3 px-4 pt-6 pb-2 min-[760px]:px-6">
+        <div className="min-w-0 flex-1 basis-64">
+          <h1 className="font-display text-2xl font-semibold">Paměť</h1>
+          <p className="mt-1 text-chalk-dim">Co si Golem pamatuje z rozhovorů a odkud to ví.</p>
+        </div>
+        <div className="flex items-center gap-2">
           <button
             onClick={() => consolidate(true)}
             disabled={!!consolidating || link !== "open"}
-            className="hidden rounded px-2 py-1 text-[13px] text-parchment-dim hover:bg-clay-800 disabled:opacity-50 min-[560px]:block"
+            className="rounded-lg px-3 py-1.5 text-chalk-dim hover:bg-rock-800 disabled:opacity-50"
             title="Ukáže, co by konsolidace udělala – bez modelu a bez zápisu"
           >
             {consolidating === "dry" ? "Počítám náhled…" : "Náhled konsolidace"}
@@ -651,27 +653,24 @@ export function MemoryPanel() {
           <button
             onClick={() => consolidate(false)}
             disabled={!!consolidating || link !== "open"}
-            className="rounded border border-verdigris-dim px-2 py-1 text-[13px] text-verdigris hover:bg-clay-800 disabled:opacity-50"
+            className="rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-50"
             title="Shluky → reflexe, rozpory, archivace starých (běží i v noci sama)"
           >
             {consolidating === "run" ? "Konsoliduji…" : "Konsolidovat teď"}
-          </button>
-          <button onClick={() => setMemoryOpen(false)} className="rounded px-2 py-1 text-parchment-dim hover:bg-clay-800">
-            Zpět k relaci
           </button>
         </div>
       </header>
 
       {(consolidation || consolidating === "run") && (
-        <div className="border-b border-clay-700 bg-clay-850 px-4 py-3 min-[760px]:px-6" role="status">
+        <div className="border-b border-rock-700 bg-rock-850 px-4 py-3 min-[760px]:px-6" role="status">
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
-              {consolidating === "run" && <p className="text-[13.5px] text-parchment-dim">Konsoliduji – s modelem to trvá zhruba minutu.</p>}
+              {consolidating === "run" && <p className="text-[13.5px] text-chalk-dim">Konsoliduji – s modelem to trvá zhruba minutu.</p>}
               {consolidation?.ok && consolidation.report && <ConsolidationResult r={consolidation.report} />}
               {consolidation && !consolidation.ok && <p className="text-[13.5px] text-cinnabar">Konsolidace selhala: {consolidation.error}</p>}
             </div>
             {consolidation && (
-              <button onClick={dismissConsolidation} className="shrink-0 rounded px-2 text-parchment-dim hover:bg-clay-800" aria-label="Zavřít výsledek konsolidace">
+              <button onClick={dismissConsolidation} className="shrink-0 rounded px-2 text-chalk-dim hover:bg-rock-800" aria-label="Zavřít výsledek konsolidace">
                 ×
               </button>
             )}
@@ -679,15 +678,15 @@ export function MemoryPanel() {
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {overview ? <Overview o={overview} /> : !error && <p className="px-6 py-4 text-parchment-dim">Načítám…</p>}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {overview ? <Overview o={overview} /> : !error && <p className="px-6 py-4 text-chalk-dim">Načítám…</p>}
         {error && !detail && !record && <p className="px-6 py-3 text-[13.5px] text-cinnabar">{error}</p>}
 
-        <div className="grid grid-cols-1 min-[900px]:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
-          <section aria-label="Vzpomínky" className={`border-clay-700 min-[900px]:border-r ${narrowDetail ? "hidden min-[900px]:block" : ""}`}>
+        <div className="grid flex-1 grid-cols-1 min-[900px]:grid-cols-[minmax(320px,420px)_minmax(0,1fr)]">
+          <section aria-label="Vzpomínky" className={`border-rock-700 min-[900px]:border-r ${narrowDetail ? "hidden min-[900px]:block" : ""}`}>
             <Filters o={overview} />
             {empty ? (
-              <p className="px-3 py-4 text-[13.5px] text-parchment-dim">{showRecords ? "Žádný takový rozhovor. Přibývají samy, když se na něco zeptáš a nic z toho nestojí za vzpomínku." : "Žádná vzpomínka neodpovídá filtru."}</p>
+              <p className="px-3 py-4 text-[13.5px] text-chalk-dim">{showRecords ? "Žádný takový rozhovor. Přibývají samy, když se na něco zeptáš a nic z toho nestojí za vzpomínku." : "Žádná vzpomínka neodpovídá filtru."}</p>
             ) : (
               <ul ref={listRef} className={loading ? "opacity-60" : ""}>
                 {showRecords
@@ -696,7 +695,7 @@ export function MemoryPanel() {
               </ul>
             )}
             {next != null && (
-              <button onClick={loadMore} className="m-3 rounded px-2 py-1 text-[13px] text-verdigris hover:bg-clay-800">
+              <button onClick={loadMore} className="m-3 rounded px-2 py-1 text-[13px] text-glow hover:bg-rock-800">
                 Načíst starší
               </button>
             )}
@@ -705,7 +704,7 @@ export function MemoryPanel() {
             aria-label="Detail vzpomínky"
             className={`px-4 py-4 min-[760px]:px-6 min-[900px]:sticky min-[900px]:top-0 min-[900px]:max-h-[calc(100dvh-5.25rem)] min-[900px]:self-start min-[900px]:overflow-y-auto ${narrowDetail ? "" : "hidden min-[900px]:block"}`}
           >
-            <button onClick={() => select(null)} className="mb-3 rounded px-2 py-1 text-[13px] text-parchment-dim hover:bg-clay-800 min-[900px]:hidden">
+            <button onClick={() => select(null)} className="mb-3 rounded px-2 py-1 text-[13px] text-chalk-dim hover:bg-rock-800 min-[900px]:hidden">
               Zpět na seznam
             </button>
             {error && (detail || record) && <p className="mb-3 text-[13.5px] text-cinnabar">{error}</p>}
@@ -714,7 +713,7 @@ export function MemoryPanel() {
             ) : record ? (
               <RecordDetail r={record} />
             ) : (
-              <p className="max-w-[52ch] text-[13.5px] text-parchment-dim">
+              <p className="max-w-[52ch] text-[13.5px] text-chalk-dim">
                 {selected ? "Načítám…" : showRecords ? "Vyber rozhovor vlevo: uvidíš celé znění a z čeho agent vycházel." : "Vyber vzpomínku vlevo: uvidíš, odkud pochází, jak často ji agent použil a s čím souvisí. Opravit ji můžeš přímo tady."}
               </p>
             )}

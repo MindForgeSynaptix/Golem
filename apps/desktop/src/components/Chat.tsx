@@ -20,6 +20,14 @@ export function Chat() {
   useEffect(() => {
     if (stick.current && items.length) v.scrollToIndex(items.length - 1, { align: "end" });
   }, [items, v]);
+  // pole zprávy se zvětšilo (hlas, delší text) → konec chatu zůstane vidět
+  useEffect(() => {
+    const el = parent.current;
+    if (!el) return;
+    const o = new ResizeObserver(() => stick.current && (el.scrollTop = el.scrollHeight));
+    o.observe(el);
+    return () => o.disconnect();
+  }, []);
 
   return (
     <div

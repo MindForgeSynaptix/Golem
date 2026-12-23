@@ -14,8 +14,8 @@ pub mod workflow;
 
 pub use golem_policy::{PolicyMatcher, load_policy};
 pub use runner::{
-    AgentRuntime, ApprovalRequest, Approver, DenyAll, MAX_CHECKPOINTS, RewindReport, RunOutcome,
-    Session, text_message, user_prompt_text,
+    AgentRuntime, ApprovalRequest, Approver, DenyAll, IMAGE_CHARS, MAX_CHECKPOINTS, RewindReport,
+    RunOutcome, Session, image_blob, text_message, user_prompt_text,
 };
 pub use guards::Guards;
 pub use memory::{MemoryCue, MemoryHooks, RecalledMemories, RunMemoryReport};

@@ -67,6 +67,6 @@ mod tests {
         ))
         .unwrap();
         let cfg = McpConfig::from_json(&src).unwrap();
-        assert!(cfg.servers.contains_key("golem-media"));
+        assert!(cfg.servers.contains_key("filesystem-docs"));
     }
 }

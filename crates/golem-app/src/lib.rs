@@ -3,8 +3,15 @@
 //! API pro desktop) a později desktop (Tauri).
 
 pub mod backup;
+pub mod evolve;
+pub mod gate;
+pub mod gpulease;
 pub mod kb;
 pub mod kvslots;
+pub mod media;
+pub mod sounds;
+pub mod video;
+pub mod voice;
 pub mod memory;
 pub mod monitor;
 pub mod notify;
@@ -13,5 +20,8 @@ pub mod persona;
 pub mod secrets;
 pub mod session;
 pub mod setup;
+pub mod skills;
+pub mod train;
 
+pub use golem_gpu as gpu;
 pub use setup::GolemEnv;

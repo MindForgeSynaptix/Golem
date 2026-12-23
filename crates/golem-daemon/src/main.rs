@@ -3,6 +3,7 @@
 //! auditu, spustí supervisor hlavního LLM (`[supervisor]`, `[llm.main]`) a bránu s `/health`
 //! a `/status`. Ctrl+C: zastaví LLM i bránu.
 
+mod gpu;
 mod llama;
 mod scheduler;
 mod supervisor;
@@ -114,8 +115,16 @@ async fn shutdown_signal() -> &'static str {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Hlavní vlákno má ve Windows jen 1 MB zásobníku a stav asynchronního těla se do něj nevejde.
+fn main() -> anyhow::Result<()> {
+    let body = || tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(run());
+    match std::thread::Builder::new().name("main".into()).stack_size(16 << 20).spawn(body)?.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     let args = Args::parse();
     let root = golem_root()?;
@@ -249,21 +258,21 @@ async fn main() -> anyhow::Result<()> {
 
     // embedding server NCM ([llm.embed], docs/06): vlastní supervisor, bez notifikací. Startuje
     // před hlavním modelem – ten si přes `--fit` bere volnou VRAM a musí už vidět, co je obsazené.
-    let mut embed_state = None;
-    let embed_task = if args.no_llm {
-        None
-    } else {
-        match llama::build_aux(&cfg, &root, "embed") {
+    let start_aux = |section: &str, vram_mib: u32, without: &str| {
+        if args.no_llm {
+            return None;
+        }
+        match llama::build_aux(&cfg, &root, section) {
             Ok(Some(c)) => {
                 let date = chrono::Local::now().format("%Y-%m-%d");
-                tracing::info!("embedding server: {}", c.display());
+                tracing::info!("{section} server: {}", c.display());
                 let spec = ProcSpec {
-                    name: "llama-embed".into(),
+                    name: format!("llama-{section}"),
                     health_url: c.health_url(),
                     program: c.program.clone(),
                     args: c.args.clone(),
                     cwd: root.clone(),
-                    log_path: data_dir.join("logs").join(format!("llama-embed-{date}.log")),
+                    log_path: data_dir.join("logs").join(format!("llama-{section}-{date}.log")),
                 };
                 let policy = RestartPolicy {
                     startup_timeout: Duration::from_secs(120),
@@ -271,17 +280,41 @@ async fn main() -> anyhow::Result<()> {
                 };
                 let event_store: Arc<dyn EventStore> = store.clone();
                 let (sup, state) = Supervisor::new(spec, policy, Some(event_store));
-                embed_state = Some(state);
-                Some(tokio::spawn(sup.run(shutdown_rx.clone())))
+                let resident: Arc<dyn golem_app::gpu::Resident> = Arc::new(gpu::ProcResident::new(
+                    &format!("llama-{section}"),
+                    vram_mib,
+                    c.health_url().trim_end_matches("/health").to_string(),
+                    sup.control(),
+                    None,
+                    Duration::from_secs(120),
+                ));
+                Some((tokio::spawn(sup.run(shutdown_rx.clone())), (state, resident)))
             }
             Ok(None) => None,
             Err(e) => {
-                tracing::warn!("embedding server se nespustí: {e} (paměť pojede jen přes fulltext)");
+                tracing::warn!("{section} server se nespustí: {e} ({without})");
                 None
             }
         }
     };
+    // residenti GPU arbitra v pořadí, ve kterém se vracejí: hlavní model poslední (`--fit`)
+    let mut residents: Vec<Arc<dyn golem_app::gpu::Resident>> = vec![];
+    let (embed_task, embed_state) =
+        start_aux("embed", 950, "paměť pojede jen přes fulltext").unzip();
+    let embed_state = embed_state.map(|(state, resident)| {
+        residents.push(resident);
+        state
+    });
+    // reranker knowledge base ([llm.rerank]): uspává se, startuje po embeddingu
+    let rerank_task = start_aux("rerank", 320, "knowledge base řadí bez něj").map(|(t, (_, resident))| {
+        residents.push(resident);
+        t
+    });
 
+    let gpu_cfg = |k: &str| cfg.get("gpu").and_then(|g| g.get(k));
+    let gpu_wait = Duration::from_secs(
+        gpu_cfg("lease_timeout_s").and_then(Value::as_integer).unwrap_or(900).max(1) as u64,
+    );
     // supervisor hlavního LLM
     let sup_task = if let (true, Some(c)) = (llm_enabled, command) {
         let date = chrono::Local::now().format("%Y-%m-%d");
@@ -307,7 +340,25 @@ async fn main() -> anyhow::Result<()> {
             ..Default::default()
         };
         let event_store: Arc<dyn EventStore> = store.clone();
+        let start_timeout = policy.startup_timeout;
         let (sup, mut state_rx) = Supervisor::new(spec, policy, Some(event_store));
+        let kv = gpu::KvKeeper {
+            dir: root.join(
+                cfg.get("llm")
+                    .and_then(|l| l.get("main"))
+                    .and_then(|m| m.get("slot_save_path"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("data/kv-slots"),
+            ),
+            save: gpu_cfg("release_order")
+                .and_then(Value::as_array)
+                .is_none_or(|a| a.iter().any(|s| s.as_str() == Some("kv_save_sleep"))),
+            idle_wait: gpu_wait,
+        };
+        let main_mib = golem_app::gpu::LeaseKind::LlmMain.vram_mib();
+        residents.push(Arc::new(gpu::ProcResident::new(
+            "llama-main", main_mib, format!("http://{}:{}", c.host, c.port), sup.control(), Some(kv), start_timeout,
+        )));
         // stav supervisoru → /status
         let sup_notifier = notifier.clone();
         tokio::spawn(async move {
@@ -424,6 +475,29 @@ async fn main() -> anyhow::Result<()> {
             None
         }
     };
+
+    // GPU arbiter: média a trénink si GPU půjčují, modely se na tu dobu odloží
+    if let Some((h, _)) = &hub {
+        // jeden zapisovač, ať žádost, přidělení a vrácení jdou do auditu v pořadí
+        let (gpu_tx, mut gpu_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+        let events = store.clone();
+        tokio::spawn(async move {
+            while let Some(draft) = gpu_rx.recv().await {
+                if let Err(e) = events.append(draft).await {
+                    tracing::warn!("event gpu se nezapsal: {e}");
+                }
+            }
+        });
+        h.set_status(status_rx.clone());
+        h.set_gpu(golem_app::gpu::GpuArbiter::new(
+            residents,
+            Arc::new(golem_app::gpu::NvidiaSmi),
+            gpu_cfg("reserve_mib").and_then(Value::as_integer).unwrap_or(512).max(0) as u32,
+            Some(Arc::new(move |kind: &str, payload| {
+                let _ = gpu_tx.send(Event::draft(kind, payload));
+            })),
+        ));
+    }
 
     // konektor Telegram ([connectors.telegram]; token ve Windows Credential Manageru)
     let tg_task = match &hub {
@@ -611,6 +685,10 @@ async fn main() -> anyhow::Result<()> {
     };
 
     tracing::info!("GOLEM démon na http://{addr} (kořen {})", root.display());
+    // noční sebezlepšování ([evolve] enabled), jen když agent nepracuje
+    let evolve_task = hub
+        .as_ref()
+        .map(|(h, _)| tokio::spawn(h.clone().evolve_nightly(shutdown_rx.clone())));
     let srv = tokio::spawn({
         let addr = addr.clone();
         let rx = shutdown_rx.clone();
@@ -620,13 +698,16 @@ async fn main() -> anyhow::Result<()> {
     let why = shutdown_signal().await;
     tracing::info!("ukončuji ({why})…");
     let _ = shutdown_tx.send(true);
+    if let Some(t) = evolve_task {
+        let _ = t.await;
+    }
     if let Some(t) = sched_task {
         let _ = t.await;
     }
     if let Some(t) = sup_task {
         let _ = t.await;
     }
-    if let Some(t) = embed_task {
+    for t in [embed_task, rerank_task].into_iter().flatten() {
         let _ = t.await;
     }
     if let Some(t) = tg_task {

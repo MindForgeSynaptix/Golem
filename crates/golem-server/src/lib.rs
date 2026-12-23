@@ -3,8 +3,17 @@
 //! a `/status` chrání lokální token (`data/auth.token`; UI ho čte ze souboru, WS ho posílá
 //! v `?token=`, REST v `Authorization: Bearer`). OpenAI `/v1` (modul `openai`); později MCP `/mcp`.
 
+pub mod gpu;
 pub mod hub;
+mod media;
+mod voice;
 pub mod openai;
+mod panels;
+mod childjob;
+mod evolve;
+mod kb;
+mod train;
+mod skills;
 pub mod telegram;
 
 use std::path::Path;
@@ -120,7 +129,10 @@ pub fn api_router(hub: Arc<Hub>, token: String) -> Router {
         .route("/api/sessions", get(api_sessions))
         .route("/api/monitor", get(api_monitor))
         .route("/metrics", get(metrics))
-        .with_state(state)
+        .with_state(state.clone())
+        .merge(media::router(state.clone()))
+        .merge(voice::router(state))
+        .merge(gpu::router(hub.clone(), token.clone()))
         .merge(openai::router(hub, token))
 }
 

@@ -9,7 +9,6 @@
 | git, ffmpeg | ✅ | verze, média |
 | NVIDIA driver 621.47, RTX 4060 8 GB | ✅ | CUDA inference |
 | llama.cpp b13141 (CUDA 12.4) v `ProjectHermes/LocalAI/llamacpp` | ✅ | Qwen4 |
-| stable-diffusion.cpp (Vulkan) v `LocalAI/imagegen/bin` | ✅ | obrázky |
 | Rust (rustup, cargo) | ✅ 1.100.1 (14. 12. 2026) | jádro – **F1** |
 | MSVC Build Tools 2022 (C++) | ✅ | Rust na Windows, Tauri |
 | pnpm | ❌ | UI – F2 |
@@ -60,8 +59,7 @@ strata launch --plan --family qwen4-35b-a3b --model Compact
 winget install --id UnslothAI.Unsloth -e
 ```
 
-Používá se jako samostatná aplikace (AGPL-3.0). Pro náš trenažér stačí knihovna Unsloth Core
-v `python/` (kap. 4).
+Je to nepovinná samostatná aplikace (AGPL-3.0). Trenažér GOLEMa ji nepotřebuje, stačí mu `python/` (kap. 4).
 
 ## 1c. Na jiném počítači (po `git clone`)
 
@@ -73,7 +71,8 @@ V repozitáři nejsou velké a cizí soubory. Doplň je a cesty uprav v `config/
 | llama.cpp (Windows CUDA, build 13141+) | `[paths] llamacpp_dir` – výchozí `../ProjectHermes/…` je složka autora | nespustí se model |
 | hlavní model a mmproj (GGUF) | `model/` podle `[llm.main]` | nespustí se model |
 | embedding model (GGUF) | `model/embed/` podle `[llm.embed]` | paměť a knowledge base hledají jen fulltextem |
-| stable-diffusion.cpp, sdílené skilly, skener modelů | `[paths] sdcpp_dir`, `[skills] external_dirs`, `[paths] security_scanner` | volitelné |
+| sdílené skilly, skener modelů | `[skills] external_dirs`, `[paths] security_scanner` | volitelné |
+| obrázky, hlas, hudba, PDF | kap. 6 | příslušné nástroje jsou vypnuté |
 
 `python scripts\check_env.py` vypíše, co chybí.
 
@@ -110,12 +109,16 @@ pak se napojí na crates workspace.
 ```powershell
 uv python install 3.13
 cd python
-uv sync --python 3.13                     # podle python/pyproject.toml (workspace)
-uv run --package golem-trainer python -c "import torch; print(torch.cuda.is_available())"
+uv sync --python 3.13 --package golem-trainer --extra ml   # stáhne asi 3 GB
+.venv/Scripts/python.exe -c "import torch; print(torch.cuda.is_available())"
+cd ..
+python scripts/fetch_models.py trainer    # převod do GGUF (skripty llama.cpp)
+golem train                               # přehled specialistů
 ```
 
 PyTorch s CUDA se instaluje z indexu PyTorch (nastaveno v `python/pyproject.toml` →
-`[tool.uv.sources]`). Unsloth a ACE-Step mají vlastní požadavky – ověřit jejich README při instalaci.
+`[tool.uv.sources]`). Python a cache mohou zůstat v projektu: `UV_PYTHON_INSTALL_DIR` a `UV_CACHE_DIR` pod `data/cache/`.
+První trénink stáhne základní model do `model/hf/` (Qwen3-0.6B 1,5 GB).
 
 ## 5. Nativní knihovny (F3/F4, až budou potřeba)
 
@@ -130,10 +133,24 @@ winget install --id Google.Protobuf -e
 | Fáze | Model | Kam |
 |---|---|---|
 | F3 | embedding: `Qwen3-Embedding-0.6B-Q8_0.gguf` z repa Qwen/Qwen3-Embedding-0.6B-GGUF (639 MB, SHA-256 06507c7b…c3e439) | `model/embed/` |
-| F3 | bge-reranker-v2-m3 Q4_K_M GGUF | `model/rerank/` |
-| F4 | Parakeet TDT 0.6B v3 (sherpa-onnx), Silero VAD, Piper cs_CZ, Kokoro | `model/voice/` |
-| F4 | Z-Image Turbo nebo FLUX.2 klein (GGUF) + text encoder | `model/image/` (nebo LocalAI/imagegen/models) |
-| F4 | ACE-Step 1.5 turbo 2B, Stable Audio Open Small | `model/audio/` (stahuje media worker) |
+| F3 | reranker knowledge base (bez něj hledání jen hůř řadí): `bge-reranker-v2-m3-Q4_K_M.gguf` z repa gpustack/bge-reranker-v2-m3-GGUF (438 MB, SHA-256 e186a244…8b3673) | `model/rerank/` |
+| F4 | obrázky, hlas, hudba a efekty, čtečka PDF | stáhne je skript, viz níž |
+
+**Média (F4).** Seznam souborů s adresami, otisky a licencemi je v `config/downloads.toml`; skript stahuje jen
+z oficiálních zdrojů, naváže přerušené stahování a ověří SHA-256:
+
+```powershell
+python scripts\fetch_models.py --list        # jen vypsat, co se stáhne
+python scripts\fetch_models.py image         # obrázky, ~14 GB
+python scripts\fetch_models.py audio         # hudba a efekty, ~9 GB
+python scripts\fetch_models.py voice         # hlas, ~0,7 GB
+python scripts\fetch_models.py docs          # čtečka PDF, 4 MB
+python scripts\build_voice.py                # sestaví golem-voice
+cargo build --release                        # vedle golem.exe vznikne i golem-doc a golem-screen
+```
+
+Video potřebuje ffmpeg v PATH (`winget install --id Gyan.FFmpeg -e`), 3D modely nainstalovaný Blender.
+Co chybí, to se v aplikaci vypne a panel Konektory napíše proč.
 
 Každý nový GGUF: `python ..\ProjectHermes\LocalAI\model_security_scanner.py <soubor>`.
 

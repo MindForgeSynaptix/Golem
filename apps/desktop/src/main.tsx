@@ -2,10 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { useGolem } from "./store";
+import { levels, useVoice } from "./voice";
 import "./styles.css";
 
 // vývoj: store v konzoli (window.golem.getState())
-if (import.meta.env.DEV) (window as unknown as { golem: typeof useGolem }).golem = useGolem;
+if (import.meta.env.DEV) Object.assign(window, { golem: useGolem, golemVoice: useVoice, golemLevels: levels });
 
 // ?demo=N – syntetická relace pro výkonový test (bez démona)
 const demo = Number(new URLSearchParams(location.search).get("demo"));
