@@ -105,24 +105,6 @@ pub enum LlmError {
     Cancelled,
 }
 
-#[cfg(test)]
-mod error_tests {
-    use super::LlmError;
-
-    #[test]
-    fn transient_errors() {
-        let http = |status| LlmError::Http {
-            status,
-            body: String::new(),
-        };
-        assert!(LlmError::Connection("error decoding response body".into()).is_transient());
-        assert!(http(503).is_transient() && http(502).is_transient() && http(429).is_transient());
-        assert!(!http(400).is_transient() && !http(500).is_transient());
-        assert!(!LlmError::Cancelled.is_transient());
-        assert!(!LlmError::Protocol("x".into()).is_transient());
-    }
-}
-
 impl LlmError {
     /// Přechodná chyba, po které má smysl stejný požadavek zopakovat: spadlé nebo přerušené
     /// spojení (i stream useknutý uprostřed odpovědi) a stavy HTTP, kterými server hlásí
@@ -191,5 +173,23 @@ pub fn default_profile(kind: TaskKind) -> &'static str {
         TaskKind::Chat | TaskKind::Summary | TaskKind::Memory => "fast",
         TaskKind::Structured | TaskKind::Judge => "precise",
         TaskKind::Voice => "voice",
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::LlmError;
+
+    #[test]
+    fn transient_errors() {
+        let http = |status| LlmError::Http {
+            status,
+            body: String::new(),
+        };
+        assert!(LlmError::Connection("error decoding response body".into()).is_transient());
+        assert!(http(503).is_transient() && http(502).is_transient() && http(429).is_transient());
+        assert!(!http(400).is_transient() && !http(500).is_transient());
+        assert!(!LlmError::Cancelled.is_transient());
+        assert!(!LlmError::Protocol("x".into()).is_transient());
     }
 }
