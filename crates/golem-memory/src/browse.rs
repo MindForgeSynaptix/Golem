@@ -297,7 +297,7 @@ impl SqliteMemory {
         Ok(json!({
             "days": days,
             "access": m,
-            "cite_rate": (retrieved > 0).then(|| used as f64 / retrieved as f64),
+            "cite_rate": (retrieved > 0).then_some(used as f64 / retrieved as f64),
         }))
     }
 
