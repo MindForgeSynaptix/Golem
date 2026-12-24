@@ -19,6 +19,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import third_party_licenses
 from golem_common import ROOT, utf8_console
 
 VERSION = "1.0"  # stejná jako v okně aplikace (Sidebar.tsx)
@@ -124,6 +125,7 @@ def stage() -> None:
     if patched == text:
         sys.exit("v config/golem.toml chybí [voice] exe")
     cfg.write_text(patched, encoding="utf-8", newline="\n")
+    print(third_party_licenses.write(STAGE / "THIRD-PARTY-LICENSES.txt"))
 
 
 def check_private() -> None:

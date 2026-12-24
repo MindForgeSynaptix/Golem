@@ -8,6 +8,7 @@ use clap::Subcommand;
 use golem_app::GolemEnv;
 use golem_app::kb::{KbSettings, import_path, import_url};
 use golem_app::memory::project_scope;
+use golem_app::scan::{Scans, may_be_scan};
 use golem_memory::{AddOutcome, KnowledgeBase};
 
 #[derive(Subcommand)]
@@ -115,6 +116,13 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
         KbAction::Add { targets, scope } => {
             let scope = scope_arg(scope)?;
             let mut ok = true;
+            let mut scans = None;
+            if targets.iter().any(|t| may_be_scan(t)) {
+                scans = Scans::from_env(&env, settings.scan_pages).await;
+            }
+            if let Some(s) = &mut scans {
+                s.on_page = Some(Arc::new(|n, total| eprintln!("  sken: strana {n} z {total}")));
+            }
             for t in targets {
                 if t.starts_with("http://") || t.starts_with("https://") {
                     let Some(web) = env.web_config() else {
@@ -137,7 +145,7 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
                     }
                     continue;
                 }
-                let rep = import_path(&kb, &settings, &PathBuf::from(t), &scope).await?;
+                let rep = import_path(&kb, &settings, &PathBuf::from(t), &scope, scans.as_ref()).await?;
                 println!(
                     "{t}: přidáno {}, aktualizováno {}, beze změny {}, úseků {}",
                     rep.added, rep.updated, rep.unchanged, rep.chunks
@@ -252,6 +260,7 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
                 return Ok(false);
             };
             kb.remove(&d.id).await.map_err(kb_err)?;
+            golem_app::scan::forget(&env.data_dir(), &d.source);
             println!("Odebráno: {} ({})", d.title, d.source);
             Ok(true)
         }

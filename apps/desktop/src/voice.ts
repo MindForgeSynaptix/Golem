@@ -75,6 +75,11 @@ let reading = false;
 let began = false;
 /** Hlavička zvuku, ke které přijde binární rámec. */
 let head: { rate: number; text: string } | null = null;
+/** Než model odpoví, řekne Golem krátkou hlášku („Hmm.“); po téhle době ticha. */
+const FILLER_MS = 250;
+let fillerTimer: ReturnType<typeof setTimeout> | undefined;
+/** Hláška v tomto běhu a kdy dohraje. */
+let filler: { text: string; until: number } | null = null;
 let openUntil = 0;
 /** Další běh je odpověď na hlas, i když už je mikrofon zavřený (držená zkratka). */
 let wantReply = false;
@@ -123,7 +128,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
       // mikrofon i spojení naráz; co se řekne během načítání modelu, čeká ve frontě
       await Promise.all([openSocket(), openMic()]);
       if (mine !== turn) return;
-      send({ op: "listen" });
+      send({ op: "listen", voice: voiceName() });
     } catch (e) {
       if (mine !== turn) return;
       get().stop();
@@ -291,6 +296,8 @@ function play(pcm: ArrayBuffer) {
   const at = Math.max(ctx.currentTime + 0.02, playUntil);
   playUntil = at + buf.duration + 0.12;
   playing.add(src);
+  // přepis dorazí až chvíli po dohrání
+  if (filler?.until === Infinity) filler.until = Date.now() + (playUntil - ctx.currentTime) * 1000 + 3000;
   const show = setTimeout(() => playing.has(src) && useVoice.setState({ saying: text }), (at - ctx.currentTime) * 1000);
   src.onended = () => {
     clearTimeout(show);
@@ -314,6 +321,7 @@ function rest() {
 }
 
 function silence() {
+  clearTimeout(fillerTimer);
   const stopped = playing;
   if (stopped.size) ownEnded = Date.now();
   playing = new Set();
@@ -333,6 +341,7 @@ interface Heard {
   text?: string;
   error?: string;
   rate?: number;
+  filler?: boolean;
   command?: Command | null;
   addressed?: string | null;
 }
@@ -344,18 +353,21 @@ function heard(m: Heard) {
       if (v.mode !== "off") useVoice.setState({ opening: false });
       break;
     case "speech":
+      clearTimeout(fillerTimer);
       useVoice.setState({ hearing: true, partial: "" });
+      ahead(m);
       // jen ztišit; umlčí až skutečné slovo, ne zakašlání
       if (v.speaking && v.info?.barge_in !== false && out) out.gain.gain.value = 0.2;
       break;
     case "partial":
       useVoice.setState({ partial: m.text ?? "" });
-      if (v.speaking && v.info?.barge_in !== false && !v.wakeOnly && !echo(m.text ?? "")) v.hush();
+      ahead(m);
+      if (v.speaking && v.info?.barge_in !== false && !v.wakeOnly && !echo(m.text ?? "", 1) && !ownFiller(m)) v.hush();
       break;
     case "text":
       useVoice.setState({ hearing: false, partial: "" });
       if (out) out.gain.gain.value = 1;
-      if (m.text?.trim() && !(Date.now() < heardOwnUntil() && echo(m.text))) sentence(m.text.trim(), m.command ?? null, m.addressed ?? null);
+      if (m.text?.trim() && !(Date.now() < heardOwnUntil() && (echo(m.text) || ownFiller(m)))) sentence(m.text.trim(), m.command ?? null, m.addressed ?? null);
       break;
     case "closed":
       if (v.mode !== "off" && !mic) useVoice.setState({ mode: "off", opening: false, hearing: false, partial: "" });
@@ -363,6 +375,7 @@ function heard(m: Heard) {
     case "audio":
       head = { rate: m.rate ?? 24000, text: m.text ?? "" };
       lately = [...lately.slice(-5), head.text];
+      if (m.filler) filler = { text: head.text, until: Infinity };
       break;
     case "spoken":
       allSaid = true;
@@ -376,12 +389,40 @@ function heard(m: Heard) {
   }
 }
 
-/** Většina slov zazněla právě od Golema → ozvěna. */
-function echo(text: string): boolean {
+/** Většina slov zazněla právě od Golema → ozvěna. Přepis komolí koncovky, stačí začátky slov. Kratší hotová věta může být odpověď („ano“), proto `min`. */
+function echo(text: string, min = 3): boolean {
   if (!lately.length) return false;
-  const own = new Set(plain(lately.join(" ")).split(/[^a-z0-9]+/));
-  const words = plain(text).split(/[^a-z0-9]+/).filter(Boolean);
-  return words.length >= 3 && words.filter((w) => own.has(w)).length / words.length >= 0.75;
+  const own = new Set(words(lately.join(" ")).map((w) => w.slice(0, 4)));
+  const said = words(text).map((w) => w.slice(0, 4));
+  return said.length >= min && said.filter((w) => own.has(w)).length / said.length >= 0.75;
+}
+
+/** Mikrofon zachytil hlášku. Bývá na `echo` moc krátká a přepis ji slyší nepřesně, proto stačí začátky slov. */
+function ownFiller(m: Heard): boolean {
+  if (!filler || m.command || Date.now() > filler.until) return false;
+  const own = words(filler.text).map((w) => w.slice(0, 3));
+  const said = words(m.text ?? "");
+  return said.length <= own.length + 1 && said.filter((w) => /^[ehmu]+$/.test(w) || own.includes(w.slice(0, 3))).length * 2 >= said.length;
+}
+
+/** Co zatím zaznělo, dostane model hned, ať po konci věty čte jen zbytek. */
+function ahead(m: Heard) {
+  const v = useVoice.getState();
+  const g = useGolem.getState();
+  if (v.mode !== "talk" && v.mode !== "hold") return;
+  const open = !v.wakeOnly || v.mode === "hold" || Date.now() < openUntil;
+  if ((m.addressed == null && !open) || m.command || g.approvals.length) return;
+  const text = m.text ?? "";
+  if (Date.now() < heardOwnUntil() && (echo(text) || (text && ownFiller(m)))) return;
+  const said = message(text, m.addressed ?? null);
+  // na začátku řeči ještě nic nezaznělo, model si ale může přečíst pokyn k hlasu
+  if (said || (m.event === "speech" && !v.speaking)) g.prepare(said);
+}
+
+/** Přepis → zpráva: bez oslovení a s velkým písmenem. Příprava i odeslání musí dát stejný text. */
+function message(text: string, addressed: string | null): string {
+  const said = (addressed || text).trim();
+  return said && said[0].toUpperCase() + said.slice(1);
 }
 
 function sentence(text: string, command: Command | null, addressed: string | null) {
@@ -439,12 +480,20 @@ function sentence(text: string, command: Command | null, addressed: string | nul
     v.read(tr("Nerozuměl jsem. Řekni povoluji, nebo zamítám."));
     return;
   }
-  const said = addressed || text;
-  if (!said.trim()) return;
+  const said = message(text, addressed);
+  if (!said) return;
   v.hush();
   g.setView("chat");
   wantReply = true;
-  g.send(said[0].toUpperCase() + said.slice(1), true);
+  g.send(said, true);
+  if (busy) return;
+  filler = null;
+  began = false;
+  fillerTimer = setTimeout(() => {
+    if (began || playing.size) return;
+    openOut();
+    send({ op: "filler", text: said, voice: voiceName() });
+  }, FILLER_MS);
 }
 
 const plain = (s: string) =>
@@ -452,6 +501,8 @@ const plain = (s: string) =>
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
+/** Slova k porovnání; přepis občas slyší češtinu polsky („Wydrž, przemyślim“). */
+const words = (s: string) => plain(s).replace(/w/g, "v").replace(/rz/g, "r").split(/[^a-z0-9]+/).filter(Boolean);
 
 function lastAnswer(): string | null {
   const t = useGolem.getState().items.findLast((i) => i.kind === "turn" && i.steps.some((s) => s.kind === "text"));
@@ -483,13 +534,15 @@ onServer((m: any) => {
     // text před nástrojem dořekne hned, na pokračování nečeká
     else if (ev.kind === "tool.call.requested") {
       openOut();
-      say(began ? "\n" : tr("Moment, podívám se na to.\n"));
+      say(began || filler ? "\n" : tr("Moment, podívám se na to.\n"));
       began = true;
     }
   } else if (m.type === "run_started") {
     reading = m.session_id === current && (v.mode === "talk" || wantReply);
     wantReply = false;
     began = false;
+  } else if (m.type === "error") {
+    clearTimeout(fillerTimer);
   } else if (m.type === "run_finished") {
     if (reading) say("", true);
     reading = false;

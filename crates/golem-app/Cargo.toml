@@ -45,6 +45,7 @@ keyring.workspace = true
 golem-memory.workspace = true
 async-trait.workspace = true
 futures.workspace = true
+base64.workspace = true
 
 [dev-dependencies]
 sqlx.workspace = true

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, anyhow, bail};
 use golem_app::kb::{KbSettings, import_path, import_url, kb_scopes};
 use golem_app::memory::project_scope;
+use golem_app::scan::{Scans, may_be_scan};
 use golem_memory::{AddOutcome, KnowledgeBase};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ struct Import {
     state: &'static str,
     /// Co se právě přidává.
     now: String,
+    /// Kolikátá naskenovaná strana z kolika se čte.
+    page: Option<(usize, usize)>,
     added: usize,
     updated: usize,
     unchanged: usize,
@@ -116,6 +119,7 @@ impl Hub {
         }
         let scope = project.map_or_else(|| "global".to_string(), |p| project_scope(Path::new(p)));
         let me = self.me();
+        let env = self.env().clone();
         tokio::spawn(async move {
             // i kdyby import zpanikařil, další musí jít spustit
             struct End;
@@ -125,8 +129,15 @@ impl Hub {
                 }
             }
             let end = End;
+            let mut scans = None;
+            if targets.iter().any(|t| may_be_scan(t)) {
+                scans = Scans::from_env(&env, settings.scan_pages).await;
+            }
+            if let Some(s) = &mut scans {
+                s.on_page = Some(Arc::new(|n, total| with(|i| i.page = Some((n, total)))));
+            }
             for t in &targets {
-                with(|i| i.now = t.clone());
+                with(|i| (i.now, i.page) = (t.clone(), None));
                 if let (true, Some(web)) = (is_web(t), &web) {
                     let r = import_url(&kb, web, t, &scope).await;
                     with(|i| match r {
@@ -137,7 +148,7 @@ impl Hub {
                     });
                     continue;
                 }
-                let r = import_path(&kb, &settings, &PathBuf::from(t), &scope).await;
+                let r = import_path(&kb, &settings, &PathBuf::from(t), &scope, scans.as_ref()).await;
                 with(|i| match r {
                     Ok(r) => {
                         i.added += r.added;
@@ -160,8 +171,12 @@ impl Hub {
 
     pub(crate) async fn kb_remove(&self, id: &str) -> anyhow::Result<Value> {
         let (_, kb) = self.kb().await?;
+        let doc = kb.resolve_doc(id).await.map_err(err)?;
         if !kb.remove(id).await.map_err(err)? {
             bail!("dokument už v seznamu není");
+        }
+        if let Some(d) = doc {
+            golem_app::scan::forget(&self.env().data_dir(), &d.source);
         }
         self.skill_event("kb.remove", json!({"document": id, "by": "user"}))
             .await;

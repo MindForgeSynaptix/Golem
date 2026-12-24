@@ -8,14 +8,20 @@ pub struct Sentences {
     code: bool,
     /// Už něco zaznělo; do té doby se řeže i na čárce, ať Golem nemlčí.
     started: bool,
+    /// Zbytek na konci odpovědi, nic dalšího už nepřijde.
+    last: bool,
 }
 
 /// Delší kus se rozdělí i na čárce, aby první zvuk nečekal na konec souvětí.
 const LONG: usize = 110;
 /// Od této délky se první kus řízne na čárce.
-const FIRST: usize = 16;
+const FIRST: usize = 12;
+/// Když v první větě čárka není ani do této délky, řízne se před spojkou nebo předložkou.
+const FIRST_LONG: usize = 40;
 /// Kratší věta („Ano.“) se připojí k další; samostatně zní useknutě.
 const SHORT: usize = 12;
+/// Úplně první věta smí být kratší („Lisabon.“), čeká se na ni v tichu.
+const FIRST_SHORT: usize = 6;
 
 impl Sentences {
     pub fn push(&mut self, delta: &str) -> Vec<String> {
@@ -31,12 +37,14 @@ impl Sentences {
     /// Konec odpovědi: přečte i zbytek bez tečky.
     pub fn finish(&mut self) -> Vec<String> {
         let mut out = vec![];
+        self.last = true;
         let rest = std::mem::take(&mut self.buf);
         for line in rest.split_inclusive('\n') {
             self.take(line, &mut out);
         }
         self.code = false;
         self.started = false;
+        self.last = false;
         out
     }
 
@@ -53,7 +61,8 @@ impl Sentences {
         }
         let mut said = spoken(piece);
         // čárka na konci kusu drží hlas nahoře, věta bude pokračovat
-        if piece.trim_end().ends_with(',') {
+        let cut = !piece.ends_with('\n') && said.ends_with(char::is_alphanumeric) && !self.last;
+        if piece.trim_end().ends_with(',') || cut {
             said.push(',');
         }
         if said.chars().any(char::is_alphanumeric) {
@@ -79,13 +88,14 @@ impl Sentences {
                 '.' | '!' | '?' | '…' | ':' => {
                     // konec věty je až mezera za znaménkem; „3.5“, „12. 5.“ a „např.“ nejsou konec
                     let (_, next) = chars.peek()?;
-                    if !next.is_whitespace() || self.buf[..i].chars().count() < SHORT {
+                    if !next.is_whitespace() || self.buf[..i].trim_start().chars().count() < if self.started { SHORT } else { FIRST_SHORT } {
                         continue;
                     }
                     if c == '.' && !ends_sentence(&self.buf[..i], &self.buf[after..]) {
                         continue;
                     }
-                    if c == '.' && self.buf[after..].trim_start().is_empty() {
+                    let rest = &self.buf[after..];
+                    if c == '.' && rest.trim_start().is_empty() && !rest.contains('\n') {
                         return None; // zatím nevíme, čím pokračuje
                     }
                     return Some(after);
@@ -102,8 +112,30 @@ impl Sentences {
                 return comma;
             }
         }
-        None
+        if self.started || self.buf.chars().count() < FIRST_LONG {
+            return None;
+        }
+        breath(&self.buf)
     }
+}
+
+/// Poslední místo, kde se člověk v dlouhé větě nadechne: před spojkou nebo předložkou.
+fn breath(text: &str) -> Option<usize> {
+    const BEFORE: [&str; 26] = [
+        "a", "ale", "nebo", "i", "protože", "takže", "když", "než", "jako", "kde", "v", "ve", "na", "za", "do", "od",
+        "z", "ze", "s", "k", "ke", "po", "pro", "pod", "při", "podle",
+    ];
+    let mut at = 0;
+    let mut found = None;
+    for word in text.split_inclusive(' ') {
+        // („se“ bývá častěji zvratné zájmeno, proto chybí.) Poslední slovo ještě nemusí být celé
+        let w = word.trim_end();
+        if word.ends_with(' ') && BEFORE.contains(&w) && text[..at].chars().count() > FIRST {
+            found = Some(at);
+        }
+        at += word.len();
+    }
+    found
 }
 
 fn ends_sentence(before: &str, after: &str) -> bool {
@@ -352,6 +384,50 @@ pub fn command(text: &str) -> Option<Command> {
     })
 }
 
+/// Jak se hodí začít, než model odpoví.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reply {
+    /// Otázka nebo sdělení: „Hmm.“
+    Think,
+    /// Úkol: „Jdu na to.“
+    Task,
+}
+
+/// Jen slovesa, po kterých „Jdu na to“ dává smysl; „řekni“ nebo „vysvětli“ sem nepatří.
+const TASKS: &str = " udelej udelat vytvor vytvorit napis napsat najdi najit vyhledej vyhledat spust spustit pust \
+    pustit otevri otevrit zavri zavrit oprav opravit uprav upravit zmen zmenit pridej pridat smaz smazat odstran \
+    odstranit stahni stahnout zkontroluj zkontrolovat zjisti zjistit podivej podivat projdi projit prohledej \
+    prohledat nakresli nakreslit sloz slozit preloz prelozit shrn shrnout priprav pripravit nastav nastavit uloz \
+    ulozit prejmenuj prejmenovat presun presunout zkopiruj zkopirovat vypni vypnout zapni zapnout nainstaluj \
+    nainstalovat otestuj otestovat prepis prepsat vygeneruj vygenerovat preved prevest vypis vypsat ukaz ukazat \
+    pokracuj pokracovat zkus zkusit naprogramuj naprogramovat porovnej porovnat spocitej spocitat precti precist \
+    posli poslat naplanuj naplanovat dokonci dokoncit \
+    make create write find search run open close fix change add remove delete download check look draw compose \
+    translate summarize prepare set save rename move copy install test generate convert show continue try build \
+    compare calculate read send plan finish ";
+
+/// `None` = pozdrav, poděkování nebo pár slov, na která se nic neříká.
+pub fn reply(text: &str) -> Option<Reply> {
+    let text = addressed(text).unwrap_or(text);
+    let p = plain(text);
+    let words: Vec<&str> = p.split(' ').filter(|w| !w.is_empty()).collect();
+    let first = *words.first()?;
+    if command(text).is_some() || matches!(first, "diky" | "dik" | "dekuji" | "dekuju" | "thanks" | "thank") {
+        return None;
+    }
+    // „Jak otevřít soubor?“ je otázka, „Můžeš otevřít soubor?“ úkol
+    let asks = matches!(
+        first,
+        "jak" | "jaky" | "jaka" | "jake" | "kdo" | "kde" | "kdy" | "kam" | "kolik" | "proc" | "co" | "ktery" | "ktera"
+            | "ktere" | "mam" | "je" | "jsou" | "da" | "how" | "what" | "why" | "when" | "where" | "who" | "which"
+            | "is" | "are" | "do" | "does" | "should"
+    );
+    if !asks && words.iter().take(5).any(|w| TASKS.contains(&format!(" {w} "))) {
+        return Some(Reply::Task);
+    }
+    (words.len() > 3 || text.trim_end().ends_with('?')).then_some(Reply::Think)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +460,44 @@ mod tests {
         for step in [1, 2, 3, 7] {
             assert_eq!(feed(t, step), whole, "po {step} znacích");
         }
+    }
+
+    #[test]
+    fn reply_fits_what_was_said() {
+        for t in ["Vytvoř mi novou složku.", "Goleme, najdi ty faktury.", "Můžeš mi prosím otevřít ten soubor?", "Oprav to.", "Please run the tests."] {
+            assert_eq!(reply(t), Some(Reply::Task), "{t}");
+        }
+        for t in ["Proč?", "Jak otevřít ten soubor?", "Kolik je sedm krát osm?", "Je mi dneska nějak smutno.", "Udělal jsem včera velkou chybu.", "Opravdu to takhle funguje?", "Řekni mi něco o Praze.", "What should I write there?"] {
+            assert_eq!(reply(t), Some(Reply::Think), "{t}");
+        }
+        for t in ["", "Ahoj.", "Dobré ráno, Goleme.", "Díky, to mi hodně pomohlo.", "Stop.", "Ano."] {
+            assert_eq!(reply(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn only_sentence_is_spoken_at_the_end_of_line() {
+        let mut s = Sentences::default();
+        assert!(s.push("Dvě a půl hodiny mají 150 minut.").is_empty());
+        assert_eq!(s.push("\n"), ["Dvě a půl hodiny mají 150 minut."]);
+        assert!(s.push("Je to 56.").is_empty());
+        assert_eq!(s.push("\n"), ["Je to 56."]);
+        assert!(s.finish().is_empty());
+    }
+
+    #[test]
+    fn long_first_sentence_is_cut_where_one_breathes() {
+        let mut s = Sentences::default();
+        let text = "Protože sluneční světlo se v atmosféře rozptyluje na molekulách vzduchu a modré nejvíc. Konec věty.";
+        let mut out = vec![];
+        for c in text.chars() {
+            out.extend(s.push(&c.to_string()));
+        }
+        out.extend(s.finish());
+        assert_eq!(
+            out,
+            ["Protože sluneční světlo se,", "v atmosféře rozptyluje na molekulách vzduchu a modré nejvíc.", "Konec věty."]
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod gpu;
 pub mod hub;
 mod branches;
 mod media;
+mod prepare;
 mod voice;
 pub mod openai;
 mod panels;

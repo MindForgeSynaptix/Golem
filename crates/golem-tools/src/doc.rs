@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Co `golem-doc` napíše místo textu strany, která žádný nemá.
+pub const NO_TEXT: &str = "(bez textu – nejspíš sken nebo obrázek)";
+
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// Text dokumentu nejvýš 20 MB.
 const MAX_TEXT: u64 = 20 << 20;

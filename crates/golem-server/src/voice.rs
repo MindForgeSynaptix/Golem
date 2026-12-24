@@ -1,8 +1,8 @@
 //! `/api/voice` (docs/10 kap. 1): hlas pro UI přes jeden WebSocket. Zvuk jde v binárních rámcích
 //! (PCM s16le mono, z mikrofonu 16 kHz), všechno ostatní jako JSON.
 //!
-//! Klient: `listen`, zvuk…, `finish` / `stop`, `say {text, done}` (proud odpovědi), `read {text}`,
-//! `hush`. Server: `ready`, `speech`, `partial`, `text {text, command, addressed}`, `closed`,
+//! Klient: `listen {voice}`, zvuk…, `finish` / `stop`, `say {text, done}` (proud odpovědi), `read {text}`,
+//! `filler {text}` (hláška k větě uživatele, než model odpoví; přijde jako `audio` s `filler: true`), `hush`. Server: `ready`, `speech`, `partial` a `text` (`{text, command, addressed}`), `closed`,
 //! `audio {rate, text}` + binární rámec, `spoken` (dořečeno), `error`.
 
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
 use futures::{SinkExt, StreamExt};
+use golem_app::fillers::Fillers;
 use golem_media::voice::Ear;
 use golem_media::{Say, VoiceEngine, spoken};
 use serde::Deserialize;
@@ -62,9 +63,10 @@ async fn upgrade(
         return unauthorized();
     }
     let engine = st.hub.env().voice();
+    let fillers = engine.clone().and_then(|e| Fillers::new(st.hub.env(), e)).map(Arc::new);
     ws.on_upgrade(move |s| async move {
         match engine {
-            Some(e) => client(s, e).await,
+            Some(e) => client(s, e, fillers).await,
             None => {
                 let mut s = s;
                 let _ = s
@@ -84,7 +86,15 @@ fn text(v: Value) -> Message {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Op {
-    Listen,
+    Listen {
+        #[serde(default)]
+        voice: Option<String>,
+    },
+    Filler {
+        text: String,
+        #[serde(default)]
+        voice: Option<String>,
+    },
     Finish,
     Stop,
     Say {
@@ -109,7 +119,7 @@ struct Line {
     round: u64,
 }
 
-async fn client(socket: WebSocket, engine: VoiceEngine) {
+async fn client(socket: WebSocket, engine: VoiceEngine, fillers: Option<Arc<Fillers>>) {
     let (mut sink, mut stream) = socket.split();
     let (out, mut out_rx) = mpsc::channel::<Vec<Message>>(64);
     let writer = tokio::spawn(async move {
@@ -137,6 +147,7 @@ async fn client(socket: WebSocket, engine: VoiceEngine) {
                     continue;
                 };
                 let said = say.text.clone();
+                golem_app::memory::voice_active();
                 let batch = match engine.speak(say).await {
                     Ok(Some(s)) if line.round == round.load(Ordering::SeqCst) => vec![
                         text(json!({"event": "audio", "rate": s.rate, "text": said, "ms": s.ms})),
@@ -197,12 +208,18 @@ async fn client(socket: WebSocket, engine: VoiceEngine) {
             _ => continue,
         };
         match op {
-            Op::Listen => match engine.listen().await {
+            Op::Listen { voice } => match engine.listen().await {
                 Ok((e, mut events)) => {
                     ear = Some(e);
+                    if let Some(f) = fillers.clone() {
+                        tokio::spawn(async move { f.record(voice.as_deref()).await });
+                    }
                     let out = out.clone();
                     tokio::spawn(async move {
                         while let Some(v) = events.recv().await {
+                            if v["event"] != "listening" {
+                                golem_app::memory::voice_active();
+                            }
                             if out.send(vec![text(heard(v))]).await.is_err() {
                                 break;
                             }
@@ -217,6 +234,18 @@ async fn client(socket: WebSocket, engine: VoiceEngine) {
                         .await;
                 }
             },
+            Op::Filler { text: said, voice } => {
+                let Some(f) = &fillers else { continue };
+                if let Some((words, s)) = f.pick(&said, voice.as_deref()) {
+                    golem_app::memory::voice_active();
+                    let _ = out
+                        .send(vec![
+                            text(json!({"event": "audio", "rate": s.rate, "text": words, "ms": 0, "filler": true})),
+                            Message::Binary(s.pcm.into()),
+                        ])
+                        .await;
+                }
+            }
             Op::Finish => {
                 if let Some(e) = &ear {
                     e.finish();
@@ -256,7 +285,7 @@ fn heard(mut v: Value) -> Value {
     if v["event"] == "listening" {
         return json!({"event": "ready"});
     }
-    if v["event"] == "text" {
+    if matches!(v["event"].as_str(), Some("text" | "partial")) {
         let said = v["text"].as_str().unwrap_or_default().to_string();
         v["command"] = json!(spoken::command(&said));
         v["addressed"] = json!(spoken::addressed(&said));
@@ -289,7 +318,7 @@ mod tests {
     fn messages_parse() {
         assert!(matches!(
             serde_json::from_str(r#"{"op":"listen"}"#).unwrap(),
-            Op::Listen
+            Op::Listen { voice: None }
         ));
         assert!(matches!(
             serde_json::from_str(r#"{"op":"say","text":"a"}"#).unwrap(),

@@ -32,10 +32,19 @@ impl std::fmt::Display for HubBusy {
 
 impl std::error::Error for HubBusy {}
 
-/// Dovětek ke zprávě zadané hlasem; v chatu se nezobrazuje. Další zprávy mají krátkou verzi: každý
+/// Pokyn před zprávou zadané hlasem; v chatu se nezobrazuje. Další zprávy mají krátkou verzi: každý
 /// token navíc zdrží odpověď o setinu vteřiny.
-const VOICE_NOTE_AGAIN: &str = "\n\n<hlas>Zase krátce, nahlas.</hlas>";
-const VOICE_NOTE: &str = "\n\n<hlas>Uživatel mluví a odpověď poslouchá. Odpověz krátce a přirozeně, \
+const VOICE_NOTE_AGAIN: &str = "<hlas>Zase krátce, nahlas.</hlas>";
+/// Pokyn k mluvené odpovědi: celý jen poprvé v chatu. O krátkou první větu si neříká, i když by
+/// zazněla dřív: model pak řekl výsledek před výpočtem a počty měl 16 z 20 správně místo 20.
+pub(crate) fn voice_note(messages: &[Message]) -> &'static str {
+    let known = messages.iter().any(|m| {
+        m.role == Role::User
+            && m.content.iter().any(|p| matches!(p, ContentPart::Text { text } if text.contains(VOICE_NOTE)))
+    });
+    if known { VOICE_NOTE_AGAIN } else { VOICE_NOTE }
+}
+const VOICE_NOTE: &str = "<hlas>Uživatel mluví a odpověď poslouchá. Odpověz krátce a přirozeně, \
     jednou až třemi větami, bez odrážek, tabulek a kódu; podrobnosti nabídni. Čísla piš číslicemi. \
     Co nevíš jistě, řekni rovnou; názvy a jména si nevymýšlej.</hlas>";
 
@@ -84,6 +93,16 @@ pub enum ClientMsg {
         /// Obrázky png/jpg (base64), které má model vidět.
         #[serde(default)]
         images: Vec<String>,
+    },
+    /// Uživatel ještě mluví: model si začne číst, co zatím zaznělo.
+    /// Prázdný `text` = právě začal mluvit; bez `session_id` jde o první zprávu nového chatu.
+    Prepare {
+        #[serde(default)]
+        session_id: Option<String>,
+        project: String,
+        #[serde(default)]
+        persona: Option<String>,
+        text: String,
     },
     /// Panely a správa v UI (procesy, kontext, konektory, rutiny, složky); odpověď `panel`.
     Panel { req: u64, request: crate::panels::PanelRequest },
@@ -217,7 +236,7 @@ pub struct Hub {
     /// Čekající schválení: odpověď + zpráva pro klienty připojené později.
     approvals: std::sync::Mutex<HashMap<String, (oneshot::Sender<String>, ServerMsg)>>,
     /// Relace, jejíž KV je teď ve slotu 0.
-    slot_owner: Mutex<Option<String>>,
+    pub(crate) slot_owner: Mutex<Option<String>>,
     clients: std::sync::atomic::AtomicUsize,
     monitor: golem_app::monitor::Monitor,
     notifier: Arc<golem_app::notify::Notifier>,
@@ -225,7 +244,8 @@ pub struct Hub {
     /// GPU arbiter démona (docs/03 kap. 9).
     gpu: std::sync::OnceLock<golem_app::gpu::GpuArbiter>,
     /// Stav démona (`/status`): UI podle něj pozná, že se model teprve načítá.
-    status: std::sync::OnceLock<tokio::sync::watch::Receiver<Value>>,
+    pub(crate) status: std::sync::OnceLock<tokio::sync::watch::Receiver<Value>>,
+    pub(crate) prepare: crate::prepare::Prepare,
     me: Weak<Hub>,
 }
 
@@ -318,6 +338,7 @@ impl Hub {
             started: std::time::Instant::now(),
             gpu: Default::default(),
             status: Default::default(),
+            prepare: Default::default(),
             me: me.clone(),
         })
     }
@@ -372,6 +393,38 @@ impl Hub {
         llm.chat_stream(req).await?.next().await;
         llm.slot_save(0, &file).await?;
         Ok(file)
+    }
+
+    /// Do slotu 0 dostane KV chatu (id, uložený stav), pokud tam je něco jiného. Bez chatu jen
+    /// společný začátek nových chatů.
+    pub(crate) async fn claim_slot(
+        &self,
+        owner: &mut Option<String>,
+        llm: &OpenAiClient,
+        chat: Option<(&str, Option<String>)>,
+        messages: &[Message],
+        rt: &ProjectRt,
+        profile: &str,
+    ) {
+        let id = chat.as_ref().map(|c| c.0.to_string());
+        if owner.is_some() && *owner == id {
+            return;
+        }
+        if let Some(file) = chat.and_then(|c| c.1) {
+            let _ = llm.slot_restore(0, &file).await;
+        } else if messages.len() == 1 {
+            let prefix = self.prefix_file(&messages[0], &rt.runtime.tools.openai_schemas());
+            if owner.as_deref() != Some(&prefix)
+                && let Err(e) = self.load_prefix(llm, &messages[0], rt, profile).await
+            {
+                tracing::debug!("začátek chatu se nepřipravil: {e:#}");
+            }
+            if id.is_none() {
+                *owner = Some(prefix);
+                return;
+            }
+        }
+        *owner = id;
     }
 
     /// Model po startu zpracuje společný začátek nových chatů (pokyny a nástroje posledního
@@ -663,7 +716,7 @@ impl Hub {
     }
 
     /// Model (líně – llama-server nemusí při startu démona běžet).
-    async fn llm(&self) -> anyhow::Result<(Arc<OpenAiClient>, ContextLimits)> {
+    pub(crate) async fn llm(&self) -> anyhow::Result<(Arc<OpenAiClient>, ContextLimits)> {
         let mut g = self.llm.lock().await;
         if let Some((l, c)) = g.as_ref() {
             return Ok((l.clone(), c.clone()));
@@ -1075,14 +1128,8 @@ impl Hub {
             context: limits,
         };
         let skills = self.env.skills(&hs.project);
+        let at = self.prepare.sent(&hs.id, &hs.project).filter(|_| voice).unwrap_or_else(chrono::Local::now);
         let (mut user, _) = golem_app::setup::with_skill_mentions(&skills, text);
-        if voice {
-            let known = hs.session.lock().await.messages.iter().any(|m| {
-                m.role == Role::User
-                    && m.content.iter().any(|p| matches!(p, ContentPart::Text { text } if text.contains(VOICE_NOTE)))
-            });
-            user.push_str(if known { VOICE_NOTE_AGAIN } else { VOICE_NOTE });
-        }
         // zkrácené adresy, ať se dá přiložený obrázek použít v nástrojích (`edit` v image_generate)
         let names: Vec<&str> = images.iter().filter_map(golem_agent::image_blob).filter_map(|b| b.get(..19)).collect();
         if !names.is_empty() {
@@ -1091,12 +1138,7 @@ impl Hub {
         {
             let mut s = hs.session.lock().await;
             s.attachments = images;
-            if !s.messages.iter().any(|m| m.role == Role::User) {
-                user = format!(
-                    "{}\n\n{user}",
-                    golem_context::environment_block(&hs.project, chrono::Local::now())
-                );
-            }
+            user = crate::prepare::message(&s.messages, &hs.project, at, voice, &user);
             if let Ok(mut l) = hs.live.lock() {
                 *l = Some(LiveRun {
                     messages: crate::branches::session_messages(&s),
@@ -1154,18 +1196,8 @@ impl Hub {
             // KV relace do slotu 0, pokud tam je jiná
             if let Some(llm) = &local {
                 let mut owner = hub.slot_owner.lock().await;
-                if owner.as_deref() != Some(&id) {
-                    let file = hs.record.lock().await.kv_slot_file.clone();
-                    if let Some(file) = file {
-                        let _ = llm.slot_restore(0, &file).await;
-                    } else if s.messages.len() == 1
-                        && owner.as_deref() != Some(&hub.prefix_file(&s.messages[0], &rt.runtime.tools.openai_schemas()))
-                        && let Err(e) = hub.load_prefix(llm, &s.messages[0], &rt, &cfg.profile).await
-                    {
-                        tracing::debug!("začátek chatu se nepřipravil: {e:#}");
-                    }
-                    *owner = Some(id.clone());
-                }
+                let file = hs.record.lock().await.kv_slot_file.clone();
+                hub.claim_slot(&mut owner, llm, Some((&id, file)), &s.messages, &rt, &cfg.profile).await;
             }
             let out = rt.runtime.run(&mut s, &user, &cfg).await;
             collector.abort();
@@ -1352,6 +1384,10 @@ impl Hub {
                     self.send_with(&session_id, &text, voice, images).await?;
                     None
                 }
+                ClientMsg::Prepare { session_id, project, persona, text } => {
+                    self.prepare_soon(crate::prepare::Said { session_id, project, persona, text });
+                    None
+                }
                 ClientMsg::Cancel { session_id } => {
                     self.cancel(&session_id).await?;
                     None
@@ -1461,7 +1497,7 @@ mod tests {
         };
         let v = ui_messages(&[
             msg(Role::System, "sys"),
-            msg(Role::User, &format!("<prostředí>\nx\n</prostředí>\n\nOprav test.{VOICE_NOTE}")),
+            msg(Role::User, &format!("<prostředí>\nx\n</prostředí>\n\nOprav test.\n\n{VOICE_NOTE}")),
             msg(Role::Assistant, "Hotovo."),
         ]);
         assert_eq!(v.len(), 2);

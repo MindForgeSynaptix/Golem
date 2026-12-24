@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
 
+use crate::scan::{Scans, fill_saved, pages_without_text};
 use crate::memory::{aux_server, embed_settings, project_scope};
 use crate::setup::GolemEnv;
 
@@ -47,6 +48,8 @@ pub struct KbSettings {
     pub max_files: usize,
     /// Čtečka PDF a dokumentů Office.
     docs: Option<golem_tools::doc::DocReader>,
+    /// Nejvýš tolik naskenovaných stran přečte model na jeden import souboru; 0 = žádnou.
+    pub scan_pages: usize,
 }
 
 impl KbSettings {
@@ -97,6 +100,10 @@ impl KbSettings {
             max_file_kb: int("max_file_kb", 1024) as u64,
             docs: env.docs(),
             max_files: int("max_files", 2000) as usize,
+            scan_pages: k
+                .and_then(|k| k.get("scan_pages"))
+                .and_then(|v| v.as_integer())
+                .map_or(100, |n| n.max(0) as usize),
         })
     }
 
@@ -305,6 +312,7 @@ pub async fn import_path(
     settings: &KbSettings,
     path: &Path,
     scope: &str,
+    scans: Option<&Scans>,
 ) -> anyhow::Result<ImportReport> {
     let mut rep = ImportReport::default();
     let max_bytes = settings.max_file_kb * 1024;
@@ -338,8 +346,18 @@ pub async fn import_path(
             read_document(&file, &place, max_bytes, docs.as_ref())
         });
         match read.await? {
-            Ok(doc) => {
+            Ok(mut doc) => {
                 taken += 1;
+                let mut unread = pages_without_text(&doc.text).len();
+                if unread > 0 {
+                    (doc.text, unread) = match scans {
+                        Some(s) => s.fill(&f, &source, &doc.text).await,
+                        None => fill_saved(settings.db.parent().unwrap_or(Path::new(".")), &f, &source, &doc.text),
+                    };
+                }
+                if unread > 0 {
+                    rep.skipped.push((source.clone(), format!("{unread} naskenovaných stran zůstalo nepřečtených")));
+                }
                 rep.record(
                     &source,
                     kb.add(doc).await.map_err(|e| anyhow::anyhow!("{e}")),
@@ -627,17 +645,18 @@ mod tests {
             max_file_kb: 1024,
             docs: None,
             max_files: 100,
+            scan_pages: 0,
         };
         let kb = settings.open().await.unwrap();
-        let rep = import_path(&kb, &settings, &docs, "global").await.unwrap();
+        let rep = import_path(&kb, &settings, &docs, "global", None).await.unwrap();
         assert_eq!((rep.added, rep.errors.len()), (2, 0), "{rep:?}");
         assert!(rep.skipped.iter().any(|(s, _)| s.ends_with("obrazek.png")));
         // skryté soubory (.env) walker vůbec nevidí
         assert!(rep.skipped.iter().all(|(s, _)| !s.ends_with(".env")));
-        let again = import_path(&kb, &settings, &docs, "global").await.unwrap();
+        let again = import_path(&kb, &settings, &docs, "global", None).await.unwrap();
         assert_eq!(again.unchanged, 2);
         // jednotlivý citlivý soubor zadaný přímo se taky odmítne
-        let env = import_path(&kb, &settings, &docs.join(".env"), "global")
+        let env = import_path(&kb, &settings, &docs.join(".env"), "global", None)
             .await
             .unwrap();
         assert_eq!(env.added, 0);

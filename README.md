@@ -167,7 +167,7 @@ hardwaru se budou lišit.
 | První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
 | Obrázek 1024 × 1024, FLUX.2 klein | 10–12 s | [obrázky](eval/reports/F4-obrazky.md) |
 | Píseň dlouhá 60 s, s textem | 24 s | [zvuk](eval/reports/F4-zvuk.md) |
-| Hlasová odpověď, od konce řeči po první zvuk | 3,8–5,5 s | [hlas](eval/reports/F4-hlas.md) |
+| Hlasová odpověď, od konce řeči po první zvuk | medián 4,0 s (3,1–5,9 s), krátká hláška už za 0,8–1,2 s | [hlas](eval/reports/F4-hlas.md) |
 
 Kvalita na vlastních testovacích sadách:
 

@@ -98,6 +98,9 @@ async fn pdf_text_and_page_image() {
     let read = golem_tools::fs::ReadTool::new();
     let text = read.run(json!({"path": "a.pdf"}), &mut ctx).await.unwrap().as_text();
     assert!(text.contains("## Strana 1") && text.contains("Ahoj Golem"), "{text}");
+    std::fs::write(dir.join("sken.pdf"), pdf("")).unwrap();
+    let scan = reader().text(&dir.join("sken.pdf")).unwrap();
+    assert!(scan.lines().any(|l| l == golem_tools::doc::NO_TEXT), "{scan}");
     let page = read.run(json!({"path": "a.pdf", "page": 1}), &mut ctx).await.unwrap();
     assert_eq!(page.content.len(), 2);
     let err = read.run(json!({"path": "a.pdf", "page": 5}), &mut ctx).await.unwrap_err().to_string();

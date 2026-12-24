@@ -316,6 +316,16 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn background_job_lifecycle() {
+        // vytížený počítač spouští PowerShell i několik vteřin: na výpis se čeká, ne odhaduje
+        async fn until(mut seen: String, needle: &str, id: &str, jt: &ShellJobTool, ctx: &mut ToolContext) -> String {
+            for _ in 0..6 {
+                if seen.contains(needle) {
+                    break;
+                }
+                seen += &jt.run(json!({"action": "output", "id": id, "wait_s": 10}), ctx).await.unwrap().as_text();
+            }
+            seen
+        }
         let jobs = Arc::new(ShellJobs::default());
         let bg = Arc::new(BackgroundTasks::new());
         let t = ShellTool::new().with_jobs(jobs.clone(), bg.clone());
@@ -325,16 +335,18 @@ mod tests {
         let started = Instant::now();
         let out = t
             .run(
-                json!({"command": "Write-Output 'start'; Start-Sleep -Seconds 4; Write-Output 'konec'", "background": true}),
+                json!({"command": "Write-Output 'start'; Start-Sleep -Seconds 8; Write-Output 'konec'", "background": true}),
                 &mut ctx,
             )
             .await
             .unwrap();
         let text = out.as_text();
-        assert!(started.elapsed() < Duration::from_secs(4), "vrátí dřív, než příkaz skončí");
-        assert!(text.contains("Spuštěno na pozadí jako sh-1") && text.contains("start"), "{text}");
+        assert!(started.elapsed() < Duration::from_secs(8), "vrátí dřív, než příkaz skončí");
+        assert!(text.contains("Spuštěno na pozadí jako sh-1"), "{text}");
         assert!(bg.pending("S").is_empty(), "na shell se před koncem tahu nečeká");
-        let o = jt.run(json!({"action": "output", "id": "sh-1", "wait_s": 10}), &mut ctx).await.unwrap().as_text();
+        let text = until(text, "start", "sh-1", &jt, &mut ctx).await;
+        assert!(text.contains("start") && !text.contains("konec"), "{text}");
+        let o = until(String::new(), "konec", "sh-1", &jt, &mut ctx).await;
         assert!(o.contains("konec"), "{o}");
         assert!(!o.contains("start"), "jen nový výstup: {o}");
         assert!(bg.wait("S", Duration::from_secs(10)).await);
@@ -361,6 +373,7 @@ mod tests {
             .await
             .unwrap()
             .as_text();
+        let out = until(out, "PID=", "sh-2", &jt, &mut ctx).await;
         let pid: u32 = out.split("PID=").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|s| s.parse().ok()).expect(&out);
         assert!(crate::sandbox::pid_alive(pid));
         let k = jt.run(json!({"action": "kill", "id": "sh-2"}), &mut ctx).await.unwrap().as_text();

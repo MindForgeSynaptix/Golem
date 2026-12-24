@@ -555,6 +555,31 @@ impl OpenAiClient {
         Ok((n_ctx, slots))
     }
 
+    /// Model si do slotu přečte prompt požadavku, ale nic nenapíše; skutečný požadavek pak čte
+    /// jen zbytek. Skončí za posledním výskytem `upto` (zpráva, která se teprve říká).
+    /// Vrací počet nově přečtených tokenů; `None` = `upto` v promptu není.
+    pub async fn prefill(&self, req: &ChatRequest, upto: &str) -> Result<Option<u64>, LlmError> {
+        let profile = self
+            .profiles
+            .get(&req.profile.0)
+            .ok_or_else(|| LlmError::Config(format!("neznámý profil {}", req.profile.0)))?;
+        let body = build_body(req, profile, self.model.as_deref())?;
+        let v = self.post_json("/apply-template", body).await?;
+        let prompt = v["prompt"]
+            .as_str()
+            .ok_or_else(|| LlmError::Protocol("odpověď /apply-template bez pole prompt".into()))?;
+        let Some(at) = prompt.rfind(upto) else {
+            return Ok(None);
+        };
+        let prompt = &prompt[..at + upto.len()];
+        let mut body = json!({"prompt": prompt, "n_predict": 0, "cache_prompt": true});
+        if let Some(slot) = req.slot {
+            body["id_slot"] = json!(slot);
+        }
+        let v = self.post_json("/completion", body).await?;
+        Ok(Some(v["timings"]["prompt_n"].as_u64().unwrap_or(0)))
+    }
+
     async fn post_json(&self, path: &str, body: Value) -> Result<Value, LlmError> {
         let resp = self.send(path, &body).await?;
         let status = resp.status();

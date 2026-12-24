@@ -161,6 +161,8 @@ interface State {
   openSession: (id: string, project?: string) => void;
   /** `voice` = řečeno nahlas; odpověď bude krátká a přečte se. */
   send: (text: string, voice?: boolean, images?: string[]) => void;
+  /** Uživatel ještě mluví: lokální model si začne číst, co zatím zaznělo. */
+  prepare: (text: string) => void;
   /**
    * Větev chatu od zadání na místě `at` (původní chat zůstane). S `message` se místo něj hned
    * odešle nové, jinak se původní text vloží do pole zprávy. `files` vrátí i soubory.
@@ -489,6 +491,13 @@ export const useGolem = create<State>((set, get) => ({
       starting: s.id,
     });
     wsSend({ type: "send_message", session_id: s.id, text, voice, images: images.map(base64) });
+  },
+
+  prepare: (text) => {
+    const { session: s, project, persona, draft, running, starting } = get();
+    if (running || starting || firstMessage || (s ? s.model : draft.model)) return;
+    const to = s?.project ?? project;
+    if (to) wsSend({ type: "prepare", session_id: s?.id, project: to, persona: persona ?? undefined, text });
   },
 
   branching: false,

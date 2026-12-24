@@ -467,6 +467,28 @@ struct TaskParts {
     bus: EventBus,
 }
 
+/// Po jak dlouhém tichu v hovoru se teprve píše do paměti.
+const TALK_PAUSE: Duration = Duration::from_secs(12);
+static LAST_VOICE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// V hovoru právě někdo mluví. Zápis do paměti pak počká: model by další otázku četl a psal
+/// poloviční rychlostí.
+pub fn voice_active() {
+    if let Ok(mut t) = LAST_VOICE.lock() {
+        *t = Some(std::time::Instant::now());
+    }
+}
+
+pub(crate) async fn after_talk() {
+    loop {
+        let quiet = LAST_VOICE.lock().ok().and_then(|t| *t).map(|t| t.elapsed());
+        match quiet {
+            Some(q) if q < TALK_PAUSE => tokio::time::sleep(TALK_PAUSE - q).await,
+            _ => return,
+        }
+    }
+}
+
 impl AppMemory {
     fn task_parts(&self) -> TaskParts {
         TaskParts {
@@ -531,6 +553,7 @@ async fn process_run(mem: Arc<SqliteMemory>, t: TaskParts, r: RunMemoryReport) -
         worked: r.worked,
         recalled: known_texts(&mem, &r).await,
     };
+    after_talk().await;
     match enc.encode(&mem, &ep, &t.scopes).await {
         Ok(rep) => {
             if let Some((id, origin)) = &rep.record {

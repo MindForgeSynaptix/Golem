@@ -206,7 +206,7 @@ export interface KbData {
   total: number;
   /** Úseky, které zatím jde najít jen podle slov. */
   missing: number;
-  import: { state: "running" | "done"; now: string; added: number; updated: number; unchanged: number; problems: [string, string][] } | null;
+  import: { state: "running" | "done"; now: string; page: [number, number] | null; added: number; updated: number; unchanged: number; problems: [string, string][] } | null;
 }
 export interface TrainScore {
   correct: number;

@@ -274,7 +274,7 @@ pub async fn cmd(
         markdown_files(&env.root.join(s), &mut files)?;
     }
     for f in &files {
-        let r = import_path(&ranked, &settings, f, "global").await?;
+        let r = import_path(&ranked, &settings, f, "global", None).await?;
         if !r.errors.is_empty() {
             bail!("import {}: {:?}", f.display(), r.errors);
         }

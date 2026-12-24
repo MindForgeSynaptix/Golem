@@ -26,7 +26,9 @@ mikrofon v UI (16 kHz mono) ──/api/voice──► démon ──► golem-voi
 | Hlasová konverzace | profil `voice`: reasoning off, krátké odpovědi, Markdown → mluvená forma (čísla, zkratky) |
 | Potvrzení akcí hlasem | „Mám smazat 3 soubory? Řekni ano nebo ne.“ – rizikové akce vyžadují jasné „ano“ |
 | Hlasy person | každá persona má vlastní hlas (klon z ukázky uživatele jen se souhlasem) |
-| Latence – cíl | konec řeči → první zvuk < 1,5 s (STT ~200 ms, LLM první věta ~0,8 s, TTS ~150 ms) |
+| Latence – cíl | konec řeči → první zvuk < 1,5 s (STT ~200 ms, LLM první věta ~0,8 s, TTS ~150 ms); změřeno 4,0 s (3,1–5,9) |
+| Příprava odpovědi | model čte pokyn a jistou část přepisu už během mluvení (`golem-server/src/prepare.rs`), po konci věty jen zbytek |
+| Hlášky při čekání | než model odpoví, zazní předem namluvené „Hmm.“ nebo „Jdu na to.“ (za 0,8–1,2 s); `[voice] fillers` = fun / plain / off, znění `[voice.phrases.<jazyk>]` (`golem-app/src/fillers.rs`) |
 
 Volitelně později: plně duplexní speech-to-speech model (až bude rozumný pro češtinu a 8 GB).
 
@@ -120,5 +122,8 @@ Most bez autentizace nechat jen na loopbacku.
 
 PDF (pdfium), DOCX, XLSX, PPTX a další čte `read` i knowledge base jako Markdown. Převádí program `golem-doc`
 (Rust, bez Pythonu) v odděleném procesu s časovým limitem. Skeny: `read` se stranou (`page`) ukáže stranu
-modelu jako obrázek. ⬜ hromadné OCR celých skenovaných dokumentů do knowledge base.
+modelu jako obrázek. Při přidání do knowledge base přečte strany bez textu hlavní model (`golem-app::scan`,
+profil `scan`, nejvýš `[kb] scan_pages` najednou). Přepis se ukládá po stranách do `data/cache/scan`, takže
+přerušené čtení naváže a nezměněný soubor se nečte znovu; s odebráním dokumentu se smaže. Zkouška na třístránkovém
+českém skenu (vyrobený, se šumem a pootočený): bez chyby, i tabulka a prázdná strana, asi 20 s na stranu.
 

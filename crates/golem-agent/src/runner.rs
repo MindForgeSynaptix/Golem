@@ -97,11 +97,11 @@ pub struct Session {
 }
 
 /// Text zprávy uživatele bez bloků, které přidává runtime: `<prostředí>`, poznámky `[runtime]`
-/// na začátku, `<skill>`, `<vzpomínky>`, `<hlas>`, `<obrázky>` a poznámka o chybějícím skillu na konci.
+/// (u hlasu i `<hlas>`) na začátku, `<skill>`, `<vzpomínky>`, `<hlas>`, `<obrázky>` a poznámka o chybějícím skillu na konci.
 pub fn user_prompt_text(text: &str) -> String {
     let mut blocks: Vec<&str> = text.split("\n\n").collect();
     while let Some(b) = blocks.first() {
-        if b.starts_with("<prostředí>") || b.starts_with("[runtime]") {
+        if ["<prostředí>", "[runtime]", "<hlas>"].iter().any(|t| b.starts_with(t)) {
             blocks.remove(0);
         } else {
             break;

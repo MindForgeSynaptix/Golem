@@ -100,6 +100,17 @@ fn to_pcm(samples: &[f32]) -> Vec<u8> {
         .collect()
 }
 
+/// Model dává před větu asi půl vteřiny ticha a za ni ještě víc: první zvuk by přišel pozdě a mezi větami
+/// by byly dlouhé pauzy. Nechá kousek ticha, ať se neusekne náběh hlásky ani dozvuk.
+fn without_silence(samples: &[f32], rate: usize) -> &[f32] {
+    const QUIET: f32 = 0.0012;
+    let loud = |s: &f32| s.abs() > QUIET;
+    let (Some(first), Some(last)) = (samples.iter().position(loud), samples.iter().rposition(loud)) else {
+        return samples;
+    };
+    &samples[first.saturating_sub(rate / 50)..samples.len().min(last + rate / 5)]
+}
+
 fn text(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::to_string)
 }
@@ -385,7 +396,7 @@ impl Mouth {
             _ if stop() => self.out.send(json!({"id": id, "stopped": true}), &[]),
             Some(a) if !a.samples().is_empty() => self.out.send(
                 json!({"id": id, "rate": a.sample_rate(), "ms": t.elapsed().as_millis() as u64}),
-                &to_pcm(a.samples()),
+                &to_pcm(without_silence(a.samples(), a.sample_rate() as usize)),
             ),
             _ => self
                 .out
@@ -462,10 +473,57 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
+/// Windows program bez okna samy přesouvají do úsporného režimu; přepis pak trval 2–5 s místo 0,7 s.
+#[cfg(windows)]
+fn full_speed() {
+    #[repr(C)]
+    struct PowerThrottling {
+        version: u32,
+        control: u32,
+        state: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn SetProcessInformation(process: *mut std::ffi::c_void, class: i32, info: *const PowerThrottling, size: u32) -> i32;
+    }
+    const PROCESS_POWER_THROTTLING: i32 = 4;
+    const EXECUTION_SPEED: u32 = 1;
+    let off = PowerThrottling { version: 1, control: EXECUTION_SPEED, state: 0 };
+    // SAFETY: struktura odpovídá PROCESS_POWER_THROTTLING_STATE a volání si ji jen přečte
+    let ok = unsafe {
+        SetProcessInformation(GetCurrentProcess(), PROCESS_POWER_THROTTLING, &off, size_of::<PowerThrottling>() as u32)
+    };
+    if ok == 0 {
+        eprintln!("úsporný režim nejde vypnout: {}", io::Error::last_os_error());
+    }
+}
+
+#[cfg(not(windows))]
+fn full_speed() {}
+
 fn main() {
+    full_speed();
     if let Err(e) = run() {
         Out(Arc::new(Mutex::new(BufWriter::new(io::stdout()))))
             .send(json!({"event": "failed", "error": e}), &[]);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_around_speech_is_cut() {
+        let mut s = vec![0.0; 500];
+        s.extend([0.5; 100]);
+        s.extend(vec![0.0; 700]);
+        let cut = without_silence(&s, 1000);
+        assert_eq!(cut.len(), 20 + 100 + 199);
+        assert_eq!(cut[20], 0.5);
+        assert_eq!(without_silence(&[0.0; 30], 1000).len(), 30, "samé ticho nechá být");
+        assert_eq!(without_silence(&[0.5; 30], 1000).len(), 30);
     }
 }

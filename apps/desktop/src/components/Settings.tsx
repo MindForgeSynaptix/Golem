@@ -32,6 +32,12 @@ const APPROVAL = [
   { value: "percent", label: tr("Do % limitu") },
 ];
 
+const FILLERS = [
+  { value: "fun", label: tr("Ano, občas vtipné") },
+  { value: "plain", label: tr("Ano, jen vážné") },
+  { value: "off", label: tr("Vypnuté") },
+];
+
 /** Volby, které má smysl měnit běžně. Všechny ostatní jsou v Pokročilých. */
 const GROUPS: { title: string; rows: Row[] }[] = [
   {
@@ -82,6 +88,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { path: "media.video.enabled", label: tr("Video") },
       { path: "voice.enabled", label: tr("Hlas"), hint: tr("Diktování, hovor a čtení odpovědí") },
       { path: "voice.barge_in", label: tr("Golema jde v hovoru přerušit") },
+      { path: "voice.fillers", label: tr("Hlášky při čekání"), hint: tr("„Hmm.“ nebo „Jdu na to.“, než začne odpověď. Znění změníš v Pokročilých."), options: FILLERS },
       { path: "voice.push_to_talk", label: tr("Klávesa pro mluvení") },
     ],
   },

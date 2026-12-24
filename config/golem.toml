@@ -132,6 +132,16 @@ presence_penalty = 0.0
 stop = ["<tool_call>", "<function="]
 chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
 
+# Přepis naskenovaných stran PDF: přesně podle obrázku, bez vymýšlení.
+[llm.profiles.scan]
+temperature = 0.1
+top_p = 0.9
+top_k = 20
+min_p = 0.05
+presence_penalty = 0.0
+max_tokens = 6000
+chat_template_kwargs = { enable_thinking = false, reasoning_effort = "off" }
+
 [llm.profiles.voice]
 temperature = 0.3                # klidnější než `fast`: bez přemýšlení počítal špatně (14/20 → 20/20
 top_p = 0.9                      # i díky pokynu psát čísla číslicemi, viz eval/reports/F4-hlas.md)
@@ -378,6 +388,7 @@ rerank_timeout_ms = 5000      # nestihne-li to, platí pořadí bez něj
 token_budget = 2500           # rozpočet tokenů výsledku nástroje
 max_file_kb = 1024            # větší soubory import přeskočí
 max_files = 2000              # nejvýš tolik souborů z jedné složky
+scan_pages = 100              # nejvýš tolik naskenovaných stran PDF najednou přečte model; další přidání naváže, 0 = nečíst
 # query_instruction = "…"     # instrukce dotazu pro Qwen3-Embedding (výchozí: hledání pasáží dokumentů)
 
 [skills]
@@ -437,6 +448,18 @@ default_voice = "golem"
 wake_word = "golem"                    # oslovení v režimu poslechu („Goleme, …“)
 push_to_talk = "Ctrl+F9"               # musí být volná v celých Windows
 barge_in = true                        # skočení do řeči Golema umlčí
+fillers = "fun"                        # hláška, než model odpoví: fun = občas i vtipná, plain = jen vážné, off = žádné
+
+# Namluví se jednou při prvním hovoru a uloží do data/cache/voice. Krátké, ať nezdrží odpověď.
+[voice.phrases.cs]
+think = ["Hmm.", "Hmm, moment.", "Vydrž, přemýšlím.", "Moment, zamyslím se."]   # po otázce
+task = ["Jdu na to.", "Podívám se na to.", "Dobře, jdeme na to.", "To zní dobře, jdu na to.", "Provedu."]   # po úkolu
+fun = ["Aj aj, kapitáne!", "Zase práce? Tak já teda jdu.", "Ha ha ha, jdeme na to!", "Ehm, no, tak jdeme na to."]   # občas po úkolu
+
+[voice.phrases.en]
+think = ["Hmm.", "Hmm, one moment.", "Hold on, I'm thinking.", "Let me think."]   # po otázce
+task = ["On it.", "I'll take a look.", "Okay, let's do this.", "Sounds good, I'm on it.", "Will do."]   # po úkolu
+fun = ["Aye aye, captain!", "Work again? Fine, I'm going.", "Ha ha ha, here we go!", "Uhm, well, here we go."]   # občas po úkolu
 
 [voice.voices]
 golem = { sid = 6, about = "hluboký mužský" }

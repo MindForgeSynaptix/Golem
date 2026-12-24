@@ -257,7 +257,7 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Část | Stav |
 |---|---|
 | Úložiště | ✅ migrace `0007_kb.sql`: `kb_documents`, `kb_chunks`, `kb_vectors`, `kb_fts` (FTS5 bez diakritiky) ve stejné `golem.db`; vektory v RAM jen pro aktuální embedding model (`golem-memory::kb`) |
-| Import | ✅ `golem kb add` – soubory, složky (respektuje `.gitignore`, bez skrytých souborů a citlivých jmen jako `.env`, `auth.json`, `*.pem`), URL přes pojistky nástroje `web` (blokace soukromých adres, limit velikosti); Markdown, text, HTML (→ Markdown), kód (~30 přípon); redakce tajemství před uložením. PDF a dokumenty Office přes čtečku z F4 |
+| Import | ✅ `golem kb add` – soubory, složky (respektuje `.gitignore`, bez skrytých souborů a citlivých jmen jako `.env`, `auth.json`, `*.pem`), URL přes pojistky nástroje `web` (blokace soukromých adres, limit velikosti); Markdown, text, HTML (→ Markdown), kód (~30 přípon); redakce tajemství před uložením. PDF a dokumenty Office přes čtečku z F4, naskenované strany přečte hlavní model |
 | Chunking | ✅ Markdown podle nadpisů (cesta nadpisů = kontext, bloky kódu se netrhají, samotný nadpis zůstane u obsahu), kód podle bloků na nejvyšší úrovni (symbol = kontext), text podle odstavců; limit `chunk_tokens`, malé sousední úseky se slučují. **Odchylka:** kód heuristikou (prázdný řádek + řádek v 1. sloupci), ne podle AST – tree-sitter by byla nová závislost |
 | Contextual retrieval | ✅ levná varianta: „Název › Nadpis“ se přidá k textu pro embedding a je ve fulltextu (bez volání modelu) |
 | Verze | ✅ stejný zdroj + scope s jiným obsahem (nebo jiným dělením – `CHUNKER_VERSION`, `chunk_tokens`) → nové úseky, `version + 1`; stejný obsah = beze změny |

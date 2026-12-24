@@ -135,7 +135,8 @@ fn main() -> anyhow::Result<()> {
 const RESTARTED: &str = "GOLEM_RESTARTED";
 
 async fn run() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().with_env_filter("info").init();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+    tracing_subscriber::fmt().with_env_filter(filter).init();
     let args = Args::parse();
     let root = golem_root()?;
     let cfg_path = root.join("config/golem.toml");

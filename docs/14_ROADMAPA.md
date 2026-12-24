@@ -287,13 +287,14 @@ obrázky (sd-server, prompt enhancer, editace), SFX, hudba (ACE-Step), computer 
 - ✅ GPU arbiter pro llama.cpp: fronta s prioritami, odložení a návrat modelů s KV, čekání požadavků na model,
   `/api/gpu`, `golem gpu [run]`, stav v monitoringu (`eval/reports/F4-gpu-arbiter.md`)
 - ✅ obrázky a jejich úpravy, vidění v chatu, PDF a dokumenty Office (`eval/reports/F4-obrazky.md`)
-- ✅ hlas: hovor, diktování, příkazy, skočení do řeči (`eval/reports/F4-hlas.md`); latence 3,8–5,5 s, **cíl 1,5 s
-  nesplněný**
+- ✅ hlas: hovor, diktování, příkazy, skočení do řeči (`eval/reports/F4-hlas.md`); latence medián 4,0 s,
+  **cíl 1,5 s nesplněný**, čekání zakrývají předem namluvené hlášky (0,8–1,2 s)
+- ✅ skenovaná PDF v knowledge base: strany bez textu přečte hlavní model (docs/10 kap. 9)
 - ✅ hudba a zvukové efekty (`eval/reports/F4-zvuk.md`), rozbor a skládání videa (`eval/reports/F4-video.md`)
 - ✅ computer use ve Windows (`eval/reports/F4-ovladani-pocitace.md`)
 - ✅ nové rozložení desktopu podle docs/12 kap. 2
 - ⬜ elastická VRAM Straty v arbitru (výchozí je llama.cpp), oficiální Blender MCP (chce Blender 5.1+; zatím
-  dovednost `blender-headless`), hromadné OCR skenů, zvětšování obrázků a úprava maskou
+  dovednost `blender-headless`), zvětšování obrázků a úprava maskou
 - ⬜ zkouška skutečným mikrofonem v okně aplikace
 
 **Akceptace:** hlas: konec řeči → první zvuk < 1,5 s; generování obrázku bez pádu LLM
