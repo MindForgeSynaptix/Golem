@@ -10,6 +10,7 @@ pub mod evolve;
 pub mod fillers;
 pub mod gate;
 pub mod gpulease;
+pub mod hf;
 pub mod kb;
 pub mod kvslots;
 pub mod media;

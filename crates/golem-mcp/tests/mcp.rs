@@ -60,6 +60,21 @@ async fn client_against_plain_jsonrpc_server() {
     assert!(out.ok);
     assert!(out.tainted, "výstup MCP je nedůvěryhodný");
     assert_eq!(out.as_text(), "echo: ahoj ěščř");
+    // obrázek jen modelu, který vidí
+    let args = serde_json::json!({"text": "a", "image": true});
+    let out = echo.run(args.clone(), &mut ctx).await.unwrap();
+    assert_eq!(out.content.len(), 1);
+    assert!(out.as_text().contains("1 z 1 obrázků nevidíš"), "{}", out.as_text());
+    let blobs = std::env::temp_dir().join(format!("golem-mcp-{}", std::process::id()));
+    ctx.vision = Some(blobs.clone());
+    let out = echo.run(args, &mut ctx).await.unwrap();
+    let golem_types::ContentPart::Image { blob, mime } = &out.content[1] else {
+        panic!("{:?}", out.content)
+    };
+    assert_eq!(mime, "image/png");
+    assert!(!out.as_text().contains("nevidíš"));
+    assert_eq!(golem_tools::checkpoint::get_blob(&blobs, blob).unwrap(), b"png");
+    std::fs::remove_dir_all(blobs).unwrap();
     let out = tools[1].run(serde_json::json!({}), &mut ctx).await.unwrap();
     assert!(!out.ok);
     assert_eq!(out.as_text(), "něco selhalo");

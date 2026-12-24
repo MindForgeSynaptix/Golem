@@ -113,6 +113,13 @@ nedůvěryhodný (taint), anotace serveru (`readOnlyHint`) se ignorují. Proces 
 Objectu (skončí s GOLEMem i se svými podprocesy). Obráceně `golem mcp serve` vystaví nástroje
 projektu jiným agentům – každé volání přes policy GOLEMu, „ptát se“ = zamítnuto, audit
 `mcp.server.call` ([F2-mcp](../eval/reports/F2-mcp.md)).
+Obrázky z výsledku (PNG a JPEG, nejvýš 10 z jednoho volání) dostane model, který vidí;
+jinak se mu napíše, že je nevidí a nemá hádat. Do kontextu jde nejvýš
+24 000 znaků z jednoho výsledku nástroje, aby se vešla celá stránka webu nebo přepisu; delší výstup se zkrátí uprostřed.
+
+Příklad je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí: server patří do
+`config/mcp.local.json`, složka s její dovedností do `[skills] external_dirs` v `config/local.toml`. Obojí je místní,
+takže v nové instalaci Golema se nastavuje znovu.
 
 Nástroj `web` (F2): `search` přes vyhledávač z `[web]` (DuckDuckGo bez klíče, vlastní SearXNG
 nebo Brave API s klíčem z proměnné prostředí) a `fetch` (readability + HTML → Markdown, „Zdroj:“
@@ -308,7 +315,7 @@ soubory projektu jsou společné všem větvím ([F2-branches](../eval/reports/F
 ## 10. Chatboti a persony
 
 Persona = `config/personas/<jméno>.toml`: systémový prompt, hlas TTS, avatar, výchozí profil,
-nástroje, paměťový scope, jazyk. Příklady: `golem` (výchozí asistent), `koder`, `ucitel`,
+nástroje, paměťový scope, jazyk. Příklady: `golem` (základ bez zvláštní povahy), `stoik`, `koder`, `ucitel`,
 `vyzkumnik`, `vypravec` (příběhy + TTS + hudba). Persona může být vystavena jako chatbot přes
 Telegram/web s omezenými nástroji (policy profil `public-bot`).
 
@@ -328,7 +335,11 @@ F2 hotovo ([F2-persony](../eval/reports/F2-persony.md)):
   - v hubu/API/Telegramu běží v `data/personas/<id>/workspace`.
 - `[connectors.telegram.public]` ji vystaví cizím lidem: zprávy bez detailů nástrojů a chyb,
   limit zpráv za hodinu a délky zprávy. Persona bez policy profilu se nezapne.
-- Hlas (TTS) a paměťový scope persony čekají na F3/F4 (paměť, multimodalita).
+- **Osobnosti:** persona bez policy profilu, která mění tón, přístup k problémům a hlas. Volí se v Nastavení, Osobnost
+  (platí hned pro nové chaty), nebo u pole pro zprávu pro jeden chat. První je `stoik`: stejné nástroje, oprávnění,
+  paměť a profil jako `golem` (hlídá test `repo_personas_load`), vlastní hlas a hlášky v hovoru.
+  Pravidla drží pořadí práce → tón → míra: silná stylizace zhoršuje dodržování pokynů, proto se povaha u kódu
+  a příkazů neprojeví, cituje se nejvýš jednou a jen s jistotou a při ohrožení života jde filozofie stranou.
 
 ## 11. Plánování, úlohy na pozadí, automatizace
 

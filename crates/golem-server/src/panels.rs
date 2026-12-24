@@ -189,6 +189,19 @@ pub enum PanelRequest {
     ModelRemove {
         id: String,
     },
+    /// Modely GGUF na Hugging Face podle názvu nebo odkazu.
+    ModelSearch {
+        query: String,
+    },
+    /// Kvantizace jednoho z nich.
+    ModelQuants {
+        repo: String,
+    },
+    /// Přidá kvantizaci do nabídky a začne ji stahovat.
+    ModelAdd {
+        repo: String,
+        quant: String,
+    },
     /// Model chatu; bez `model` lokální.
     SetModel {
         session_id: String,
@@ -213,6 +226,9 @@ impl Hub {
             ModelsInstall { ids } => self.models_install(ids)?,
             ModelsStop => self.models_stop()?,
             ModelRemove { id } => self.model_remove(&id).await?,
+            ModelSearch { query } => json!({"models": golem_app::hf::search(golem_app::hf::HOST, &query).await?}),
+            ModelQuants { repo } => serde_json::to_value(golem_app::hf::detail(golem_app::hf::HOST, &self.env().root, &repo).await?)?,
+            ModelAdd { repo, quant } => self.model_add(&repo, &quant).await?,
             SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
             Restart => self.restart().await?,
             Processes => self.processes().await?,

@@ -23,6 +23,7 @@ node_modules/
 !eval/fixtures/**/.env
 # místní nastavení GOLEMu (navrch ke golem.toml a mcp.json)
 /config/local.toml
+/config/models.local.toml
 /config/mcp.local.json
 # místní nastavení Claude Code (oprávnění, cesty)
 /.claude/settings.local.json

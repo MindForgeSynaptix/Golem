@@ -268,7 +268,7 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
       <div className="flex items-center gap-2.5 border-t border-rock-700 px-3 py-2">
         <img src={logo} alt="" width={44} height={44} className={`head h-11 w-11 ${running ? "awake" : ""}`} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="font-display text-[15px] font-semibold">{tr("Golem v1.0")}</div>
+          <div className="font-display text-[15px] font-semibold">Golem {__APP_VERSION__}</div>
           <div className="flex items-center gap-1.5 truncate text-[12.5px] text-rock-400" title={why ?? undefined}>
             <span className={`h-1.5 w-1.5 rounded-full ${online ? (model === "failed" || model === "missing" || model === "off" ? "bg-cinnabar" : model === "loading" || model === "paused" ? "bg-brass" : running ? "bg-glow" : "bg-moss") : link === "connecting" ? "bg-rock-400" : "bg-cinnabar"}`} />
             {online ? ((model && MODEL_TEXT[model]) ?? (running ? tr("Pracuje") : tr("Připravený"))) : link === "connecting" ? tr("Připojuji se") : link === "closed" ? tr("Démon neběží") : tr("Bez přístupu")}

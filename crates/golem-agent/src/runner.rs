@@ -33,7 +33,9 @@ use crate::guards::{self, Guards, LoopGuard, LoopVerdict, Stall};
 use crate::{RunConfig, StopReason};
 
 /// Kolik znaků výstupu nástroje jde do kontextu (rozpočet `tool_result_inline_max_tokens`).
-const TOOL_RESULT_MAX_CHARS: usize = 16_000;
+/// Musí se do něj vejít celá stránka (20 000 znaků) z webu i z MCP serveru s hlavičkou: ze stránky se
+/// čte dál přes `offset`, takže vynechaný střed by už model nikdy neviděl.
+pub const TOOL_RESULT_MAX_CHARS: usize = 24_000;
 
 /// Žádost o schválení akce (policy rozhodla `ask`).
 #[derive(Debug, Clone)]

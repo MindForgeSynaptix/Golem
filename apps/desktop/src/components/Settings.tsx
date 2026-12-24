@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import { panel, usePanel, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState } from "../panels";
 import { useGolem } from "../store";
 import { enConfig } from "../en-config";
+import { ModelSearch } from "./ModelSearch";
 import { LOCALE, lang, applyLanguage, td, tr } from "../i18n";
 
 const input = "rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5 placeholder:text-rock-500 focus-visible:outline-2 focus-visible:outline-glow";
@@ -48,6 +49,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { path: "agent.guards.verify_on_stop", label: tr("Připomenout kontrolu výsledku"), hint: tr("Když agent skončí a změněný kód ještě nespustil") },
       { path: "agent.guards.plan_gate", label: tr("Nejdřív plán, potom kód") },
       { path: "agent.subagent_max_concurrent", label: tr("Kolik pomocných agentů smí běžet naráz"), min: 1, max: 3 },
+      { path: "llm.block_foreign_script", label: tr("Nepsat cizím písmem"), hint: tr("Místní model občas vloží do věty čínské nebo ruské znaky. Když cizí písmo použiješ sám nebo o tom jazyku píšeš, smí ho použít taky. Anglická slova tím nezmizí.") },
     ],
   },
   {
@@ -305,7 +307,7 @@ function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) 
               hint={about(m)}
             >
               <span className="flex items-center gap-2">
-                {m.installed && m.id !== data.selected && m.id !== data.running && remove(m)}
+                {(m.installed || m.custom) && m.id !== data.selected && m.id !== data.running && remove(m)}
                 {!m.installed ? (
                   get(m)
                 ) : m.id === data.selected ? (
@@ -326,6 +328,8 @@ function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) 
             </Line>
           ))}
       </ul>
+      <Heading>{tr("Najít další model")}</Heading>
+      <ModelSearch busy={busy} free={data.disk_free} onAdded={(d) => (setData(d), setNote(null), window.scrollTo?.(0, 0))} />
       <Heading>{tr("Co ještě umí")}</Heading>
       <ul className="divide-y divide-rock-700">
         {data.items
@@ -508,6 +512,45 @@ function Cloud({ fields, save }: { fields: Map<string, SettingField>; save: Save
   );
 }
 
+// ---------------------------------------------------------------- osobnost
+
+/** Omezené persony (veřejný chatbot) tu nejsou: jako výchozí by Golemovi vzaly nástroje. */
+function Personality({ fields, save }: { fields: Map<string, SettingField>; save: Save }) {
+  const personas = useGolem((s) => s.personas).filter((p) => !p.public);
+  const chosen = String(fields.get("agent.default_persona")?.value ?? "golem");
+  const list = [...personas].sort((a, b) => Number(b.id === "golem") - Number(a.id === "golem"));
+  return (
+    <>
+      <p className="max-w-[64ch] text-chalk-dim">
+        {tr("Osobnost mění tón, přístup k problémům a hlas. Co Golem umí a na co se ptá, zůstává stejné. Platí pro nové chaty; pro jeden chat ji vybereš u pole pro zprávu.")}
+      </p>
+      <div role="radiogroup" aria-label={tr("Osobnost nových chatů")} className="mt-4 divide-y divide-rock-700 border-y border-rock-700">
+        {list.map((p) => (
+          <label key={p.id} className="flex cursor-pointer items-start gap-3 py-3.5 hover:bg-rock-900">
+            <input
+              type="radio"
+              name="persona"
+              checked={p.id === chosen}
+              onChange={() => {
+                save("agent.default_persona", p.id);
+                // dřívější ruční výběr u zprávy by novou volbu zakryl
+                useGolem.getState().selectPersona(null);
+                useGolem.setState((s) => ({ personas: s.personas.map((x) => ({ ...x, default: x.id === p.id })) }));
+              }}
+              className="mt-1 h-4 w-4 accent-glow"
+            />
+            <span>
+              <span className={p.id === chosen ? "text-glow" : ""}>{td(p.name)}</span>
+              <span className="block max-w-[60ch] text-[13.5px] text-rock-400">{td(p.description)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <p className="mt-3 max-w-[64ch] text-[13px] text-rock-400">{tr("Vlastní osobnost přidáš jako soubor do složky config/personas.")}</p>
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- pokročilé
 
 function Advanced({ fields, save }: { fields: SettingField[]; save: Save }) {
@@ -566,6 +609,7 @@ function Advanced({ fields, save }: { fields: SettingField[]; save: Save }) {
 
 const TABS = [
   { id: "general", label: tr("Obecné") },
+  { id: "personality", label: tr("Osobnost") },
   { id: "models", label: tr("Lokální modely") },
   { id: "cloud", label: tr("Cloud a poradce") },
   { id: "advanced", label: tr("Pokročilé") },
@@ -652,6 +696,7 @@ export function Settings() {
             ))}
           </>
         )}
+        {data && tab === "personality" && <Personality fields={fields} save={save} />}
         {data && tab === "models" && <Models save={save} onInstalled={reload} />}
         {data && tab === "cloud" && <Cloud fields={fields} save={save} />}
         {data && tab === "advanced" && <Advanced fields={data.fields} save={save} />}

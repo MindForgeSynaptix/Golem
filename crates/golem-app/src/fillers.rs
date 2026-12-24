@@ -15,7 +15,7 @@ use crate::GolemEnv;
 /// Vtipná zazní průměrně u každého pátého úkolu.
 const FUN_ONE_IN: usize = 5;
 
-/// `[voice.phrases.<jazyk>]`
+/// `[voice.phrases.<jazyk>]`, pro jeden hlas `[voice.phrases.<jazyk>-<hlas>]`
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Phrases {
     #[serde(default)]
@@ -38,6 +38,8 @@ impl Phrases {
 pub struct Fillers {
     engine: VoiceEngine,
     phrases: Phrases,
+    /// Hlas → jeho vlastní hlášky.
+    own: HashMap<String, Phrases>,
     dir: PathBuf,
     /// (hlas, hláška) → nahrávka
     ready: Mutex<HashMap<(String, String), Speech>>,
@@ -52,20 +54,28 @@ impl Fillers {
             return None;
         }
         let lang = &engine.config().language;
-        let mut phrases: Phrases = env
-            .get(&["voice", "phrases", lang])
-            .and_then(|v| v.clone().try_into().map_err(|e| tracing::warn!("[voice.phrases.{lang}]: {e}")).ok())
-            .unwrap_or_default();
-        if mode == "plain" {
-            phrases.fun.clear();
-        }
+        let read = |key: &str| -> Option<Phrases> {
+            let v = env.get(&["voice", "phrases", key])?.clone();
+            let mut p: Phrases = v.try_into().map_err(|e| tracing::warn!("[voice.phrases.{key}]: {e}")).ok()?;
+            if mode == "plain" {
+                p.fun.clear();
+            }
+            Some(p)
+        };
+        let phrases = read(lang).unwrap_or_default();
+        let own = engine.config().voices.keys().filter_map(|v| Some((v.clone(), read(&format!("{lang}-{v}"))?))).collect();
         Some(Self {
             dir: env.data_dir().join("cache").join("voice"),
             engine,
             phrases,
+            own,
             ready: Mutex::default(),
             last: Mutex::default(),
         })
+    }
+
+    fn phrases(&self, voice: &str) -> &Phrases {
+        self.own.get(voice).unwrap_or(&self.phrases)
     }
 
     fn voice(&self, voice: Option<&str>) -> String {
@@ -84,7 +94,7 @@ impl Fillers {
     /// Načte nahrávky hlasu a chybějící namluví; když někdo mluví, počká.
     pub async fn record(&self, voice: Option<&str>) {
         let voice = self.voice(voice);
-        for text in self.phrases.all() {
+        for text in self.phrases(&voice).all() {
             let key = (voice.clone(), text.clone());
             if self.ready.lock().is_ok_and(|r| r.contains_key(&key)) {
                 continue;
@@ -133,7 +143,7 @@ impl Fillers {
         let ready = self.ready.lock().ok()?;
         let mut last = self.last.lock().ok()?;
         let has = |t: &&String| ready.contains_key(&(voice.clone(), (*t).clone()));
-        let text = choose(&self.phrases, golem_media::spoken::reply(said)?, &last, has, |n| {
+        let text = choose(self.phrases(&voice), golem_media::spoken::reply(said)?, &last, has, |n| {
             (ulid::Ulid::new().random() % n as u128) as usize
         })?;
         *last = text.clone();

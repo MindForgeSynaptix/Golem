@@ -300,7 +300,24 @@ export interface ModelItem {
   bytes: number;
   missing_bytes: number;
   installed: boolean;
+  /** Přidaný z Hugging Face. */
+  custom: boolean;
   licenses: string[];
+}
+export interface FoundModel {
+  repo: string;
+  downloads: number;
+  likes: number;
+  updated: string;
+  params: number | null;
+  context: number | null;
+  license: string | null;
+  vision: boolean;
+  tools: boolean;
+  gated: boolean;
+}
+export interface ModelQuants extends FoundModel {
+  quants: { id: string; label: string; bytes: number; fit: "gpu" | "mixed" | "big"; recommended: boolean; added: string | null }[];
 }
 export interface ModelsState {
   items: ModelItem[];

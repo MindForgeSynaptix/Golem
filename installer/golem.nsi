@@ -27,10 +27,12 @@ OutFile "${OUTFILE}"
 InstallDir "$LOCALAPPDATA\Programs\Golem"
 InstallDirRegKey HKCU "Software\Golem" "InstallDir"
 BrandingText "Golem ${VERSION}"
-VIProductVersion "${VERSION}.0.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Golem"
 VIAddVersionKey "FileDescription" "Golem Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "CompanyName" "MindForgeSynaptix"
 VIAddVersionKey "LegalCopyright" "MindForgeSynaptix, Apache-2.0"
 
 Var Groups      ; vybrané skupiny ke stažení, oddělené mezerou

@@ -8,6 +8,9 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[build-dependencies]
+winresource.workspace = true
+
 [dependencies]
 clap.workspace = true
 anyhow.workspace = true

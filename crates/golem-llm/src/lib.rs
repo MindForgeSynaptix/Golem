@@ -14,6 +14,7 @@ pub mod embed;
 pub mod rerank;
 pub mod openai;
 pub mod repair;
+pub mod scripts;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -47,6 +48,10 @@ pub struct SamplingProfile {
     /// začátek promptu, takže se nemusí celý číst znovu.
     #[serde(default)]
     pub thinking_budget: Option<u32>,
+    /// Nepsat cizím písmem (čínsky, azbukou, arabsky…), pokud nejde o cizí jazyk (`scripts`).
+    /// Zapíná se pro všechny profily najednou: `[llm] block_foreign_script`.
+    #[serde(skip)]
+    pub block_foreign_script: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

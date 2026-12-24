@@ -27,6 +27,8 @@ export interface Persona {
   description: string;
   public: boolean;
   voice?: string | null;
+  /** osobnost nových chatů podle Nastavení */
+  default?: boolean;
 }
 export interface SessionView {
   id: string;

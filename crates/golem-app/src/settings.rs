@@ -204,7 +204,7 @@ fn prune(t: &mut Table) {
 }
 
 /// Volby, které se od startu démona změnily a projeví se až po restartu.
-/// Útratu, poradce a jazyk čte Golem průběžně.
+/// Útratu, poradce, jazyk a výchozí osobnost čte Golem průběžně.
 pub fn needs_restart(root: &Path, running: &toml::Value) -> bool {
     let Ok((_, now)) = crate::setup::read_config(root, &root.join("config/golem.toml")) else {
         return false;
@@ -214,6 +214,9 @@ pub fn needs_restart(root: &Path, running: &toml::Value) -> bool {
         if let Some(t) = v.as_table_mut() {
             for k in ["cloud", "advisor", "app"] {
                 t.remove(k);
+            }
+            if let Some(a) = t.get_mut("agent").and_then(|a| a.as_table_mut()) {
+                a.remove("default_persona");
             }
         }
         v

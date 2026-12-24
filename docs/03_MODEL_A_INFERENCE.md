@@ -171,6 +171,13 @@ místo souhrnu) – eval/reports/F2-hermes-pruzkum.md, bod A. Profil může mít
 Profil se posílá v každém požadavku (`temperature`, `top_p`, `top_k`, `min_p`,
 `presence_penalty`, `chat_template_kwargs`), takže přepínání nic nenačítá.
 
+**Cizí písmo (24. 12. 2026):** Q2 občas vloží do české odpovědi čínské slovo. `[llm] block_foreign_script`
+(společné pro všechny profily, platí po restartu) proto v každém požadavku na llama-server zakáže přes
+`logit_bias` tokeny s čínským, japonským, korejským, arabským a podobným písmem, azbukou a vietnamskými
+písmeny. Seznam se čte ze slovníku právě načteného modelu. Písmo, které je v zadání nebo v přečteném
+souboru, zůstává povolené; všechna písma povolí zmínka o cizím jazyce v zadání nebo přiložený obrázek.
+Vložená anglická slova to neřeší. Teplota ani `min_p` se kvůli tomu neměnily – eval/reports/F8-cizi-slova.md.
+
 **Chat šablona Qwen4 (vytaženo z GGUF metadat):**
 
 | Prvek | Hodnota |
@@ -237,6 +244,11 @@ Router (`golem-llm`) vybírá **backend + profil** pro každý požadavek:
 | Soukromí | data označená `private` nikdy do cloudu |
 | Nezávislost | RSI/Ctx2Skill judge může volat jiný model (cloud nebo lokální s jiným promptem), aby se model nehodnotil sám |
 | Rozpočet | cloud volání mají denní limit nákladů (config) |
+
+✅ Další modely GGUF jde najít na Hugging Face: Nastavení, Lokální modely, nebo `golem models search`
+(`golem-app/src/hf.rs`). U každé kvantizace je vidět, jestli se vejde na grafiku. Ukládá se pevná verze repozitáře
+a SHA-256, kontext je nejvýš 65 536 tokenů. Model, jehož šablona nezná nástroje, je označený; jestli novou
+architekturu zná připnutý llama.cpp, se pozná až při spuštění.
 
 ✅ Hlavní model se volí v Nastavení (`[llm.main] preset`, nabídka v `config/downloads.toml`), model chatu pod polem pro
 zprávu a jde ho měnit i uprostřed chatu. Cloudové modely: Claude (oficiální Rust SDK `anthropic`) a OpenAI (Responses

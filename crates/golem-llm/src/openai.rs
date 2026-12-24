@@ -17,11 +17,12 @@ use futures::stream::BoxStream;
 use golem_types::{ContentPart, Message, Role, ToolCall};
 use serde_json::{Value, json};
 
+use crate::scripts::ForeignTokens;
 use crate::{
     ChatRequest, Delta, Gate, GateWait, LlmBackend, LlmError, SamplingProfile, Usage, repair_json,
 };
 
-/// Načte `[llm.profiles.*]` z textu `config/golem.toml`.
+/// Načte `[llm.profiles.*]` a společný `[llm] block_foreign_script` z textu `config/golem.toml`.
 pub fn profiles_from_toml(config_text: &str) -> Result<HashMap<String, SamplingProfile>, LlmError> {
     #[derive(serde::Deserialize)]
     struct Root {
@@ -29,11 +30,15 @@ pub fn profiles_from_toml(config_text: &str) -> Result<HashMap<String, SamplingP
     }
     #[derive(serde::Deserialize)]
     struct Llm {
+        block_foreign_script: Option<bool>,
         #[serde(default)]
         profiles: HashMap<String, SamplingProfile>,
     }
-    let root: Root =
+    let mut root: Root =
         toml::from_str(config_text).map_err(|e| LlmError::Config(format!("profily: {e}")))?;
+    for p in root.llm.profiles.values_mut() {
+        p.block_foreign_script = root.llm.block_foreign_script.unwrap_or(true);
+    }
     Ok(root.llm.profiles)
 }
 
@@ -415,6 +420,8 @@ pub struct OpenAiClient {
     /// Úložiště blobů s obrázky ze zpráv.
     blobs: Option<std::path::PathBuf>,
     gate: Option<Arc<dyn Gate>>,
+    /// Cizí tokeny načteného modelu a soubor, ze kterého jsou.
+    foreign: std::sync::Mutex<Option<(String, Arc<ForeignTokens>)>>,
 }
 
 impl OpenAiClient {
@@ -436,6 +443,7 @@ impl OpenAiClient {
             http,
             blobs: None,
             gate: None,
+            foreign: std::sync::Mutex::default(),
         })
     }
 
@@ -515,6 +523,11 @@ impl OpenAiClient {
 
     /// Soubor načteného modelu bez cesty (`GET /props`). `None` = server ho neuvádí.
     pub async fn model_name(&self) -> Option<String> {
+        let path = self.model_path().await?;
+        path.rsplit(['/', '\\']).next().map(String::from)
+    }
+
+    async fn model_path(&self) -> Option<String> {
         let resp = self
             .http
             .get(format!("{}/props", self.base_url))
@@ -523,8 +536,25 @@ impl OpenAiClient {
             .await
             .ok()?;
         let v: Value = resp.json().await.ok()?;
-        let path = v.get("model_path")?.as_str()?;
-        path.rsplit(['/', '\\']).next().map(String::from)
+        v.get("model_path")?.as_str().map(String::from)
+    }
+
+    /// Cizí tokeny modelu, který server právě má. `None` = server neběží tady nebo soubor nejde
+    /// přečíst; odpověď se pak generuje bez zákazu.
+    async fn foreign_tokens(&self) -> Option<Arc<ForeignTokens>> {
+        let path = self.model_path().await?;
+        if let Some((p, t)) = &*self.foreign.lock().ok()?
+            && *p == path
+        {
+            return Some(t.clone());
+        }
+        let file = std::path::PathBuf::from(&path);
+        let tokens = tokio::task::spawn_blocking(move || ForeignTokens::from_gguf(&file).ok())
+            .await
+            .ok()??;
+        let tokens = Arc::new(tokens);
+        *self.foreign.lock().ok()? = Some((path, tokens.clone()));
+        Some(tokens)
     }
 
     /// `GET /props` (llama-server): skutečné okno slotu a počet slotů. `None` = server to neuvádí.
@@ -617,7 +647,15 @@ impl LlmBackend for OpenAiClient {
             .profiles
             .get(&req.profile.0)
             .ok_or_else(|| LlmError::Config(format!("neznámý profil {}", req.profile.0)))?;
-        let body = build_body(&req, profile, self.model.as_deref())?;
+        let mut body = build_body(&req, profile, self.model.as_deref())?;
+        if profile.block_foreign_script
+            && let Some(tokens) = self.foreign_tokens().await
+        {
+            let ban = tokens.banned(&req.messages);
+            if !ban.is_empty() {
+                body["logit_bias"] = ban.into_iter().map(|id| json!([id, false])).collect();
+            }
+        }
         let resp = self.send("/v1/chat/completions", &body).await?;
         let status = resp.status();
         if !status.is_success() {
@@ -831,6 +869,17 @@ mod tests {
         let mut out = dec.feed(b"data: {\"choices\":[{\"delta\":{\"content\":\"nedoko\"}}]}\n\n");
         out.extend(dec.end());
         assert!(matches!(out.last(), Some(Err(LlmError::Connection(_)))));
+    }
+
+    #[test]
+    fn one_switch_covers_all_profiles() {
+        let repo = include_str!("../../../config/golem.toml");
+        assert!(profiles_from_toml(repo).unwrap().values().all(|p| p.block_foreign_script));
+        let profile = "[llm.profiles.a]\ntemperature=1.0\ntop_p=1.0\ntop_k=1\n";
+        for (text, on) in [("[llm]\nblock_foreign_script=false\n", false), ("", true)] {
+            let p = profiles_from_toml(&format!("{text}{profile}")).unwrap();
+            assert_eq!(p["a"].block_foreign_script, on);
+        }
     }
 
     #[test]

@@ -129,5 +129,6 @@ označit „nahrazeno“.
   nemá a modely mají desítky GB, do instalátoru se nevejdou.
 - **Rozhodnutí:** vlastní předpis `installer/golem.nsi`, instalace pro jednoho uživatele bez práv správce, vše v jedné
   složce. Stahuje `golem models install`, stejný kód jako Nastavení v aplikaci; průběh předává v souboru INI.
-- **Důsledky:** nabídka modelů je jen v `config/downloads.toml`. Instalátor není podepsaný (certifikát se platí),
-  SmartScreen proto varuje. Trenažér se neinstaluje, potřebuje Python a uv.
+- **Důsledky:** základní nabídka modelů je v `config/downloads.toml`, vlastní modely uživatele
+  v `config/models.local.toml`. Podpis přes SignPath Foundation je připravený a čeká na schválení projektu
+  (docs/15 kap. 1b3), do té doby SmartScreen varuje. Trenažér se neinstaluje, potřebuje Python a uv.

@@ -100,7 +100,7 @@ impl Hub {
                 json!({
                     "id": id, "name": g.name, "about": g.about, "model": g.is_model(), "ram_gb": g.ram_gb,
                     "required": g.required, "recommended": g.recommended, "bytes": g.size(),
-                    "installed": g.installed(&env.root),
+                    "installed": g.installed(&env.root), "custom": g.custom,
                     "missing_bytes": catalog::to_download(&env.root, &all, std::slice::from_ref(id)),
                     "licenses": licenses,
                 })
@@ -125,6 +125,11 @@ impl Hub {
         let root = self.env().root.clone();
         let all = catalog::load(&root)?;
         let ids = catalog::with_required(&all, ids);
+        // další model jen přibude v nabídce; restart je potřeba kvůli doplňkům a zvolenému modelu
+        let selected = self.models()?["selected"].clone();
+        let needs_restart = all
+            .iter()
+            .any(|(id, g)| ids.contains(id) && !g.installed(&root) && (!g.is_model() || selected == json!(id)));
         let cancel = {
             let mut c = self.downloads.cancel.lock().unwrap_or_else(|e| e.into_inner());
             if c.is_some() {
@@ -158,12 +163,23 @@ impl Hub {
                 *c = None;
             }
             let ok = result.is_ok();
-            if ok {
+            if ok && needs_restart {
                 h.downloads.fresh.store(true, Ordering::Relaxed);
             }
             h.audit("models.installed", json!({"items": ids, "ok": ok})).await;
         });
         self.models()
+    }
+
+    pub(crate) async fn model_add(&self, repo: &str, quant: &str) -> anyhow::Result<Value> {
+        if self.downloads.cancel.lock().is_ok_and(|c| c.is_some()) {
+            bail!("stahování už běží");
+        }
+        let root = &self.env().root;
+        let d = golem_app::hf::detail(golem_app::hf::HOST, root, repo).await?;
+        let id = golem_app::hf::add(golem_app::hf::HOST, root, &d, quant)?;
+        self.audit("models.added", json!({"item": id, "repo": repo, "revision": d.revision})).await;
+        self.models_install(vec![id])
     }
 
     pub(crate) fn models_stop(&self) -> anyhow::Result<Value> {

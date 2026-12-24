@@ -1,6 +1,6 @@
 """Minimální MCP server bez SDK (JSON-RPC přes stdio, protokol 2025-06-18) pro testy klienta.
 
-Nástroje: `echo {text}` vrátí text, `fail {}` vrátí isError, `slow {s}` čeká s sekund.
+Nástroje: `echo {text, image}` vrátí text (a obrázek), `fail {}` vrátí isError, `slow {s}` čeká s sekund.
 Na stderr píše řádek při startu (klient ho zachytí, nesmí jít do protokolu).
 """
 import json
@@ -68,7 +68,10 @@ for line in sys.stdin:
         args = p.get("arguments") or {}
         name = p.get("name")
         if name == "echo":
-            reply(msg_id, {"content": [{"type": "text", "text": "echo: " + args.get("text", "")}]})
+            content = [{"type": "text", "text": "echo: " + args.get("text", "")}]
+            if args.get("image"):
+                content.append({"type": "image", "mimeType": "image/png", "data": "cG5n"})
+            reply(msg_id, {"content": content})
         elif name == "fail":
             reply(msg_id, {"content": [{"type": "text", "text": "něco selhalo"}], "isError": True})
         elif name == "slow":

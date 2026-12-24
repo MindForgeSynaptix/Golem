@@ -36,9 +36,13 @@ function golemConnection(): Plugin {
   };
 }
 
+// Jediná verze Golema je v hlavním Cargo.toml.
+const version = /^version = "(.+)"$/m.exec(readFileSync(resolve(__dirname, "../../Cargo.toml"), "utf8"))?.[1] ?? "";
+
 // Tauri očekává pevný port a nesmí se přepnout na jiný.
 export default defineConfig({
   plugins: [react(), tailwindcss(), golemConnection()],
+  define: { __APP_VERSION__: JSON.stringify(version) },
   clearScreen: false,
   // src-tauri (hlavně target/) nehlídat – build Rustu by vývojový server shodil
   server: { port: 1420, strictPort: true, host: "127.0.0.1", watch: { ignored: ["**/src-tauri/**"] } },

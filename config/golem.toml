@@ -41,6 +41,10 @@ backend = "llama.cpp"
 # ---------------------------------------------------------------------------------------------
 # LLM – hlavní model (Qwen4-35B-A3B UD-Q2_K_XL + vision). Vysvětlení voleb: docs/03 kap. 3
 # ---------------------------------------------------------------------------------------------
+# Cizí písmo: společné pro všechny profily, měření v eval/reports/F8-cizi-slova.md
+[llm]
+block_foreign_script = true   # model nevkládá do vět čínské znaky, azbuku ani jiné cizí písmo; když o cizí jazyk jde, zákaz se sám vypne
+
 [llm.main]
 enabled  = true
 alias    = "golem-main"
@@ -245,7 +249,7 @@ rolling_summary    = true              # průběžné shrnutí na pozadí (slot 
 instruction_files  = ["GOLEM.md", "AGENTS.md", "CLAUDE.md"]
 
 [agent]
-default_persona = "golem"
+default_persona = "golem"             # osobnost nových chatů: jméno souboru v config/personas
 default_profile = "think"
 max_turns = 80
 parallel_readonly_tools = true
@@ -461,10 +465,22 @@ think = ["Hmm.", "Hmm, one moment.", "Hold on, I'm thinking.", "Let me think."] 
 task = ["On it.", "I'll take a look.", "Okay, let's do this.", "Sounds good, I'm on it.", "Will do."]   # po úkolu
 fun = ["Aye aye, captain!", "Work again? Fine, I'm going.", "Ha ha ha, here we go!", "Uhm, well, here we go."]   # občas po úkolu
 
+# Vlastní hlášky jednoho hlasu: [voice.phrases.<jazyk>-<hlas>]; bez nich platí společné.
+[voice.phrases.cs-stoik]
+think = ["Hmm.", "Dej mi chvíli.", "Rozvážím to.", "Podívejme se na to v klidu."]   # po otázce
+task = ["Dobře.", "Pustím se do toho.", "Udělám, co je třeba.", "Krok za krokem."]   # po úkolu
+fun = ["Překážka? Tak tudy vede cesta."]   # občas po úkolu
+
+[voice.phrases.en-stoik]
+think = ["Hmm.", "Give me a moment.", "Let me weigh that.", "Let's look at it calmly."]   # po otázce
+task = ["Very well.", "I'll begin.", "I'll do what is needed.", "Step by step."]   # po úkolu
+fun = ["An obstacle? Then that is the way."]   # občas po úkolu
+
 [voice.voices]
 golem = { sid = 6, about = "hluboký mužský" }
 klidny = { sid = 8, about = "klidný mužský" }
 mlady = { sid = 5, about = "mladý mužský" }
+stoik = { sid = 7, speed = 0.92, about = "rozvážný mužský" }
 zena = { sid = 1, about = "ženský" }
 zena2 = { sid = 2, about = "ženský, hlubší" }
 

@@ -160,6 +160,14 @@ tool = "web"
 action = "allow"
 taints = true           # obsah z webu označí relaci jako "tainted"
 
+# Schváleno uživatelem 24. 12. 2026: přepisy videí (MCP server VideoPřepis) bez ptaní – čtou jen weby
+# s videi a ukládají do vlastní složky (i hotové návody, `save_guide`; `update_downloader` aktualizuje jejich yt-dlp). `transcribe_file` (soubory z disku) se dál ptá podle default.
+[[rule]]
+id = "video-prepis"
+tool = "mcp__video-prepis__video_info|mcp__video-prepis__get_transcript|mcp__video-prepis__search_transcript|mcp__video-prepis__get_screenshots|mcp__video-prepis__list_playlist|mcp__video-prepis__list_transcripts|mcp__video-prepis__start_transcription|mcp__video-prepis__job_status|mcp__video-prepis__cancel_job|mcp__video-prepis__save_guide|mcp__video-prepis__update_downloader"
+action = "allow"
+taints = true
+
 [[rule]]
 id = "send-out"
 tool = "http_post|email_send|telegram_send|git_push|gh_*"

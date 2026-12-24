@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::Subcommand;
-use golem_app::{GolemEnv, catalog};
+use golem_app::{GolemEnv, catalog, hf};
 
 #[derive(Clone, Subcommand)]
 pub enum ModelsAction {
@@ -23,6 +23,15 @@ pub enum ModelsAction {
     Use { id: String },
     /// Smaže soubory modelu nebo doplňku
     Remove { id: String },
+    /// Najde modely GGUF na Hugging Face; u jednoho (autor/název) vypíše kvantizace
+    Search { query: String },
+    /// Přidá model z Hugging Face do nabídky (stáhne ho `golem models install <id>`)
+    Add {
+        /// autor/název nebo odkaz
+        repo: String,
+        /// Kvantizace ze `search`; bez ní doporučená pro tenhle počítač
+        quant: Option<String>,
+    },
 }
 
 fn gb(b: u64) -> String {
@@ -60,6 +69,38 @@ pub async fn run(env: &GolemEnv, action: Option<ModelsAction>) -> anyhow::Result
         }
         Some(ModelsAction::Remove { id }) => {
             println!("Uvolněno {}", gb(catalog::remove(&root, &id)?));
+            Ok(0)
+        }
+        Some(ModelsAction::Search { query }) if query.contains('/') => {
+            let d = hf::detail(hf::HOST, &root, &query).await?;
+            for q in &d.quants {
+                let fit = match q.fit {
+                    "gpu" => "celý na grafice",
+                    "mixed" => "zčásti v RAM, pomalejší",
+                    _ => "na tenhle počítač moc velký",
+                };
+                let mark = if q.recommended { "  ← doporučená" } else { "" };
+                println!("{:<14} {:>9}  {fit}{mark}", q.label, gb(q.bytes));
+            }
+            if !d.found.tools {
+                println!("\nPozor: model neumí nástroje, se soubory a příkazy pracovat nebude.");
+            }
+            Ok(0)
+        }
+        Some(ModelsAction::Search { query }) => {
+            for m in hf::search(hf::HOST, &query).await? {
+                println!("{:<60} {:>10}× staženo{}", m.repo, m.downloads, if m.tools { "" } else { ", bez nástrojů" });
+            }
+            Ok(0)
+        }
+        Some(ModelsAction::Add { repo, quant }) => {
+            let d = hf::detail(hf::HOST, &root, &repo).await?;
+            let best = d.quants.iter().find(|q| q.recommended).map(|q| q.id.clone());
+            let Some(quant) = quant.or(best) else {
+                anyhow::bail!("žádná kvantizace se na tenhle počítač nevejde; vyber ji ručně");
+            };
+            let id = hf::add(hf::HOST, &root, &d, &quant)?;
+            println!("Přidáno. Stažení: golem models install {id}\nZvolení: golem models use {id}");
             Ok(0)
         }
         Some(ModelsAction::Install { ids, progress }) => {

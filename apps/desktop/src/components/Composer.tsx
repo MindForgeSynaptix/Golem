@@ -248,15 +248,15 @@ export function Composer() {
               <span className="hidden min-[560px]:block">
                 <Menu
                   place="above"
-                  label={tr("Persona nového chatu")}
+                  label={tr("Osobnost nového chatu")}
                   className={chip}
                   panelClass="max-w-[320px] max-h-[50vh] overflow-y-auto *:whitespace-normal"
                   items={[
-                    { id: "", label: tr("Výchozí persona"), selected: !persona, onSelect: () => selectPersona(null) },
+                    { id: "", label: tr("Výchozí osobnost"), hint: tr("Podle Nastavení"), selected: !persona, onSelect: () => selectPersona(null) },
                     ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === persona, onSelect: () => selectPersona(p.id) })),
                   ]}
                 >
-                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? tr("Výchozí persona")}</span>
+                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? tr("Výchozí osobnost")}</span>
                   <Icon name="down" size={13} className="text-rock-500" />
                 </Menu>
               </span>

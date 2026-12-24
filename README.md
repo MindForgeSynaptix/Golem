@@ -31,7 +31,9 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 |---|---|
 | **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
 | **Rozhraní** | Desktopová aplikace, terminál, Telegram, API kompatibilní s OpenAI a protokol MCP. |
-| **Modely** | Výběr z lokálních modelů (Qwen4 ve dvou velikostech, Ternary Bonsai, Nemotron) a z modelů připojeného účtu Claude nebo OpenAI, i uprostřed chatu. |
+| **Připojené nástroje** | Servery MCP včetně obrázků, které vracejí. Vyzkoušeno s [Transcriptou](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
+| **Modely** | Výběr z lokálních modelů (Qwen4 ve dvou velikostech, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
+| **Osobnost** | Základ bez zvláštní povahy, nebo profil s vlastním tónem a hlasem. První je Stoik podle antických stoiků. |
 | **Poradce** | Lokální model se může zeptat cloudového, když navrhuje postup nebo se zasekne. Má denní i chatový limit; v Nastavení se volí, jestli se ptá na souhlas vždy, nebo až po vyčerpání části limitu. |
 | **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
 | **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
@@ -60,8 +62,9 @@ a pro desktopovou aplikaci Node.js 22 nebo novější.
 **[Stáhnout instalátor pro Windows](https://github.com/MindForgeSynaptix/Golem/releases/latest)** (soubor `Golem-Setup-<verze>.exe`, 35 MB)
 
 Instalátor nabídne jazyk, modely a složku a vybrané modely rovnou stáhne. Práva správce nejsou potřeba. Všechno leží
-v jedné složce, odinstalace je v Nastavení Windows. Instalátor není podepsaný, takže Windows při prvním spuštění zobrazí
-varování SmartScreen: *Další informace → Přesto spustit*.
+v jedné složce, odinstalace je v Nastavení Windows. Instalátor zatím není podepsaný, takže Windows při prvním spuštění zobrazí
+varování SmartScreen: *Další informace → Přesto spustit*. Podpis se připravuje, viz
+[Code signing policy](CODE_SIGNING.md).
 
 | Model | Ke stažení | Paměť RAM |
 |---|---|---|
@@ -70,7 +73,8 @@ varování SmartScreen: *Další informace → Přesto spustit*.
 | Ternary Bonsai 27B | 8,3 GB | 16 GB |
 | Nemotron Cascade 3 30B | 24,5 GB | 32 GB a více |
 
-Přidat nebo smazat modely jde i později v aplikaci: Nastavení, Lokální modely.
+Přidat nebo smazat modely jde i později v aplikaci: Nastavení, Lokální modely. Tam jde i vyhledat jiný model na
+Hugging Face a vybrat jeho velikost.
 
 ### Ze zdrojového kódu
 
@@ -153,7 +157,8 @@ Program `golem.exe` je po sestavení v `target\release`. Všechny příkazy vyp�
 
 Všechno se nastavuje v aplikaci: nabídka u loga, **Nastavení**. Výchozí hodnoty jsou v souboru
 [`config/golem.toml`](config/golem.toml), změny se ukládají zvlášť do `config/local.toml`. Klíče k účtům Claude
-a OpenAI ukládá Golem jen do Správce přihlašovacích údajů Windows. Vlastní MCP servery patří do `config/mcp.local.json`; tyto soubory git nesleduje.
+a OpenAI ukládá Golem jen do Správce přihlašovacích údajů Windows. Vlastní servery MCP
+patří do `config/mcp.local.json` a potvrzují se příkazem `golem mcp trust`. Místní nastavení git nesleduje.
 
 ## Výkon
 
@@ -186,6 +191,8 @@ GOLEM je funkční a ve vývoji. Známá omezení:
 
 - Podporovaný je jen Windows 11 s grafikou NVIDIA.
 - Hlasová odezva nedosahuje cíle 1,5 s.
+- Výchozí model Qwen4 v nejmenší velikosti (Q2) občas vloží do české věty anglické slovo. Čínštinu, azbuku a další
+  cizí písma Golem v odpovědích blokuje, v Nastavení to jde vypnout ([měření](eval/reports/F8-cizi-slova.md)).
 - Dlouhodobá paměť zatím neodpovídá přesněji než prosté vektorové vyhledávání. Do kontextu ale vkládá méně textu
   a méně zastaralých údajů ([měření](eval/reports/F3-blok8.md)).
 - Sebezlepšování má ověřený mechanismus, dlouhodobý přínos zatím doložený není

@@ -11,8 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine;
 use golem_tools::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec};
-use golem_types::Risk;
+use golem_types::{ContentPart, Risk};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{RoleClient, RunningService};
@@ -23,6 +24,8 @@ use crate::McpServerConfig;
 
 /// Nejvíc znaků výstupu jednoho volání, které jdou do kontextu.
 const OUTPUT_MAX_CHARS: usize = 30_000;
+/// Kolik obrázků z jednoho volání model uvidí (každý zabere v kontextu asi 1 000 tokenů).
+const MAX_IMAGES: usize = 10;
 /// Nejvíc znaků popisu nástroje od serveru (popis je cizí text v systémovém kontextu).
 const DESCRIPTION_MAX_CHARS: usize = 1_000;
 /// Výchozí timeout volání nástroje.
@@ -91,7 +94,7 @@ pub fn result_text(r: &CallToolResult) -> String {
         match c["type"].as_str().unwrap_or("") {
             "text" => parts.push(c["text"].as_str().unwrap_or("").to_string()),
             "image" | "audio" => parts.push(format!(
-                "[{} {}, {} B base64 – nezobrazeno]",
+                "[{} {}, {} B base64]",
                 c["type"].as_str().unwrap_or(""),
                 c["mimeType"].as_str().unwrap_or("?"),
                 c["data"].as_str().map(str::len).unwrap_or(0)
@@ -122,6 +125,24 @@ pub fn result_text(r: &CallToolResult) -> String {
         parts.push(s.to_string());
     }
     parts.join("\n")
+}
+
+/// Obrázky z výsledku pro model, který vidí. Další nad `MAX_IMAGES` zůstanou jen jako popisky.
+fn result_images(r: &CallToolResult, root: &Path) -> Vec<ContentPart> {
+    let v = serde_json::to_value(r).unwrap_or_default();
+    v["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["type"] == "image")
+        .filter_map(|c| {
+            let mime = c["mimeType"].as_str().filter(|m| matches!(*m, "image/png" | "image/jpeg"))?;
+            let data = base64::engine::general_purpose::STANDARD.decode(c["data"].as_str()?).ok()?;
+            let blob = golem_tools::checkpoint::put_blob(root, &data).ok()?;
+            Some(ContentPart::Image { blob, mime: mime.into() })
+        })
+        .take(MAX_IMAGES)
+        .collect()
 }
 
 /// Jedno připojení k MCP serveru.
@@ -229,10 +250,10 @@ impl McpConnection {
         &self,
         tool: &str,
         args: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<(bool, String), String> {
+    ) -> Result<CallToolResult, String> {
         let params = CallToolRequestParams::new(tool.to_string()).with_arguments(args);
         match tokio::time::timeout(self.call_timeout, self.service.call_tool(params)).await {
-            Ok(Ok(r)) => Ok((!r.is_error.unwrap_or(false), result_text(&r))),
+            Ok(Ok(r)) => Ok(r),
             Ok(Err(e)) => {
                 let b = self.stderr.lock().unwrap();
                 let last = b.back().cloned().unwrap_or_default();
@@ -355,7 +376,7 @@ impl Tool for McpTool {
     async fn run(
         &self,
         args: serde_json::Value,
-        _ctx: &mut ToolContext,
+        ctx: &mut ToolContext,
     ) -> Result<ToolOutput, ToolError> {
         let args = match args {
             serde_json::Value::Object(m) => m,
@@ -366,11 +387,25 @@ impl Tool for McpTool {
                 )));
             }
         };
-        let (ok, text) = match self.conn.call(&self.remote, args).await {
-            Ok(r) => r,
-            Err(e) => (false, e),
+        let (ok, text, total, images) = match self.conn.call(&self.remote, args).await {
+            Ok(r) => (
+                !r.is_error.unwrap_or(false),
+                result_text(&r),
+                r.content.iter().filter(|c| c.as_image().is_some()).count(),
+                ctx.vision.as_deref().map(|root| result_images(&r, root)).unwrap_or_default(),
+            ),
+            Err(e) => (false, e, 0, vec![]),
         };
-        let mut out = ToolOutput::text(ok, golem_tools::truncate_middle(&text, OUTPUT_MAX_CHARS));
+        let mut text = golem_tools::truncate_middle(&text, OUTPUT_MAX_CHARS);
+        // bez téhle věty si malý model obsah obrázku vymyslí
+        let hidden = total.saturating_sub(images.len());
+        if hidden > 0 {
+            text.push_str(&format!(
+                "\n[{hidden} z {total} obrázků nevidíš. Netvrď, co na nich je, a řekni to uživateli.]"
+            ));
+        }
+        let mut out = ToolOutput::text(ok, text);
+        out.content.extend(images);
         out.tainted = true;
         Ok(out)
     }

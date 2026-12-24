@@ -242,7 +242,10 @@ impl GolemEnv {
         let id = id
             .map(str::to_string)
             .or_else(|| {
-                self.get(&["agent", "default_persona"])
+                // volba v Nastavení platí hned
+                self.live()
+                    .get("agent")
+                    .and_then(|a| a.get("default_persona"))
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
             })

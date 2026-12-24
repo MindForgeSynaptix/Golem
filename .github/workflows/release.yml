@@ -1,0 +1,126 @@
+# Vydání instalátoru (docs/15 kap. 1b3). Spouští se ručně: Actions → Release → Run workflow.
+# Bez nastaveného SignPath vznikne jen nepodepsaný instalátor ke stažení z běhu. S ním se podepíšou
+# nejdřív programy, pak instalátor, a vznikne rozepsané vydání, které zveřejní až člověk.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SIGN: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: npm ci
+        working-directory: apps/desktop
+      - name: knihovna pro hlas
+        run: python -X utf8 scripts/fetch_models.py voice --only win-x64-static
+      - name: NSIS
+        run: choco install nsis --yes --no-progress
+      - name: programy
+        run: python -X utf8 scripts/build_installer.py --stage
+      - name: verze
+        id: version
+        shell: bash
+        run: python -X utf8 -c "import sys; sys.path.insert(0, 'scripts'); import build_installer as b; print('version=' + b.version())" >> "$GITHUB_OUTPUT"
+
+      - name: programy k podpisu
+        if: env.SIGN == 'true'
+        id: programs
+        uses: actions/upload-artifact@v4
+        with:
+          name: programs
+          path: target/installer/files/golem*.exe
+          if-no-files-found: error
+      - name: podpis programů
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: golem
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: programs
+          github-artifact-id: ${{ steps.programs.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: target/installer/files
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+
+      - name: instalátor
+        run: python -X utf8 scripts/build_installer.py --pack
+      - name: instalátor ke stažení
+        id: installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: target/installer/Golem-Setup-*.exe
+          if-no-files-found: error
+      - name: podpis instalátoru
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: golem
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.installer.outputs.artifact-id }}
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: target/signed
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+
+      - name: kontrola podpisů
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem target/installer/files/golem*.exe) + @(Get-ChildItem target/signed/*.exe)
+          $bad = $files | Where-Object { (Get-AuthenticodeSignature $_).Status -ne 'Valid' }
+          if ($files.Count -lt 7 -or $bad) { Write-Error "bez platného podpisu: $($bad.Name)"; exit 1 }
+          Copy-Item target/installer/files/THIRD-PARTY-LICENSES.txt target/signed
+      - name: podepsaný instalátor
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed
+          path: target/signed
+
+  publish:
+    needs: build
+    if: vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed
+          path: signed
+      - name: rozepsané vydání
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file=$(basename signed/Golem-Setup-*.exe .exe)
+          version=${file#Golem-Setup-}
+          sum=$(sha256sum "signed/$file.exe" | cut -d' ' -f1)
+          gh release create "v$version" signed/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Golem $version" --notes "SHA-256: \`$sum\`
+
+          [Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/CODE_SIGNING.md)"

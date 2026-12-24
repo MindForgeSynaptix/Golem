@@ -75,6 +75,41 @@ podle `config/downloads.toml`, s kontrolou SHA-256 a navázáním po přerušen�
 - Bez obrazovky: `Golem-Setup.exe /S /LANG=cs /GROUPS="qwen4-q2 memory" /D=D:\Golem` (`/GROUPS=none` nestahuje nic).
 - Dvě kopie Golema naráz (třeba nainstalovaná a z repozitáře) neběží, dělí se o port 7700.
 
+## 1b3. Podpis instalátoru
+
+**Problém.** Windows u souboru staženého z internetu kontrolují podpis a pověst. Nepodepsaný program nemá vydavatele,
+takže každá nová verze začíná s nulovou pověstí a SmartScreen ukáže varování. Samotný podpis varování hned neodstraní:
+pověst vydavatele roste s počtem stažení, podle Microsoftu týdny a stovky čistých instalací. Musí se proto podepisovat
+všechny verze stejným vydavatelem. Dražší certifikát EV varování od roku 2024 nepřeskočí. Vlastnoručně vytvořený
+certifikát nepomůže, Windows mu nevěří. ([Microsoft: pověst](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation),
+[Microsoft: možnosti podpisu](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options))
+
+| Možnost | Cena | Pro jednotlivce v ČR |
+|---|---|---|
+| **SignPath Foundation** | zdarma pro otevřené projekty | ano, po schválení projektu; jako vydavatel je uvedená nadace |
+| Certifikát OV od certifikační autority | 150–300 USD ročně | ano, s ověřením totožnosti; klíč je na tokenu nebo v cloudu |
+| Azure Artifact Signing | asi 10 USD měsíčně | ne, jednotlivci jen z USA a Kanady |
+| Microsoft Store (balíček MSIX) | zdarma | ano, bez varování; Golem by se musel přestavět, protože si modely a data ukládá do vlastní složky |
+
+**Řešení: SignPath Foundation.** Připravené je:
+
+- všechny programy i instalátor mají stejný název produktu a verzi z hlavního `Cargo.toml` (`tools/version_info.rs`);
+- `.github/workflows/release.yml` sestaví vydání na GitHubu, podepíše programy, zabalí je, podepíše instalátor
+  a založí rozepsané vydání. Bez nastaveného SignPath skončí nepodepsaným instalátorem ke stažení z běhu;
+- `installer/signpath/*.xml` jsou pravidla podpisu pro SignPath, `CODE_SIGNING.md` povinná stránka s pravidly.
+
+Kroky majitele repozitáře:
+
+1. GitHub, Settings, Password and authentication: zapnout dvoufázové ověření.
+2. Podat žádost na <https://signpath.org/apply> s adresou repozitáře a stránky `CODE_SIGNING.md`.
+3. Po schválení v SignPath: připojit GitHub.com jako trusted build system, nainstalovat do repozitáře aplikaci SignPath,
+   založit projekt `golem`, politiku `release-signing` a dvě konfigurace, `programs` a `installer`, z připravených XML.
+4. Na GitHubu, Settings, Secrets and variables, Actions: proměnná `SIGNPATH_ORGANIZATION_ID` a tajný klíč
+   `SIGNPATH_API_TOKEN`. Klíč nepatří do žádného souboru ani do chatu.
+5. Actions, Release, Run workflow. Oba podpisy schválit v SignPath, pak zveřejnit rozepsané vydání.
+
+Odinstalátor vzniká až při instalaci na počítači a podepsaný není; varování se ho netýká, není stažený z internetu.
+
 ## 1c. Na jiném počítači (po `git clone`)
 
 Potřebuješ Windows 11, Rust, Build Tools (kap. 2), Python 3.11+ a kartu NVIDIA s 8 GB. V repozitáři nejsou

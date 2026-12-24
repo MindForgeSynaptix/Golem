@@ -88,10 +88,12 @@ let lately: string[] = [];
 /** Pořadí spuštění: zavření během zapínání nesmí mikrofon nechat zapnutý. */
 let turn = 0;
 
-/** Hlas persony otevřeného chatu, jinak zvolený, jinak výchozí. */
+/** Hlas persony otevřeného (nebo teprve chystaného) chatu, jinak zvolený, jinak výchozí. */
 function voiceName(): string | null {
-  const { session, personas } = useGolem.getState();
-  return personas.find((p) => p.id === session?.persona?.id)?.voice ?? useVoice.getState().voice;
+  const { session, persona, personas } = useGolem.getState();
+  const id = session ? session.persona?.id : persona;
+  const p = personas.find((p) => (id ? p.id === id : !session && p.default));
+  return p?.voice ?? useVoice.getState().voice;
 }
 
 const send = (v: object) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(v));

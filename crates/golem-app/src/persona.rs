@@ -205,6 +205,14 @@ mod tests {
         assert_eq!(v.profile(), "fast");
         let g = all.iter().find(|p| p.id == "golem").unwrap();
         assert!(!g.is_public() && g.allows_tool("shell"));
+        // osobnost mění tón, ne schopnosti ani oprávnění
+        let s = all.iter().find(|p| p.id == "stoik").unwrap();
+        assert!(!s.is_public() && s.tools == g.tools && s.memory_scope == g.memory_scope && s.profile() == g.profile());
+        let env = crate::GolemEnv::load_from(root()).unwrap();
+        let voices = env.get(&["voice", "voices"]).unwrap();
+        for p in all.iter().filter_map(|p| p.voice.as_ref()) {
+            assert!(voices.get(p).is_some(), "hlas {p} není v [voice.voices]");
+        }
     }
 
     #[test]

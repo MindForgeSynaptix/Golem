@@ -6,11 +6,18 @@ Nic velkého v něm není: modely, llama.cpp a další programy stahuje až při
     python scripts/build_installer.py                 # programy i instalátor
     python scripts/build_installer.py --only-build    # jen programy
     python scripts/build_installer.py --skip-build    # jen instalátor z hotových programů
+
+Podepsané vydání (.github/workflows/release.yml, docs/15 kap. 1b3) vzniká na dvakrát, protože se nejdřív
+podepisují programy a teprve pak instalátor, do kterého se zabalí:
+
+    python scripts/build_installer.py --stage         # programy a soubory do target/installer/files
+    python scripts/build_installer.py --pack          # instalátor z (podepsaných) souborů tamtéž
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -22,7 +29,6 @@ from pathlib import Path
 import third_party_licenses
 from golem_common import ROOT, utf8_console
 
-VERSION = "1.0"  # stejná jako v okně aplikace (Sidebar.tsx)
 OUT = ROOT / "target" / "installer"
 STAGE = OUT / "files"
 DESKTOP = ROOT / "apps" / "desktop"
@@ -31,6 +37,16 @@ RELEASE = ROOT / "target" / "release"
 FOLDERS = ["config", "prompts", "schemas", "skills", "scripts/hooks", "eval", "python"]
 SKIP = ("eval/reports/", "skills/golem/golem-self-dev/", "python/ctx2skill_ref/")
 RUNTIME = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcomp140.dll"]
+
+
+def version() -> str:
+    """Verze z hlavního Cargo.toml; programy mimo hlavní sestavu musí mít stejnou."""
+    read = lambda p: tomllib.loads((ROOT / p / "Cargo.toml").read_text(encoding="utf-8"))
+    main = read(".")["workspace"]["package"]["version"]
+    for p in ("apps/desktop/src-tauri", "tools/golem-voice"):
+        if (other := read(p)["package"]["version"]) != main:
+            sys.exit(f"{p}/Cargo.toml má verzi {other}, Golem {main}; sjednoť je")
+    return main
 
 
 def rust_env() -> dict[str, str]:
@@ -204,23 +220,31 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--only-build", action="store_true")
+    ap.add_argument("--stage", action="store_true", help="sestavit a připravit soubory, instalátor ještě nedělat")
+    ap.add_argument("--pack", action="store_true", help="jen zabalit připravené soubory")
     ap.add_argument("--nsis", help="cesta k makensis.exe")
     args = ap.parse_args()
-    if not args.skip_build:
+    ver = version()
+    nsis = "" if args.stage or args.only_build else makensis(args.nsis)
+    if not args.skip_build and not args.pack:
         build(rust_env())
     if args.only_build:
         return 0
-    nsis = makensis(args.nsis)
-    stage()
-    check_private()
+    if not args.pack:
+        stage()
+        check_private()
+    if args.stage:
+        print(f"připraveno: {STAGE}")
+        return 0
     write_lists()
-    target = OUT / f"Golem-Setup-{VERSION}.exe"
+    target = OUT / f"Golem-Setup-{ver}.exe"
     code = subprocess.call([
-        nsis, "/V2", "/INPUTCHARSET", "UTF8", f"/DVERSION={VERSION}", f"/DLISTS={OUT / 'lists.nsh'}",
+        nsis, "/V2", "/INPUTCHARSET", "UTF8", f"/DVERSION={ver}", f"/DLISTS={OUT / 'lists.nsh'}",
         f"/DOUTFILE={target}", f"/DICON={DESKTOP / 'src-tauri' / 'icons' / 'icon.ico'}", str(ROOT / "installer" / "golem.nsi"),
     ])
     if code == 0:
         print(f"hotovo: {target} ({target.stat().st_size / 1e6:.0f} MB)")
+        print(f"SHA-256: {hashlib.sha256(target.read_bytes()).hexdigest()}")
     return code
 
 

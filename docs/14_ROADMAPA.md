@@ -205,6 +205,9 @@ zálohy, auto-update.
   [F3-blok11](../eval/reports/F3-blok11.md)
 - ✅ Nastavení v aplikaci, čeština i angličtina, výběr modelu, účty Claude a OpenAI (docs/12), cloudový poradce
   lokálního modelu (docs/04 kap. 3) a instalátor (docs/15 kap. 1b2, ADR-020)
+- ✅ hledání modelů na Hugging Face s výběrem kvantizace (docs/03), osobnosti a první z nich, Stoik (docs/04 kap. 10)
+- ✅ zákaz cizího písma v odpovědích (docs/03 kap. 4), [F8-cizi-slova](../eval/reports/F8-cizi-slova.md)
+- ⬜ podpis instalátoru: sestavení vydání a pravidla jsou připravené, chybí schválení projektu u SignPath (docs/15 kap. 1b3)
 - ✅ akceptace F2 ([F2-akceptace](../eval/reports/F2-akceptace.md)): UI 60 fps ✅ (165 fps),
   3 paralelní subagenti ✅; golem-bench coding/agentic vs. Hermes – měření 1 (16. 12. 2026)
   GOLEM 15/21, Hermes 19/21 (agentic 8/9 : 8/9, coding 8/12 : 11/12; p = 0,24) → nesplněno,

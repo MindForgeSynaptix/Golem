@@ -835,7 +835,14 @@ impl Hub {
         for w in warnings {
             tracing::warn!("{w}");
         }
-        all.iter().map(Persona::summary).collect()
+        let default = self.env.find_persona(None).map(|p| p.id).unwrap_or_default();
+        all.iter()
+            .map(|p| {
+                let mut v = p.summary();
+                v["default"] = (p.id == default).into();
+                v
+            })
+            .collect()
     }
 
     pub fn find_persona(&self, id: Option<&str>) -> anyhow::Result<Persona> {

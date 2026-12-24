@@ -71,6 +71,9 @@ pub struct Group {
     pub recommended: bool,
     #[serde(default)]
     pub hidden: bool,
+    /// Přidaný uživatelem z Hugging Face (`config/models.local.toml`).
+    #[serde(skip)]
+    pub custom: bool,
     #[serde(default)]
     pub launch: toml::Table,
     /// Stupně přemýšlení (`reasoning_effort`), které šablona modelu nezná → nejbližší, který zná.
@@ -104,10 +107,26 @@ impl Group {
     }
 }
 
-/// Skupiny v pořadí ze souboru.
+/// Modely, které si uživatel přidal z Hugging Face; zapisuje [`crate::hf`].
+pub const LOCAL: &str = "config/models.local.toml";
+
+/// Nabídka Golema a za ní vlastní modely uživatele.
 pub fn load(root: &Path) -> anyhow::Result<Vec<(String, Group)>> {
-    let f = root.join("config/downloads.toml");
-    let text = fs::read_to_string(&f).with_context(|| f.display().to_string())?;
+    let mut all = read(&root.join("config/downloads.toml"))?;
+    let local = root.join(LOCAL);
+    if local.is_file() {
+        // poškozený místní soubor nesmí vzít celou nabídku ani zastavit start
+        match read(&local) {
+            Ok(own) => all.extend(own.into_iter().filter(|(_, g)| g.is_model()).map(|(id, g)| (id, Group { custom: true, ..g }))),
+            Err(e) => tracing::warn!("vlastní modely se nenačetly: {e:#}"),
+        }
+    }
+    Ok(all)
+}
+
+/// Skupiny v pořadí ze souboru.
+fn read(f: &Path) -> anyhow::Result<Vec<(String, Group)>> {
+    let text = fs::read_to_string(f).with_context(|| f.display().to_string())?;
     let mut all: BTreeMap<String, Group> = toml::from_str(&text).with_context(|| f.display().to_string())?;
     // toml::Table pořadí nedrží, vezme se z textu
     let mut order: Vec<String> = Vec::new();
@@ -517,6 +536,12 @@ pub fn remove(root: &Path, id: &str) -> anyhow::Result<u64> {
             freed += m.len();
         }
         let _ = fs::remove_file(format!("{}.part", p.display()));
+        if g.custom && let Some(d) = p.parent() {
+            let _ = fs::remove_dir(d); // jen prázdná
+        }
+    }
+    if g.custom {
+        crate::hf::forget(root, id)?;
     }
     Ok(freed)
 }
@@ -604,7 +629,8 @@ mod tests {
     #[test]
     fn repo_catalogue_is_complete() {
         let env = crate::GolemEnv::load().unwrap();
-        let all = load(&env.root).unwrap();
+        // jen nabídka z repozitáře, ne modely přidané na tomhle počítači
+        let all = read(&env.root.join("config/downloads.toml")).unwrap();
         assert_eq!(all.iter().filter(|(_, g)| g.is_model()).count(), 4);
         for (id, g) in &all {
             assert!(!g.name.is_empty(), "{id}");
