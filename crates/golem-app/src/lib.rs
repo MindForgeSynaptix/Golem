@@ -2,7 +2,10 @@
 //! `AgentRuntime`, otevření/uložení relace. Sdílí ho CLI/TUI (`golem`), démon (`golem-daemon`,
 //! API pro desktop) a později desktop (Tauri).
 
+pub mod advisor;
 pub mod backup;
+pub mod catalog;
+pub mod cloud;
 pub mod evolve;
 pub mod gate;
 pub mod gpulease;
@@ -19,6 +22,7 @@ pub mod update;
 pub mod persona;
 pub mod secrets;
 pub mod session;
+pub mod settings;
 pub mod setup;
 pub mod skills;
 pub mod train;

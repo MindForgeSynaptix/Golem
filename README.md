@@ -19,9 +19,10 @@
 
 GOLEM je agent pro programování, práci s dokumenty a tvorbu médií. Jazykový model i všechny ostatní modely běží
 lokálně, bez cloudu a bez poplatků za tokeny. Je navržený pro běžný herní notebook s 8 GB grafické paměti.
+Volitelně jde připojit účet Claude nebo OpenAI, jako další model nebo jako rádce toho lokálního.
 
 Jádro je napsané v Rustu a modely spouští [llama.cpp](https://github.com/ggml-org/llama.cpp). Výchozím modelem je
-Qwen4-35B-A3B. Rozhraní i výchozí jazyk odpovědí jsou české.
+Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v nastavení.
 
 ## Funkce
 
@@ -29,7 +30,9 @@ Qwen4-35B-A3B. Rozhraní i výchozí jazyk odpovědí jsou české.
 |---|---|
 | **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
 | **Rozhraní** | Desktopová aplikace, terminál, Telegram, API kompatibilní s OpenAI a protokol MCP. |
-| **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. |
+| **Modely** | Výběr z lokálních modelů (Qwen4 ve dvou velikostech, Ternary Bonsai, Nemotron) a z modelů připojeného účtu Claude nebo OpenAI, i uprostřed chatu. |
+| **Poradce** | Lokální model se může zeptat cloudového, když navrhuje postup nebo se zasekne. Má denní i chatový limit; v Nastavení se volí, jestli se ptá na souhlas vždy, nebo až po vyčerpání části limitu. |
+| **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
 | **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
 | **Obraz, zvuk a video** | Generování a úpravy obrázků, čtení obrázků, hudba, zvukové efekty, skládání videa s titulky a komentářem. |
 | **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží jen na procesoru. |
@@ -52,6 +55,21 @@ K sestavení jsou potřeba [Rust](https://rustup.rs), Visual Studio Build Tools 
 a pro desktopovou aplikaci Node.js 22 nebo novější.
 
 ## Instalace
+
+Instalátor `Golem-Setup-<verze>.exe` nabídne jazyk, modely a složku a vybrané modely rovnou stáhne. Práva správce
+nejsou potřeba. Zatím se sestavuje ze zdrojového kódu, postup je níže. Všechno leží v jedné složce, odinstalace je v Nastavení Windows. Instalátor není podepsaný, takže Windows
+při prvním spuštění zobrazí varování SmartScreen.
+
+| Model | Ke stažení | Paměť RAM |
+|---|---|---|
+| Qwen4 35B Q2 | 28,6 GB | 16 GB |
+| Qwen4 35B Q4 | 36,1 GB | 32 GB a více |
+| Ternary Bonsai 27B | 8,3 GB | 16 GB |
+| Nemotron Cascade 3 30B | 24,5 GB | 32 GB a více |
+
+Přidat nebo smazat modely jde i později v aplikaci: Nastavení, Lokální modely.
+
+### Ze zdrojového kódu
 
 ```powershell
 git clone https://github.com/MindForgeSynaptix/Golem.git
@@ -87,7 +105,18 @@ python scripts\fetch_models.py docs     # čtení PDF, 4 MB
 python scripts\build_voice.py           # sestaví hlasový modul
 ```
 
-Video navíc potřebuje [ffmpeg](https://ffmpeg.org) v `PATH`. Funkce, které něco postrádají, se samy vypnou.
+Video potřebuje ffmpeg: `python scripts\fetch_models.py video`, nebo vlastní v `PATH`. Funkce, které něco postrádají, se samy vypnou.
+
+</details>
+
+<details>
+<summary><b>Sestavení instalátoru</b></summary>
+
+Potřebuje navíc [NSIS 3](https://nsis.sourceforge.io).
+
+```powershell
+python scripts\build_installer.py
+```
 
 </details>
 
@@ -95,7 +124,11 @@ Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
 
 ## Použití
 
-Nejdřív spusťte démona, který načte a hlídá model:
+Na dvojklik: **`Spustit Golem.cmd`** otevře okno aplikace, která si sama pustí na pozadí démona s modely. Křížek okno
+jen schová do ikony u hodin, aby mohly pokračovat naplánované úlohy. **Ukončit Golema** v nabídce ikony (pravé
+tlačítko) nebo **`Vypnout Golem.cmd`** ukončí vše včetně modelů a uvolní paměť grafiky.
+
+Bez okna aplikace spusťte jen démona, vypíná se Ctrl+C nebo příkazem `golem stop`:
 
 ```powershell
 target\release\golem-daemon.exe
@@ -110,10 +143,14 @@ golem image "mountain lake at dawn"           # obrázek podle popisu, anglicky 
 golem kb add D:\dokumenty                     # dokumenty pro agenta
 golem skill learn --help                      # učení dovednosti z dokumentace
 golem status                                  # stav démona, modelů a grafiky
+golem stop                                    # vypne démona i modely
 ```
 
-Program `golem.exe` je po sestavení v `target\release`. Všechny příkazy vypíše `golem --help`. Nastavení je
-v souboru [`config/golem.toml`](config/golem.toml).
+Program `golem.exe` je po sestavení v `target\release`. Všechny příkazy vypíše `golem --help`.
+
+Všechno se nastavuje v aplikaci: nabídka u loga, **Nastavení**. Výchozí hodnoty jsou v souboru
+[`config/golem.toml`](config/golem.toml), změny se ukládají zvlášť do `config/local.toml`. Klíče k účtům Claude
+a OpenAI ukládá Golem jen do Správce přihlašovacích údajů Windows. Vlastní MCP servery patří do `config/mcp.local.json`; tyto soubory git nesleduje.
 
 ## Výkon
 
@@ -150,7 +187,8 @@ GOLEM je funkční a ve vývoji. Známá omezení:
   a méně zastaralých údajů ([měření](eval/reports/F3-blok8.md)).
 - Sebezlepšování má ověřený mechanismus, dlouhodobý přínos zatím doložený není
   ([měření](eval/reports/F6-sebezlepsovani.md)).
-- Dotrénovaný třídič požadavků ještě není zapojený do agenta.
+- Otázky, jejichž odpověď je na více místech dokumentů, pokryje jedno hledání jen málokdy
+  ([měření](eval/reports/F3-blok11.md)).
 
 Co je hotové a co se chystá, popisuje [roadmapa](docs/14_ROADMAPA.md).
 

@@ -77,7 +77,7 @@ pub fn config(env: &GolemEnv) -> anyhow::Result<Option<VoiceConfig>> {
         exe.set_extension("exe");
     }
     let language = env
-        .get(&["general", "language"])
+        .get(&["app", "language"])
         .and_then(|v| v.as_str())
         .unwrap_or("cs");
     Ok(Some(VoiceConfig {

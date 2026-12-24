@@ -82,6 +82,8 @@ pub struct ToolContext {
     pub vision: Option<PathBuf>,
     /// Čtečka PDF a dokumentů Office; `None` = není sestavená.
     pub docs: Option<doc::DocReader>,
+    /// Zkrácený přepis relace pro nástroje s [`Tool::wants_history`] (nastaví runner).
+    pub history: Option<String>,
 }
 
 impl ToolContext {
@@ -99,6 +101,7 @@ impl ToolContext {
             checkpoints: None,
             vision: None,
             docs: None,
+            history: None,
         }
     }
 
@@ -210,6 +213,11 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Potřebuje nástroj vědět, co se v relaci dělo?
+    fn wants_history(&self) -> bool {
+        false
+    }
+
     /// Chyba v argumentech, kterou nástroj pozná hned: vrátí se modelu bez dotazu na uživatele.
     fn check(&self, _args: &serde_json::Value) -> Option<String> {
         None
@@ -218,6 +226,12 @@ pub trait Tool: Send + Sync {
     /// Co volání udělá, řečené uživateli v dotazu na schválení (když to z argumentů nejde poznat),
     /// a rozsah, pro který platí „povolit v relaci“ (např. jedna aplikace).
     fn explain(&self, _args: &serde_json::Value) -> Option<(String, String)> {
+        None
+    }
+
+    /// Trvalý souhlas z nastavení uživatele: důvod, proč se na tohle volání neptat. Nahrazuje jen
+    /// výchozí „ptát se“ (volání bez pravidla); výslovné pravidlo policy platí vždy.
+    fn standing_approval(&self, _args: &serde_json::Value) -> Option<String> {
         None
     }
 }

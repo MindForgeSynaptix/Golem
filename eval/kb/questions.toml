@@ -1,6 +1,6 @@
 # Otázky pro `golem kb bench` (docs/16 kap. 4): hledání v dokumentaci GOLEMu.
 # Výsledek je správný, když vrácený úsek obsahuje všechny řetězce z `expect`
-# (nebo aspoň jeden z `any`). Otázky jsou schválně
+# (nebo aspoň jeden z `any`; u `hops` je potřeba úsek za každé místo). Otázky jsou schválně
 # jinými slovy než text; `kind`: "opis" = jinými slovy, "pojem" = přesný název, "en" = anglicky.
 
 [[question]]
@@ -157,3 +157,35 @@ text = "How do we make sure the automatic judge agrees with people?"
 expect = ["shoda ≥ 0,8"]
 any = ["36/36 shoda"]
 kind = "en"
+[[question]]
+text = "Jak se liší oddělení spuštěných příkazů od oddělení práce subagentů?"
+hops = [["AppContainer"], ["worktree"]]
+kind = "více míst"
+[[question]]
+text = "Kde skončí současná data po obnovení zálohy a jak vrátím změny jednoho tahu?"
+hops = [[".pre-restore"], ["golem rewind"]]
+kind = "více míst"
+[[question]]
+text = "Který model přepisuje řeč a který kreslí obrázky?"
+hops = [["Parakeet"], ["Z-Image Turbo"]]
+kind = "více míst"
+[[question]]
+text = "Kolik paměti grafiky potřebuje kreslení a kolik reranker?"
+hops = [["4–7 GB"], ["~320 MB"]]
+kind = "více míst"
+[[question]]
+text = "Kde jsou uložené klíče ke službám a kde záznam událostí?"
+hops = [["Credential Manager"], ["event store", "SQLite"]]
+kind = "více míst"
+[[question]]
+text = "Jak se měří přínos naučené dovednosti a jak přínos nočního vylepšení?"
+hops = [["A/B delta"], ["2 p.b."]]
+kind = "více míst"
+[[question]]
+text = "Jak ovládat agenta z mobilu a jak z programu, který umí jen OpenAI?"
+hops = [["Telegram"], ["/v1/chat/completions"]]
+kind = "více míst"
+[[question]]
+text = "Které modely se trénují doma a co se po tréninku musí přepočítat, aby se generování nezpomalilo?"
+hops = [["lokálně trénujeme malé modely"], ["přetrénov"]]
+kind = "více míst"

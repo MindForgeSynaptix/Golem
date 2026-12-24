@@ -90,7 +90,7 @@ async fn office_documents() {
 #[tokio::test]
 async fn pdf_text_and_page_image() {
     if !reader().pdfium.is_file() {
-        eprintln!("přeskočeno: chybí pdfium (python scripts/fetch_models.py docs)");
+        eprintln!("přeskočeno: chybí pdfium (golem models install docs)");
         return;
     }
     let (mut ctx, dir) = project("pdf");

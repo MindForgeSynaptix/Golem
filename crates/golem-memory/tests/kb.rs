@@ -344,3 +344,33 @@ async fn exact_name_beats_similar_words() {
     );
     assert!(r.hits[0].via.contains(&"exact"));
 }
+
+#[tokio::test]
+async fn each_part_of_a_question_gets_its_passages() {
+    let (_, kb, _) = kb(small()).await;
+    for (name, text) in [
+        ("zaloha.md", "# Záloha\n\nObnovená záloha odsune současná data vedle.\n"),
+        ("zaloha2.md", "# Záloha dat\n\nZáloha současná data kopíruje každý den.\n"),
+        ("hlas.md", "# Hlas\n\nPřepis řeči zajišťuje model Whisper.\n"),
+    ] {
+        kb.add(doc(name, "global", text, DocFormat::Markdown)).await.unwrap();
+    }
+    let ask = |q: &[&str]| q.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let titles = |r: &golem_memory::KbSearch| {
+        r.hits.iter().map(|h| h.content.clone()).collect::<Vec<_>>()
+    };
+    let parts = ask(&["kam záloha odsune současná data", "přepis řeči model"]);
+    let r = kb.search_many(&parts, &[], 2).await.unwrap();
+    let got = titles(&r);
+    assert!(got[0].contains("odsune") && got[1].contains("Whisper"), "{got:?}");
+    // prázdné a opakované dotazy se nepočítají a úsek přijde jen jednou
+    let one = kb.search(&parts[0], &[], 5).await.unwrap();
+    let same = ask(&[&parts[0], " ", &parts[0].to_uppercase(), &parts[0]]);
+    let again = kb.search_many(&same[..2], &[], 5).await.unwrap();
+    assert_eq!(titles(&one), titles(&again));
+    let r = kb.search_many(&same, &[], 5).await.unwrap();
+    let mut ids: Vec<_> = r.hits.iter().map(|h| &h.id).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), r.hits.len());
+}

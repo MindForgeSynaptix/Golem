@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
+import { tr } from "../i18n";
 
 /** Okno nad aplikací: Esc a klik mimo zavře, fokus zůstane uvnitř (nativní <dialog>). */
 export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
@@ -25,7 +26,7 @@ export function Dialog({ title, onClose, children, wide = false }: { title: stri
       <div className="unfold flex max-h-[85vh] flex-col">
         <div className="flex items-center gap-3 px-5 pt-4 pb-2">
           <h2 className="min-w-0 flex-1 truncate font-display text-lg font-semibold">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Zavřít" className="-mr-1.5 rounded-lg p-1.5 text-rock-400 hover:bg-rock-800 hover:text-chalk">
+          <button type="button" onClick={onClose} aria-label={tr("Zavřít")} className="-mr-1.5 rounded-lg p-1.5 text-rock-400 hover:bg-rock-800 hover:text-chalk">
             <Icon name="close" />
           </button>
         </div>

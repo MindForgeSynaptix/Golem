@@ -105,7 +105,7 @@ mají být klíče povinné: llama.cpp v nich vynucuje pořadí a k vynechanému
 Knowledge base (F3 blok 5) je jeden nástroj `kb` s `op` search/read/list (jako `memory`, místo
 skupiny `kb_*`), jen čtení; v sadě je od začátku, pokud policy povolí `kb search` bez ptaní.
 
-MCP nástroje (F2, `crates/golem-mcp`): servery z `config/mcp.json` a `<projekt>/.golem/mcp.json`
+MCP nástroje (F2, `crates/golem-mcp`): servery z `config/mcp.json`, `config/mcp.local.json` (místní, mimo git) a `<projekt>/.golem/mcp.json`
 (formát `mcpServers`) se spustí přes stdio, jen když je soubor potvrzený (`golem mcp trust`, otisk
 obsahu jako u hooků), a jejich nástroje dostane hlavní agent jako `mcp__<server>__<nástroj>`.
 Volání hodnotí policy (bez pravidla „ptát se“, povolení např. `tool = "mcp__docs__*"`), výstup je
@@ -128,6 +128,16 @@ LSP (F2): `lsp_diagnostics`, `lsp_symbols` (soubor / hledání v projektu), `lsp
 (definice a reference podle řádku a jména symbolu); `edit`/`write` připojí nové chyby z běžícího
 serveru. Servery jen nainstalované, nástroje jen v projektu jejich jazyka; build skripty
 a proc-makra rust-analyzeru vypnuté (`[lsp] allow_build`) – [F2-lsp](../eval/reports/F2-lsp.md).
+
+**Poradce (`advisor`, ✅):** lokální model se zeptá připojeného cloudového, jen když navrhuje postup či architekturu
+(`plan`), nebo když se zasekl (`stuck`). Před zastavením kvůli smyčce dostane jednou pokyn poradce zavolat. S otázkou jde
+zkrácený přepis práce bez tajných údajů. Limity a vypínače jsou
+v `[advisor]`. Poradce nástroje nemá, radu provádí lokální model.
+
+Souhlas s dotazem řídí `advisor.approval`: `always` (výchozí, schvaluje se každý dotaz), `limit` (bez ptaní až do denního
+limitu) nebo `percent` (bez ptaní do `approval_percent` % limitu, dál se schvaluje). Bez denního limitu se ptá vždy.
+Volba nahrazuje jen výchozí dotaz: výslovné pravidlo `ask` nebo `deny` v policy má přednost. Do auditu se dotaz zapíše
+jako schválený nastavením. Poslední dotaz před hranicí ji může mírně překročit, denní limit ne.
 
 **Pravidlo „přečti než přepíšeš“ s auto-obnovou:** `edit`/`write` nad existujícím souborem
 vyžaduje, aby agent viděl jeho aktuální verzi (hash). Pokud se soubor mezitím změnil, nástroj

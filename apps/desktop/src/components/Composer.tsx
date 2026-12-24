@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { useGolem } from "../store";
+import { modelState, useGolem } from "../store";
 import { imageFiles } from "../images";
 import { ChatImages } from "./ChatImages";
 import { kilo } from "./Dock";
 import { Icon, type IconName } from "./Icon";
 import { Menu } from "./Menu";
 import { VoiceButtons, VoiceStrip } from "./Voice";
+import { LOCALE, td, tr } from "../i18n";
 
 export const MODES: { id: string; label: string; hint: string; icon: IconName }[] = [
-  { id: "ask", label: "Ptát se", hint: "Před změnami a příkazy si vyžádá souhlas", icon: "shield" },
-  { id: "accept-edits", label: "Úpravy bez ptaní", hint: "Soubory mění sám, na příkazy se ptá", icon: "pencil" },
-  { id: "plan", label: "Jen plán", hint: "Nic nemění, navrhne postup ke schválení", icon: "list" },
-  { id: "auto", label: "Automaticky", hint: "Ptá se jen na to, co pravidla neznají", icon: "play" },
+  { id: "ask", label: tr("Ptát se"), hint: tr("Před změnami a příkazy si vyžádá souhlas"), icon: "shield" },
+  { id: "accept-edits", label: tr("Úpravy bez ptaní"), hint: tr("Soubory mění sám, na příkazy se ptá"), icon: "pencil" },
+  { id: "plan", label: tr("Jen plán"), hint: tr("Nic nemění, navrhne postup ke schválení"), icon: "list" },
+  { id: "auto", label: tr("Automaticky"), hint: tr("Ptá se jen na to, co pravidla neznají"), icon: "play" },
 ];
 
 /** Prstenec s obsazeným kontextem; klik otevře panel Kontext. */
@@ -26,8 +27,8 @@ function ContextRing() {
     <button
       type="button"
       onClick={() => toggleDock("context")}
-      title={`Kontext: ${kilo(used)} z ${kilo(size)} tokenů`}
-      aria-label={`Kontext obsazený z ${Math.round(pct * 100)} procent`}
+      title={tr("Kontext: {0} z {1} tokenů", kilo(used), kilo(size))}
+      aria-label={tr("Kontext obsazený z {0} procent", Math.round(pct * 100))}
       className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-rock-400 tabular-nums hover:bg-rock-800 hover:text-chalk"
     >
       <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true" className="-rotate-90">
@@ -40,6 +41,62 @@ function ContextRing() {
 }
 
 const chip = "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:hover:bg-transparent aria-expanded:bg-rock-800 aria-expanded:text-chalk";
+
+/** Kdo v tomhle chatu odpovídá: lokální model, nebo některý z připojených cloudových. */
+function ModelPicker({ disabled }: { disabled: boolean }) {
+  const { session, draft, models, loadModels, setModel, setView } = useGolem();
+  const current = session ? session.model : draft.model;
+  const cloud = models.cloud.find((m) => m.id === current);
+  const local = models.local ?? tr("Lokální model");
+  const price = (m: (typeof models.cloud)[number]) => (m.input_usd === null ? m.provider : tr("{0}, {1} / {2} USD za milion tokenů", m.provider, m.input_usd.toLocaleString(LOCALE), (m.output_usd ?? 0).toLocaleString(LOCALE)));
+  const settings = (tab: "models" | "cloud") => {
+    useGolem.setState({ settingsTab: tab });
+    setView("settings");
+  };
+  return (
+    <Menu
+      place="above"
+      disabled={disabled}
+      title={tr("Model")}
+      label={tr("Model: {0}", cloud?.name ?? current ?? local)}
+      className={chip}
+      panelClass="max-h-[60vh] max-w-[340px] overflow-y-auto"
+      onOpenChange={(open) => open && loadModels()}
+      items={[
+        { id: "local", label: local, hint: tr("Běží na tomhle počítači"), icon: <Icon name="chip" size={17} />, selected: !current, onSelect: () => setModel(null) },
+        ...models.cloud.map((m) => ({ id: m.id, label: m.name, hint: price(m), icon: <Icon name="cloud" size={17} />, selected: m.id === current, onSelect: () => setModel(m.id) })),
+        { id: "+local", label: tr("Jiný lokální model"), icon: <Icon name="sliders" size={17} />, onSelect: () => settings("models") },
+        { id: "+cloud", label: models.cloud.length ? tr("Spravovat účty") : tr("Připojit Claude nebo OpenAI"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("cloud") },
+      ]}
+    >
+      <Icon name={current ? "cloud" : "chip"} size={16} className={current ? "text-brass" : ""} />
+      <span className="hidden truncate min-[560px]:block">{cloud?.name ?? current?.split("/").pop() ?? local}</span>
+      <Icon name="down" size={13} className="text-rock-500" />
+    </Menu>
+  );
+}
+
+/** Lokální model není stažený a jiný není vybraný. */
+function MissingModel() {
+  const missing = useGolem((s) => modelState(s.monitor) === "missing" && !(s.session ? s.session.model : s.draft.model));
+  if (!missing) return null;
+  const open = (settingsTab: "models" | "cloud") => () => {
+    useGolem.setState({ settingsTab });
+    useGolem.getState().setView("settings");
+  };
+  const button = "rounded-lg border border-rock-600 px-3 py-1 hover:bg-rock-700";
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-brass/50 bg-rock-850 px-4 py-2.5">
+      <p className="min-w-[200px] flex-1">{tr("Lokální model ještě není stažený.")}</p>
+      <button type="button" onClick={open("models")} className={button}>
+        {tr("Stáhnout model")}
+      </button>
+      <button type="button" onClick={open("cloud")} className={button}>
+        {tr("Připojit Claude nebo OpenAI")}
+      </button>
+    </div>
+  );
+}
 
 export function Composer() {
   const { session, running, starting, send, cancel, draft, setMode, project, projects, newSession, personas, persona, selectPersona, link, insert, setInsert, queue, unqueue, approvals, attached, attach, detach } = useGolem();
@@ -114,16 +171,17 @@ export function Composer() {
       <div className="mx-auto max-w-[860px]">
         {waiting.map((q) => (
           <div key={q.i} className="unfold mb-1.5 flex items-center gap-2 rounded-lg bg-rock-800 px-3 py-1.5 text-[13.5px]">
-            <span className="shrink-0 text-rock-400">Pošle se potom:</span>
-            <span className="min-w-0 flex-1 truncate">{q.text || "Obrázek"}</span>
-            <button type="button" onClick={() => unqueue(q.i)} aria-label="Zrušit čekající zprávu" className="rounded p-0.5 text-rock-400 hover:text-chalk">
+            <span className="shrink-0 text-rock-400">{tr("Pošle se potom:")}</span>
+            <span className="min-w-0 flex-1 truncate">{q.text || tr("Obrázek")}</span>
+            <button type="button" onClick={() => unqueue(q.i)} aria-label={tr("Zrušit čekající zprávu")} className="rounded p-0.5 text-rock-400 hover:text-chalk">
               <Icon name="close" size={15} />
             </button>
           </div>
         ))}
+        <MissingModel />
         <div className={`composer ${busy ? "working" : ""} ${dropping ? "dropping" : ""}`}>
           <VoiceStrip />
-          {dropping && <p className="px-4 pt-3.5 text-[15px] text-glow">Pusť obrázek a Golem se na něj podívá</p>}
+          {dropping && <p className="px-4 pt-3.5 text-[15px] text-glow">{tr("Pusť obrázek a Golem se na něj podívá")}</p>}
           {attached.length > 0 && (
             <div className="px-4 pt-3.5">
               <ChatImages images={attached} size={64} onRemove={detach} />
@@ -153,17 +211,17 @@ export function Composer() {
                 setMode(MODES[(MODES.indexOf(mode) + 1) % MODES.length].id);
               }
             }}
-            placeholder={busy ? "Další zpráva se pošle, až Golem skončí" : session ? "Napiš, co dál" : project ? "Co má Golem udělat?" : "Nejdřív vyber projekt"}
-            title="Enter odešle, Shift+Enter nový řádek, Shift+Tab přepne režim, Esc zastaví práci"
-            aria-label="Zpráva pro Golema"
+            placeholder={busy ? tr("Další zpráva se pošle, až Golem skončí") : session ? tr("Napiš, co dál") : project ? tr("Co má Golem udělat?") : tr("Nejdřív vyber projekt")}
+            title={tr("Enter odešle, Shift+Enter nový řádek, Shift+Tab přepne režim, Esc zastaví práci")}
+            aria-label={tr("Zpráva pro Golema")}
             className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-[15px] placeholder:text-rock-500"
           />
           <div className="flex items-center gap-0.5 px-2 pb-2">
             <Menu
               place="above"
               disabled={busy || link !== "open"}
-              title="Režim oprávnění (Shift+Tab)"
-              label={`Režim oprávnění: ${mode.label}`}
+              title={tr("Režim oprávnění (Shift+Tab)")}
+              label={tr("Režim oprávnění: {0}", mode.label)}
               className={chip}
               items={MODES.map((m) => ({ id: m.id, label: m.label, hint: m.hint, icon: <Icon name={m.icon} size={17} />, selected: m.id === mode.id, onSelect: () => setMode(m.id) }))}
             >
@@ -171,17 +229,18 @@ export function Composer() {
               <span className="truncate">{mode.label}</span>
               <Icon name="down" size={13} className="text-rock-500" />
             </Menu>
+            <ModelPicker disabled={busy || link !== "open"} />
             {!session && projects.length > 0 && (
               <Menu
                 place="above"
                 title={project ?? undefined}
-                label="Projekt nového chatu"
+                label={tr("Projekt nového chatu")}
                 className={chip}
                 panelClass="max-h-[50vh] overflow-y-auto"
                 items={projects.map((p) => ({ id: p.path, label: p.name, icon: <Icon name="folder" size={17} />, selected: p.path === project, onSelect: () => newSession(p.path) }))}
               >
                 <Icon name="folder" size={16} />
-                <span className="truncate">{project?.split(/[\\/]/).filter(Boolean).pop() ?? "Vyber projekt"}</span>
+                <span className="truncate">{project?.split(/[\\/]/).filter(Boolean).pop() ?? tr("Vyber projekt")}</span>
                 <Icon name="down" size={13} className="text-rock-500" />
               </Menu>
             )}
@@ -189,15 +248,15 @@ export function Composer() {
               <span className="hidden min-[560px]:block">
                 <Menu
                   place="above"
-                  label="Persona nového chatu"
+                  label={tr("Persona nového chatu")}
                   className={chip}
                   panelClass="max-w-[320px] max-h-[50vh] overflow-y-auto *:whitespace-normal"
                   items={[
-                    { id: "", label: "Výchozí persona", selected: !persona, onSelect: () => selectPersona(null) },
-                    ...personas.map((p) => ({ id: p.id, label: p.name, hint: p.description, selected: p.id === persona, onSelect: () => selectPersona(p.id) })),
+                    { id: "", label: tr("Výchozí persona"), selected: !persona, onSelect: () => selectPersona(null) },
+                    ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === persona, onSelect: () => selectPersona(p.id) })),
                   ]}
                 >
-                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? "Výchozí persona"}</span>
+                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? tr("Výchozí persona")}</span>
                   <Icon name="down" size={13} className="text-rock-500" />
                 </Menu>
               </span>
@@ -214,21 +273,21 @@ export function Composer() {
                 e.target.value = "";
               }}
             />
-            {otherBusy && <span className="hidden truncate px-1 text-[13px] text-rock-400 min-[560px]:inline">Pracuje jinde, zpráva počká</span>}
+            {otherBusy && <span className="hidden truncate px-1 text-[13px] text-rock-400 min-[560px]:inline">{tr("Pracuje jinde, zpráva počká")}</span>}
             <ContextRing />
             <button
               type="button"
               onClick={() => picker.current?.click()}
               disabled={!ready}
-              title="Přiložit obrázek (jde i vložit nebo přetáhnout)"
-              aria-label="Přiložit obrázek"
+              title={tr("Přiložit obrázek (jde i vložit nebo přetáhnout)")}
+              aria-label={tr("Přiložit obrázek")}
               className="rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600"
             >
               <Icon name="clip" size={19} />
             </button>
             <VoiceButtons disabled={!ready} />
             {busy && !sendable ? (
-              <button type="button" onClick={cancel} aria-label="Zastavit práci" title="Zastavit (Esc)" className="ml-1 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
+              <button type="button" onClick={cancel} aria-label={tr("Zastavit práci")} title={tr("Zastavit (Esc)")} className="ml-1 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
                 <Icon name="stop" size={20} />
               </button>
             ) : (
@@ -236,8 +295,8 @@ export function Composer() {
                 type="button"
                 onClick={submit}
                 disabled={!sendable}
-                aria-label="Odeslat"
-                title="Odeslat (Enter)"
+                aria-label={tr("Odeslat")}
+                title={tr("Odeslat (Enter)")}
                 className="ml-1 rounded-[10px] bg-glow p-1.5 text-rock-950 transition-colors hover:brightness-110 disabled:bg-rock-700 disabled:text-rock-500"
               >
                 <Icon name="send" size={20} />

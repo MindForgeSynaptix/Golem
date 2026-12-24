@@ -79,7 +79,7 @@ pub async fn music(a: &MusicArgs) -> anyhow::Result<()> {
 
 fn sounds() -> anyhow::Result<Sounds> {
     Sounds::from_env(&GolemEnv::load()?)
-        .context("hudba a zvuky jsou vypnuté nebo nenastavené ([media.audio] v config/golem.toml)")
+        .context("hudba a zvuky jsou vypnuté nebo nenastavené (Nastavení, Hudba a zvukové efekty)")
 }
 
 async fn make(

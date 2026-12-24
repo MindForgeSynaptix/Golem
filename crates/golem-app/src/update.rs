@@ -492,6 +492,9 @@ pub async fn install_llama(
         let _ = std::fs::remove_file(&zip);
         files.push(a.name.clone());
     }
+    if let Some(root) = cfg.data_dir.parent() {
+        crate::catalog::add_runtime(root, &tmp).map_err(|e| e.to_string())?;
+    }
     let build = match installed_llama(&tmp).await {
         Ok(b) => b,
         Err(e) => {

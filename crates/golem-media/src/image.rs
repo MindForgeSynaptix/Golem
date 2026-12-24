@@ -107,7 +107,7 @@ impl ImageEngine {
         let missing = self.missing(name);
         if !missing.is_empty() {
             return Err(MediaError::Engine(format!(
-                "chybí {}; stáhni: python scripts/fetch_models.py image",
+                "chybí {}; stáhneš to v Nastavení, Lokální modely: Obrázky",
                 missing.join(", ")
             )));
         }
@@ -276,7 +276,7 @@ mod tests {
             e.pick(&r)
                 .unwrap_err()
                 .to_string()
-                .contains("fetch_models.py")
+                .contains("Lokální modely")
         );
         let _ = std::fs::remove_dir_all(dir);
     }

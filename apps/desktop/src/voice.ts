@@ -5,6 +5,7 @@ import { voiceUrl } from "./connection";
 import type { GolemEvent } from "./items";
 import { panel } from "./panels";
 import { onServer, useGolem, type View } from "./store";
+import { tr } from "./i18n";
 
 export interface VoiceInfo {
   state: "on" | "off" | "missing";
@@ -198,10 +199,10 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
 function micError(e: unknown): string {
   const name = (e as DOMException)?.name;
-  if (name === "NotAllowedError") return "Golem nemá povolený mikrofon. Povol ho v nastavení soukromí Windows a zkus to znovu.";
-  if (name === "NotFoundError") return "Není připojený žádný mikrofon.";
-  if (name === "NotReadableError") return "Mikrofon používá jiný program.";
-  return e instanceof Error ? e.message : "Hlas se nepodařilo spustit.";
+  if (name === "NotAllowedError") return tr("Golem nemá povolený mikrofon. Povol ho v nastavení soukromí Windows a zkus to znovu.");
+  if (name === "NotFoundError") return tr("Není připojený žádný mikrofon.");
+  if (name === "NotReadableError") return tr("Mikrofon používá jiný program.");
+  return e instanceof Error ? e.message : tr("Hlas se nepodařilo spustit.");
 }
 
 function openSocket(): Promise<void> {
@@ -211,7 +212,7 @@ function openSocket(): Promise<void> {
     s.binaryType = "arraybuffer";
     ws = s;
     s.onopen = () => ok();
-    s.onerror = () => fail(new Error("Démon hlas nepřijal. Běží?"));
+    s.onerror = () => fail(new Error(tr("Démon hlas nepřijal. Běží?")));
     s.onclose = () => {
       if (ws !== s) return;
       ws = null;
@@ -370,7 +371,7 @@ function heard(m: Heard) {
     case "error":
       if (v.mode !== "off") v.stop();
       else silence();
-      useVoice.setState({ error: m.error ?? "Hlas selhal." });
+      useVoice.setState({ error: m.error ?? tr("Hlas selhal.") });
       break;
   }
 }
@@ -429,13 +430,13 @@ function sentence(text: string, command: Command | null, addressed: string | nul
       if (p) {
         g.newSession();
         g.selectPersona(p.id);
-        v.read(`Nový chat povede ${p.name}.`);
+        v.read(tr("Nový chat povede {0}.", p.name));
         return;
       }
     }
   }
   if (approval) {
-    v.read("Nerozuměl jsem. Řekni povoluji, nebo zamítám.");
+    v.read(tr("Nerozuměl jsem. Řekni povoluji, nebo zamítám."));
     return;
   }
   const said = addressed || text;
@@ -482,7 +483,7 @@ onServer((m: any) => {
     // text před nástrojem dořekne hned, na pokračování nečeká
     else if (ev.kind === "tool.call.requested") {
       openOut();
-      say(began ? "\n" : "Moment, podívám se na to.\n");
+      say(began ? "\n" : tr("Moment, podívám se na to.\n"));
       began = true;
     }
   } else if (m.type === "run_started") {
@@ -493,21 +494,21 @@ onServer((m: any) => {
     if (reading) say("", true);
     reading = false;
   } else if (m.type === "approval_request" && (reading || v.mode === "talk")) {
-    say(`\n${askAloud(m.tool, m.args, m.reason)} Řekni povoluji, nebo zamítám.\n`, !reading);
+    say(tr("\n{0} Řekni povoluji, nebo zamítám.\n", askAloud(m.tool, m.args, m.reason)), !reading);
   }
 });
 
 function askAloud(tool: string, args: Record<string, unknown>, reason: string): string {
-  if (tool.startsWith("screen_")) return `${reason} Smím?`;
+  if (tool.startsWith("screen_")) return tr("{0} Smím?", reason);
   const file = typeof args.path === "string" ? args.path.split(/[\\/]/).pop() : null;
-  if (tool === "edit" || tool === "write") return `Smím změnit soubor ${file ?? ""}?`;
-  if (tool === "shell") return "Smím spustit příkaz, který vidíš na obrazovce?";
-  if (tool === "image_generate") return "Smím vytvořit obrázek?";
-  if (tool === "music_generate") return "Smím složit hudbu?";
-  if (tool === "sfx_generate") return "Smím vytvořit zvuk?";
-  if (tool === "tts_speak") return "Smím namluvit nahrávku?";
-  if (tool === "video_look") return "Smím si pustit to video?";
-  if (tool === "video_make") return "Smím složit video?";
-  return "Smím provést krok, který vidíš na obrazovce?";
+  if (tool === "edit" || tool === "write") return tr("Smím změnit soubor {0}?", file ?? "");
+  if (tool === "shell") return tr("Smím spustit příkaz, který vidíš na obrazovce?");
+  if (tool === "image_generate") return tr("Smím vytvořit obrázek?");
+  if (tool === "music_generate") return tr("Smím složit hudbu?");
+  if (tool === "sfx_generate") return tr("Smím vytvořit zvuk?");
+  if (tool === "tts_speak") return tr("Smím namluvit nahrávku?");
+  if (tool === "video_look") return tr("Smím si pustit to video?");
+  if (tool === "video_make") return tr("Smím složit video?");
+  return tr("Smím provést krok, který vidíš na obrazovce?");
 }
 

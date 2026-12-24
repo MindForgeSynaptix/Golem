@@ -44,6 +44,7 @@ backend = "llama.cpp"
 [llm.main]
 enabled  = true
 alias    = "golem-main"
+preset   = "qwen4-q2"       # zvolený model z config/downloads.toml; jeho `launch` přepisuje volby níž
 model    = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
 mmproj   = "model/mmproj-F16.gguf"
 host     = "127.0.0.1"
@@ -185,20 +186,23 @@ port = 7703
 args = ["--rerank", "--n-gpu-layers", "99", "--ctx-size", "4096", "--batch-size", "1024", "--ubatch-size", "1024",
         "--parallel", "1", "--threads", "4", "--sleep-idle-seconds", "30"]
 
-# Volitelné cloud backendy (klíče ve Windows Credential Manager, služba "golem", účet = name)
-[[llm.cloud]]
-name = "openrouter"
-enabled = false
-base_url = "https://openrouter.ai/api/v1"
-roles = ["judge", "teacher", "fallback"]
-daily_budget_usd = 2.0
+# Cloudové modely (Claude, OpenAI). Klíč se zadává v aplikaci (Nastavení → Cloudové modely) a leží
+# jen ve Windows Credential Manageru; ceny pro počítání útraty jsou v config/cloud.toml.
+[cloud]
+daily_limit_usd = 5.0                  # denní útrata za chaty s cloudovým modelem; 0 = bez limitu
+effort = "medium"                      # jak důkladně přemýšlí: low | medium | high | xhigh | max
+context_tokens = 200000                # po naplnění ze tří čtvrtin se historie zhustí; delší = dražší
 
-[[llm.cloud]]
-name = "anthropic"
-enabled = false
-base_url = "https://api.anthropic.com"
-roles = ["judge", "teacher"]
-daily_budget_usd = 2.0
+# Poradce: lokální model se zeptá silnějšího cloudového, když navrhuje postup nebo neví jak dál
+[advisor]
+enabled = true                         # bez připojeného cloudového modelu nic nedělá
+model = ""                             # např. "anthropic/claude-opus-5-6"; prázdné = vybere se sám
+when_planning = true                   # smí se ptát u návrhu, blueprintu a postupu
+when_stuck = true                      # smí se ptát, když se točí v kruhu nebo neví jak dál
+daily_limit_usd = 2.0                  # denní útrata za poradce; 0 = bez limitu
+max_per_chat = 5                       # nejvýš dotazů v jednom chatu; 0 = bez limitu
+approval = "always"                    # kdy se ptát na souhlas: always = u každého dotazu, limit = až do denního limitu ne, percent = ne do approval_percent % denního limitu
+approval_percent = 50                  # hranice pro approval = "percent"; nad ní se ptá u každého dotazu
 
 # ---------------------------------------------------------------------------------------------
 [supervisor]                           # golem-daemon hlídá hlavní LLM (docs/01 kap. 3, docs/11 kap. 6)
@@ -404,7 +408,7 @@ auto_promote_levels = ["R1", "R2", "R3"]
 [trainer]                              # golem train: Transformers + PEFT + TRL (ADR-019), nastavení úlohy je v config/trainer/*.toml
 dir = "data/training"                  # datasety, běhy a natrénované modely
 python = "python/.venv/Scripts/python.exe"
-convert_dir = "data/tools/llama.cpp"   # převod do GGUF (python scripts/fetch_models.py trainer)
+convert_dir = "data/tools/llama.cpp"   # převod do GGUF (`golem models install trainer`)
 hf_dir = "model/hf"                    # stažené základní modely (Hugging Face)
 vram_mib = 6000                        # kolik VRAM smí trénink použít
 
@@ -418,8 +422,8 @@ reserve_mib = 512
 lease_timeout_s = 900                  # nejdelší čekání na GPU a na odložený model
 
 [voice]
-# Přepis řeči a mluvení na procesoru (docs/10 kap. 1). Modely: python scripts/fetch_models.py voice,
-# program: python scripts/build_voice.py. Dokud chybí, UI mikrofon neukáže.
+# Přepis řeči a mluvení na procesoru (docs/10 kap. 1). Modely: `golem models install voice`,
+# Dokud chybí, UI mikrofon neukáže. (Program staví python scripts/build_voice.py.)
 enabled = true
 exe = "target/voice/release/golem-voice"
 stt = "model/voice/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
@@ -442,13 +446,13 @@ zena = { sid = 1, about = "ženský" }
 zena2 = { sid = 2, about = "ženský, hlubší" }
 
 [docs]                                 # čtení PDF, DOCX, XLSX a PPTX (read, web, znalostní báze); převádí program golem-doc
-pdfium = "model/bin/pdfium/bin/pdfium.dll"   # python scripts/fetch_models.py docs
+pdfium = "model/bin/pdfium/bin/pdfium.dll"   # `golem models install docs`
 
 [media]
 dir = "data/media"                     # knihovna hotových souborů, vedle každého je .json s parametry
 
 # Obrázky: `sd-cli` spuštěný pro každý obrázek zvlášť, GPU si půjčí od arbitra (docs/10 kap. 3).
-# Soubory stáhne `python scripts/fetch_models.py image`. Nástroj agenta: `image_generate`.
+# Soubory stáhne `golem models install image`. Nástroj agenta: `image_generate`.
 [media.image]
 enabled = true
 exe = "model/bin/sdcpp/sd-cli.exe"
@@ -479,11 +483,11 @@ llm = "model/image/Qwen3-4B-UD-Q4_K_XL.gguf"
 vae = "model/image/flux1-vae.safetensors"
 
 # Hudba a zvukové efekty: `audiocpp_cli` spuštěný pro každou nahrávku zvlášť, GPU si půjčí (docs/10
-# kap. 4 a 5). Soubory stáhne `python scripts/fetch_models.py audio`. Nástroje: `music_generate`,
+# kap. 4 a 5). Soubory stáhne `golem models install audio`. Nástroje: `music_generate`,
 # `sfx_generate`.
 [media.video]                          # rozbor (`video_look`) a skládání videa (`video_make`), jen procesor
 enabled = true
-ffmpeg_dir = ""                        # složka s ffmpeg a ffprobe; prázdné = PATH
+ffmpeg_dir = ""                        # složka s ffmpeg a ffprobe; prázdné = stažený v model/bin/ffmpeg, jinak PATH
 font = ""                              # písmo titulků (TTF); prázdné = systémové
 timeout_s = 1800
 

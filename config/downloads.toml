@@ -1,10 +1,16 @@
-# Soubory ke stažení (`python scripts/fetch_models.py [skupina]`): zdroj, velikost a SHA-256 jsou pevné,
-# při neshodě se soubor zahodí. Cíl je relativní ke kořeni GOLEMu; složka `model/` není v gitu.
+# Soubory ke stažení: instalátor, Nastavení → Modely, `golem models` i `python scripts/fetch_models.py`.
+# Zdroj, velikost a SHA-256 jsou pevné, při neshodě se soubor zahodí. Cíl je relativní ke kořeni
+# GOLEMu; složka `model/` není v gitu.
+#
+# kind = "model": hlavní jazykový model na výběr. Jeho `launch` přepisuje [llm.main] z golem.toml,
+# když je zvolený (`[llm.main] preset`). Pořadí skupin = pořadí v nabídce.
 
-[main]
-about = "jazykový model a llama.cpp (NVIDIA, CUDA 12.4) – bez nich GOLEM neběží, asi 29 GB"
+[llama]
+name = "llama.cpp"
+about = "program, který spouští jazykové modely (NVIDIA, CUDA 12.4)"
+required = true
 
-[[main.file]]
+[[llama.file]]
 url = "https://github.com/ggml-org/llama.cpp/releases/download/b13141/llama-b13141-bin-win-cuda-12.4-x64.zip"
 size = 377355324
 sha256 = "d86be9e222ca81682d3a0f7b82263ed04a65d60cba4e4e46ecb647c87549db03"
@@ -12,7 +18,7 @@ path = "model/bin/llamacpp"
 unzip = true
 license = "MIT"
 
-[[main.file]]
+[[llama.file]]
 url = "https://github.com/ggml-org/llama.cpp/releases/download/b13141/cudart-llama-bin-win-cuda-12.4-x64.zip"
 size = 391443627
 sha256 = "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
@@ -20,29 +26,123 @@ path = "model/bin/llamacpp"
 unzip = true
 license = "NVIDIA CUDA EULA (knihovny runtime)"
 
-[[main.file]]
+[qwen4-q2]
+kind = "model"
+name = "Qwen4 35B, menší (Q2)"
+about = "Doporučený pro počítače s 16 GB RAM. Vidí obrázky, česky mluví dobře."
+ram_gb = 16
+
+[qwen4-q2.launch]
+model = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
+
+[[qwen4-q2.file]]
 url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
 size = 16161538144
 sha256 = "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406"
 path = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
 license = "Apache-2.0"
 
-[[main.file]]
+[[qwen4-q2.file]]
 url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
 size = 11520258240
 sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
 path = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
 license = "Apache-2.0"
 
-[[main.file]]
+[[qwen4-q2.file]]
 url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf"
 size = 899283200
 sha256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
 path = "model/mmproj-F16.gguf"
 license = "Apache-2.0"
 
+[qwen4-q4]
+kind = "model"
+name = "Qwen4 35B, přesnější (Q4)"
+about = "Doporučený od 32 GB RAM. Stejný model s menší ztrátou přesnosti, vidí obrázky."
+ram_gb = 32
+
+[qwen4-q4.launch]
+model = "model/Q4/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+
+[[qwen4-q4.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+size = 23664328800
+sha256 = "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433"
+path = "model/Q4/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+license = "Apache-2.0"
+
+[[qwen4-q4.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+size = 11520258240
+sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+path = "model/Q4/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+license = "Apache-2.0"
+
+[[qwen4-q4.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf"
+size = 899283200
+sha256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+path = "model/mmproj-F16.gguf"
+license = "Apache-2.0"
+
+[bonsai]
+kind = "model"
+name = "Ternary Bonsai 27B (Q2)"
+about = "Nejmenší soubor, hodí se od 16 GB RAM. Odpovídá pomaleji než Qwen4. Vidí obrázky."
+ram_gb = 16
+
+# hustý model: většina vrstev běží na procesoru, proto menší okno a úspornější cache
+[bonsai.launch]
+model = "model/bonsai/Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+mmproj = "model/bonsai/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+ctx_size = 65536
+ubatch_size = 512
+cache_type_k = "q4_0"
+cache_type_v = "q4_0"
+fit_target_mib = 512
+reasoning_budget = 4096
+n_predict = 16384
+
+# jeho šablona zná jen low, medium a xhigh; na high skončí chybou
+[bonsai.efforts]
+high = "medium"
+
+[[bonsai.file]]
+url = "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf/Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+size = 7673194848
+sha256 = "84496171ca79d4d33fb45612a2afd8303ec494baf916281023b7dc9cb3b3b9fa"
+path = "model/bonsai/Ternary-Bonsai-2.5-27B-Q2_0.gguf"
+license = "Apache-2.0"
+
+[[bonsai.file]]
+url = "https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/28a7093cc25bc151cc2b284c5570f12ce343fdcf/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+size = 629246976
+sha256 = "6807ede61d570bb86ba34b756a0fa109edc33668604de867c6ea6d8f1d631903"
+path = "model/bonsai/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf"
+license = "Apache-2.0"
+
+[nemotron]
+kind = "model"
+name = "Nemotron Cascade 3 30B (Q4)"
+about = "Model od NVIDIA, doporučený od 32 GB RAM. Obrázky nevidí."
+ram_gb = 32
+
+[nemotron.launch]
+model = "model/nemotron/nvidia-Nemotron-Labs-Cascade-3-30B-A3B.Q4_K_M.gguf"
+mmproj = ""
+
+[[nemotron.file]]
+url = "https://huggingface.co/prithivMLmods/NVIDIA-Nemotron-Labs-Cascade-3-30B-A3B-GGUF/resolve/f1eb2d156f9dfbb81db944eeb0c36205a4776176/nvidia-Nemotron-Labs-Cascade-3-30B-A3B.Q4_K_M.gguf"
+size = 24515137536
+sha256 = "4973b8983ea4cf8099364a6ef613acdee964147e5d0b95a5b2bf06cc9b40f5ff"
+path = "model/nemotron/nvidia-Nemotron-Labs-Cascade-3-30B-A3B.Q4_K_M.gguf"
+license = "OpenMDW-1.1 (NVIDIA)"
+
 [memory]
-about = "hledání v paměti a dokumentech podle významu, 1 GB"
+name = "Paměť a dokumenty"
+about = "hledání v paměti a v dokumentech podle významu"
+recommended = true
 
 [[memory.file]]
 url = "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf"
@@ -59,10 +159,12 @@ path = "model/rerank/bge-reranker-v2-m3-Q4_K_M.gguf"
 license = "Apache-2.0"
 
 [image]
-about = "generování a úpravy obrázků (docs/10 kap. 3)"
+name = "Obrázky"
+about = "kreslení a úpravy obrázků"
 
 [[image.file]]
 url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1288-addada6/sd-master-addada6-bin-win-cuda12-x64.zip"
+size = 450317594
 sha256 = "dd6fa12bf31e89e6a4fb663f4626191d761faff46563eabad4dac5bbdd4a4a1e"
 path = "model/bin/sdcpp"
 unzip = true
@@ -70,6 +172,7 @@ license = "MIT"
 
 [[image.file]]
 url = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1288-addada6/cudart-sd-bin-win-cu12-x64.zip"
+size = 563452046
 sha256 = "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d"
 path = "model/bin/sdcpp"
 unzip = true
@@ -111,7 +214,9 @@ path = "model/image/flux1-vae.safetensors"
 license = "Apache-2.0"
 
 [docs]
-about = "Čtení PDF (knihovna z Chromu)"
+name = "Čtení PDF"
+about = "otevírání a čtení souborů PDF"
+recommended = true
 
 [[docs.file]]
 url = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8218/pdfium-win-x64.tgz"
@@ -122,7 +227,8 @@ unzip = true
 license = "BSD-3-Clause / Apache-2.0"
 
 [voice]
-about = "Hlas: přepis řeči (Parakeet, i česky) a mluvení (Supertonic), vše na procesoru"
+name = "Hlas"
+about = "diktování, hovor a čtení odpovědí nahlas, vše na procesoru"
 
 [[voice.file]]
 url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"
@@ -149,6 +255,7 @@ license = "OpenRAIL-M (Supertone)"
 
 # Jen pro sestavení pomocného programu golem-voice (tools/golem-voice).
 [[voice.file]]
+build = true
 url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-static-MD-Release-lib.tar.bz2"
 sha256 = "c9afb449c896c823fe29fb46d1a7e05fb064258547b3496ad227fad9f8ddaf07"
 path = "model/bin/sherpa"
@@ -156,10 +263,12 @@ unzip = true
 license = "Apache-2.0"
 
 [audio]
-about = "Hudba (ACE-Step 1.5) a zvukové efekty (Stable Audio 3 Small SFX)"
+name = "Hudba a zvuky"
+about = "skladby, písně a zvukové efekty"
 
 [[audio.file]]
 url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-bin-windows-x64-cuda13.3.zip"
+size = 289479192
 sha256 = "fa125a53e4218e71927d7aaa2e879e0c619fa911a4f56adf2c680632992cd3f0"
 path = "model/bin/audiocpp"
 unzip = true
@@ -167,6 +276,7 @@ license = "Apache-2.0"
 
 [[audio.file]]
 url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-cudart-windows-x64-cuda13.3.zip"
+size = 575457454
 sha256 = "a93baa4b3807e32eac5aa7024fbaff2a7a4091d1b65cfac15b84e91382375c89"
 path = "model/bin/audiocpp"
 unzip = true
@@ -186,7 +296,21 @@ sha256 = "bfe435d2c5841868a7025433929ee250e51e491be369a279f341221539c71841"
 path = "model/audio/stable-audio-3-small-sfx-q8_0.gguf"
 license = "Stability AI Community License (zdarma do 1 mil. USD ročních příjmů)"
 
+[video]
+name = "Video"
+about = "rozbor a skládání videa (ffmpeg)"
+
+[[video.file]]
+url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9.0.1-essentials_build.zip"
+size = 111253802
+sha256 = "fec81ae03971d9dd4be3ebe02e263bd2ec1d789483f931bdba5f5715e65da2e9"
+path = "model/bin/ffmpeg"
+unzip = true
+license = "GPL-3.0"
+
 [trainer]
+name = "Trenažér"
+hidden = true
 about = "převod natrénovaných modelů do GGUF (docs/09); PyTorch a spol. instaluje uv, viz python/pyproject.toml"
 
 [[trainer.file]]

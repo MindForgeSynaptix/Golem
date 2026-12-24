@@ -49,9 +49,9 @@ fn glob_escape(s: &str) -> String {
 impl PolicyMatcher {
     pub fn new(project: &Path, golem: &Path, home: &Path) -> Self {
         Self {
-            project: path_text(project),
-            golem: path_text(golem),
-            home: path_text(home),
+            project: path_text(&windows_name(project)),
+            golem: path_text(&windows_name(golem)),
+            home: path_text(&windows_name(home)),
             cwd: project.to_path_buf(),
         }
     }
@@ -87,6 +87,30 @@ impl PolicyMatcher {
             .unwrap_or(false)
     }
 
+    /// Kontrola `path` z pravidel projektu: vzor, který by nikdy neplatil, je chyba.
+    pub(crate) fn check_path_spec(&self, spec: &str) -> Result<(), String> {
+        for alt in spec.split('|') {
+            let glob = alt.strip_prefix('!').unwrap_or(alt);
+            if glob.is_empty() || glob.trim() != glob {
+                return Err(format!("path \"{spec}\": vzory odděluj | bez mezer"));
+            }
+            let pattern = self.substitute(glob, true);
+            if pattern.contains("${") {
+                return Err(format!(
+                    "path \"{glob}\": neznámá proměnná (platí ${{project}}, ${{golem}}, ${{home}})"
+                ));
+            }
+            let known_start = glob.starts_with("${") || glob.starts_with("**");
+            if !known_start && !Path::new(glob).is_absolute() {
+                return Err(format!(
+                    "path \"{glob}\": napiš celou cestu, např. ${{project}}/{glob}"
+                ));
+            }
+            globset::Glob::new(&pattern).map_err(|e| format!("path \"{glob}\": {e}"))?;
+        }
+        Ok(())
+    }
+
     fn call_path(&self, call: &CallContext<'_>) -> String {
         let raw = call
             .args
@@ -99,7 +123,7 @@ impl PolicyMatcher {
         } else {
             self.cwd.join(p)
         };
-        path_text(&normalize_path(&abs))
+        path_text(&windows_name(&normalize_path(&abs)))
     }
 
     fn path_matches(&self, spec: &str, call: &CallContext<'_>) -> bool {
@@ -162,6 +186,33 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
+/// Windows otevře `policy.toml.`, `policy.toml ` i `policy.toml::$DATA` jako `policy.toml` a zná
+/// ho i pod krátkým jménem `POLICY~1.TOM`; pravidla proto porovnávají jméno, které se opravdu použije.
+fn windows_name(path: &Path) -> PathBuf {
+    use std::path::Component;
+    if !cfg!(windows) {
+        return path.to_path_buf();
+    }
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        let Component::Normal(name) = c else {
+            out.push(c.as_os_str());
+            continue;
+        };
+        let text = name.to_string_lossy();
+        let real = text.split(':').next().unwrap_or("").trim_end_matches(['.', ' ']);
+        out.push(if real.is_empty() { &*text } else { real });
+        let short = real.split('~').skip(1).any(|s| s.starts_with(|c: char| c.is_ascii_digit()));
+        if short
+            && let Ok(full) = out.canonicalize()
+            && let Some(long) = full.file_name()
+        {
+            out.set_file_name(long);
+        }
+    }
+    out
+}
+
 fn eq_path(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
@@ -216,10 +267,20 @@ impl RuleMatcher for PolicyMatcher {
     }
 }
 
-/// Načte `config/policy/default.toml` z kořene GOLEMu.
+/// Načte `config/policy/default.toml` z kořene GOLEMu a `.golem/policy.toml` projektu.
 pub fn load_policy(
     golem_root: &Path,
     project_root: &Path,
+) -> Result<PolicyEngine<PolicyMatcher>, String> {
+    load_policy_from(golem_root, project_root, project_root)
+}
+
+/// Jako [`load_policy`], ale pravidla projektu čte z `rules_root`. Pracovní kopie subagenta je
+/// bere z původního projektu: soubor nemusí být v gitu, takže by v kopii chyběl.
+pub fn load_policy_from(
+    golem_root: &Path,
+    project_root: &Path,
+    rules_root: &Path,
 ) -> Result<PolicyEngine<PolicyMatcher>, String> {
     let path = golem_root.join("config/policy/default.toml");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -229,9 +290,12 @@ pub fn load_policy(
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_default();
+    let matcher = PolicyMatcher::new(project_root, golem_root, &home);
+    let project = crate::project::load(rules_root, &matcher)?;
     Ok(PolicyEngine {
         policy,
-        matcher: PolicyMatcher::new(project_root, golem_root, &home),
+        project,
+        matcher,
     })
 }
 

@@ -154,17 +154,21 @@ def fetch_git(entry: dict) -> bool:
 def main() -> int:
     utf8_console()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("groups", nargs="*", help="skupiny z config/downloads.toml (výchozí: všechny)")
+    ap.add_argument("groups", nargs="*", help="skupiny z config/downloads.toml (main = llama.cpp a výchozí model; bez výběru vše kromě dalších jazykových modelů)")
     ap.add_argument("--only", metavar="TEXT", help="jen soubory, které mají TEXT v adrese")
     ap.add_argument("--list", action="store_true", help="jen vypsat, co skupiny obsahují")
     args = ap.parse_args()
     manifest = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))
+    # „main“ = to, bez čeho GOLEM neběží: llama.cpp a výchozí model
+    args.groups = [g for name in args.groups for g in (("llama", "qwen4-q2") if name == "main" else (name,))]
     unknown = [g for g in args.groups if g not in manifest]
     if unknown:
         print(f"neznámá skupina: {', '.join(unknown)}; jsou: {', '.join(manifest)}")
         return 2
     ok = True
-    for group in args.groups or manifest:
+    # bez výběru vše kromě dalších jazykových modelů (desítky GB)
+    default = [g for g, s in manifest.items() if s.get("kind") != "model" or g == "qwen4-q2"]
+    for group in args.groups or default:
         spec = manifest[group]
         print(f"{group}: {spec.get('about', '')}")
         for entry in spec.get("file", []):

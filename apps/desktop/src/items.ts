@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 // Převod zpráv relace a eventů agenta na položky chatu. Odpověď agenta na jednu zprávu
 // uživatele je jeden „tah“: posloupnost kroků (přemýšlení, text, nástroje) na jedné stopě.
 
@@ -16,10 +17,12 @@ export type Step =
       images?: string[];
       ms?: number;
       agent?: string;
+      /** Relace subagentů, které krok spustil (jejich průběh jde otevřít). */
+      subs?: string[];
     };
 
 export type Item =
-  | { kind: "user"; id: string; text: string; images?: string[]; pending?: boolean }
+  | { kind: "user"; id: string; text: string; images?: string[]; pending?: boolean; at?: number }
   | { kind: "turn"; id: string; steps: Step[]; live: boolean; rev: number };
 
 export interface UiMessage {
@@ -29,7 +32,12 @@ export interface UiMessage {
   tool_calls?: { id: string; name: string; arguments: unknown }[];
   tool_call_id?: string | null;
   images?: string[];
+  /** Zadání, od kterého jde udělat větev chatu (místo v historii). */
+  at?: number;
 }
+
+/** Relace subagentů z výsledku nástroje (`… · relace <id>`). */
+const subSessions = (text: string) => [...text.matchAll(/^Subagent .* · relace ([0-9A-Z]{26})$/gm)].map((m) => m[1]);
 
 let seq = 0;
 const nid = (p: string) => `${p}-${++seq}`;
@@ -43,7 +51,7 @@ export function userPromptText(text: string): string {
   if (blocks.length && blocks[blocks.length - 1].startsWith("(Skill @")) blocks.pop();
   const prompt = blocks.join("\n\n").trim();
   // pokyn ke schválení plánu (plan::approved_message) jako krátká značka
-  return prompt.startsWith("Plán je schválený") ? "✓ Plán schválen – proveď ho." : prompt;
+  return prompt.startsWith("Plán je schválený") ? tr("✓ Plán schválen – proveď ho.") : prompt;
 }
 
 function statusOf(text: string): ToolStatus {
@@ -58,7 +66,7 @@ export function fromMessages(messages: UiMessage[]): Item[] {
   const tools = new Map<string, Extract<Step, { kind: "tool" }>>();
   for (const m of messages) {
     if (m.role === "user") {
-      items.push({ kind: "user", id: nid("u"), text: userPromptText(m.text), images: m.images });
+      items.push({ kind: "user", id: nid("u"), text: userPromptText(m.text), images: m.images, at: m.at });
       turn = null;
       continue;
     }
@@ -79,6 +87,7 @@ export function fromMessages(messages: UiMessage[]): Item[] {
       if (step) {
         step.preview = m.text.slice(0, 600);
         step.images = m.images;
+        if (step.tool === "task" || step.tool === "team") step.subs = subSessions(m.text);
         step.status = statusOf(m.text);
       }
     }
@@ -114,7 +123,7 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
   switch (ev.kind) {
     case "message.user": {
       if (sub) return items;
-      const text = userPromptText(String(p.text ?? "")) || "✓ Plán schválen – proveď ho.";
+      const text = userPromptText(String(p.text ?? "")) || tr("✓ Plán schválen – proveď ho.");
       const pending = items.findIndex((i) => i.kind === "user" && i.pending);
       const user = { kind: "user" as const, id: nid("u"), text, images: p.images as string[] | undefined };
       items = pending >= 0 ? items.map((i, k) => (k === pending ? user : i)) : [...items, user];
@@ -168,6 +177,15 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
       ];
       return items;
     }
+    case "subagent.started": {
+      const t = items.findLast((i) => i.kind === "turn") as Extract<Item, { kind: "turn" }> | undefined;
+      const step = t?.steps.findLast((s) => s.kind === "tool" && (s.tool === "task" || s.tool === "team"));
+      if (!t || !step || typeof p.session !== "string") return items;
+      const session = p.session;
+      const c = touch(t);
+      c.steps = c.steps.map((s) => (s === step && s.kind === "tool" ? { ...s, subs: [...(s.subs ?? []), session] } : s));
+      return items;
+    }
     case "tool.call.finished":
     case "tool.call.failed":
     case "tool.call.denied": {
@@ -192,4 +210,23 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
     default:
       return items;
   }
+}
+
+/** Uložený průběh subagenta jako jeden tah (v eventech jsou celé texty, ne kousky). */
+export function subagentTurn(events: GolemEvent[]): { task: string; turn: Extract<Item, { kind: "turn" }>; done: boolean } {
+  let items: Item[] = [{ kind: "turn", id: nid("t"), steps: [], live: true, rev: 0 }];
+  let task = "";
+  let done = false;
+  for (const ev of events) {
+    const text = String(ev.payload.text ?? "");
+    if (ev.kind === "message.user") {
+      task ||= userPromptText(text).replace(/^Zadání od hlavního agenta:\n/, "").replace(/\n\nAž budeš hotov, odpověz shrnutím[\s\S]*$/, "").trim();
+    } else if (ev.kind === "message.assistant.done") {
+      if (text.trim()) items = applyEvent(items, { ...ev, agent_id: null, kind: "message.assistant.delta" });
+    } else {
+      done ||= ev.kind === "agent.finished";
+      items = applyEvent(items, { ...ev, agent_id: null });
+    }
+  }
+  return { task, turn: items[0] as Extract<Item, { kind: "turn" }>, done };
 }

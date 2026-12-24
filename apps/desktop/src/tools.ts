@@ -1,42 +1,44 @@
+import { tr } from "./i18n";
 // České popisky nástrojů agenta (v chatu, u schvalování).
 const LABELS: Record<string, string> = {
-  read: "Čtení",
-  write: "Zápis",
-  edit: "Úprava",
-  shell: "Příkaz",
-  shell_job: "Příkaz na pozadí",
-  grep: "Hledání v textu",
-  glob: "Hledání souborů",
+  read: tr("Čtení"),
+  write: tr("Zápis"),
+  edit: tr("Úprava"),
+  shell: tr("Příkaz"),
+  shell_job: tr("Příkaz na pozadí"),
+  grep: tr("Hledání v textu"),
+  glob: tr("Hledání souborů"),
   web: "Web",
   task: "Subagent",
-  team: "Tým agentů",
-  todo: "Postup",
-  skill: "Dovednost",
-  memory: "Paměť",
-  kb: "Dokumenty",
-  git_status: "Stav gitu",
-  git_diff: "Změny v gitu",
-  git_log: "Historie gitu",
-  image_generate: "Obrázek",
-  music_generate: "Hudba",
-  sfx_generate: "Zvukový efekt",
-  tts_speak: "Namluvení",
-  video_look: "Rozbor videa",
-  video_make: "Skládání videa",
-  subagent_merge: "Převzetí práce",
-  screen_apps: "Programy na počítači",
-  screen_look: "Čtení okna",
-  screen_click: "Kliknutí v okně",
-  screen_type: "Psaní do okna",
-  screen_key: "Klávesa v okně",
-  screen_scroll: "Posun okna",
-  screen_drag: "Tažení myší",
+  advisor: tr("Poradce"),
+  team: tr("Tým agentů"),
+  todo: tr("Postup"),
+  skill: tr("Dovednost"),
+  memory: tr("Paměť"),
+  kb: tr("Dokumenty"),
+  git_status: tr("Stav gitu"),
+  git_diff: tr("Změny v gitu"),
+  git_log: tr("Historie gitu"),
+  image_generate: tr("Obrázek"),
+  music_generate: tr("Hudba"),
+  sfx_generate: tr("Zvukový efekt"),
+  tts_speak: tr("Namluvení"),
+  video_look: tr("Rozbor videa"),
+  video_make: tr("Skládání videa"),
+  subagent_merge: tr("Převzetí práce"),
+  screen_apps: tr("Programy na počítači"),
+  screen_look: tr("Čtení okna"),
+  screen_click: tr("Kliknutí v okně"),
+  screen_type: tr("Psaní do okna"),
+  screen_key: tr("Klávesa v okně"),
+  screen_scroll: tr("Posun okna"),
+  screen_drag: tr("Tažení myší"),
 };
 
 export function toolLabel(tool: string): string {
   if (LABELS[tool]) return LABELS[tool];
-  if (tool.startsWith("browser_")) return `Prohlížeč: ${tool.slice(8)}`;
-  if (tool.startsWith("lsp_")) return `Kód: ${tool.slice(4)}`;
+  if (tool.startsWith("browser_")) return tr("Prohlížeč: {0}", tool.slice(8));
+  if (tool.startsWith("lsp_")) return tr("Kód: {0}", tool.slice(4));
   return tool;
 }
 
@@ -46,6 +48,6 @@ export function relPath(path: string, project?: string | null): string {
   const norm = (p: string) => p.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "");
   const p = norm(path);
   const root = norm(project);
-  if (p.toLowerCase() === root.toLowerCase()) return "složka projektu";
+  if (p.toLowerCase() === root.toLowerCase()) return tr("složka projektu");
   return p.toLowerCase().startsWith(root.toLowerCase() + "/") ? p.slice(root.length + 1) : path;
 }

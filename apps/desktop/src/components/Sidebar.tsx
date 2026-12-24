@@ -4,16 +4,17 @@ import { samePath, modelState, useGolem, type Project, type SessionSummary } fro
 import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./Icon";
 import { Menu } from "./Menu";
+import { LOCALE, tr } from "../i18n";
 
 const SHOWN = 6;
 
 function when(iso: string) {
   const min = (Date.now() - Date.parse(iso)) / 60000;
-  if (min < 1) return "teď";
+  if (min < 1) return tr("teď");
   if (min < 60) return `${Math.floor(min)} min`;
   if (min < 24 * 60) return `${Math.floor(min / 60)} h`;
   if (min < 7 * 24 * 60) return `${Math.floor(min / 1440)} d`;
-  return new Date(iso).toLocaleDateString("cs-CZ", { day: "numeric", month: "numeric" });
+  return new Date(iso).toLocaleDateString(LOCALE, { day: "numeric", month: "numeric" });
 }
 
 /** Chaty jako strom: větve pod rodičem. */
@@ -35,13 +36,13 @@ function ChatRow({ s, depth, project, onPick }: { s: SessionSummary; depth: numb
   const { openSession, renameSession, archiveSession } = useGolem.getState();
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
-  const title = s.title?.trim() || "Bez názvu";
+  const title = s.title?.trim() || tr("Bez názvu");
   if (editing)
     return (
       <input
         autoFocus
         defaultValue={title}
-        aria-label="Nový název chatu"
+        aria-label={tr("Nový název chatu")}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => {
           const t = e.currentTarget.value.trim();
@@ -67,16 +68,16 @@ function ChatRow({ s, depth, project, onPick }: { s: SessionSummary; depth: numb
           onPick?.();
         }}
         onDoubleClick={() => setEditing(true)}
-        title={s.branch_turn != null ? `${title} (větev po tahu ${s.branch_turn})` : title}
+        title={s.branch_turn != null ? tr("{0} (větev po tahu {1})", title, s.branch_turn) : title}
         aria-current={active ? "page" : undefined}
         className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg py-1.5 pr-1 text-left text-[13.5px] ${active ? "text-chalk" : "text-chalk-dim"}`}
         style={{ paddingLeft: 12 + depth * 14 }}
       >
         <span className="flex w-3.5 shrink-0 justify-center">
           {waiting ? (
-            <span className="h-2 w-2 rounded-full bg-brass" title="Čeká na tvoje povolení" />
+            <span className="h-2 w-2 rounded-full bg-brass" title={tr("Čeká na tvoje povolení")} />
           ) : working ? (
-            <span className="node running static! h-2! w-2! border-0! bg-glow" title="Agent pracuje" />
+            <span className="node running static! h-2! w-2! border-0! bg-glow" title={tr("Agent pracuje")} />
           ) : depth > 0 ? (
             <Icon name="branch" size={13} className="text-rock-500" />
           ) : null}
@@ -88,12 +89,12 @@ function ChatRow({ s, depth, project, onPick }: { s: SessionSummary; depth: numb
         <span className="row-actions" data-open={menu}>
           <Menu
             place="below-end"
-            label={`Možnosti chatu ${title}`}
+            label={tr("Možnosti chatu {0}", title)}
             className="rounded-md p-0.5 text-chalk-dim hover:bg-rock-600"
             onOpenChange={setMenu}
             items={[
-              { id: "rename", label: "Přejmenovat", icon: <Icon name="pencil" size={16} />, onSelect: () => setEditing(true) },
-              { id: "archive", label: "Archivovat", icon: <Icon name="archive" size={16} />, onSelect: () => archiveSession(s.id, project) },
+              { id: "rename", label: tr("Přejmenovat"), icon: <Icon name="pencil" size={16} />, onSelect: () => setEditing(true) },
+              { id: "archive", label: tr("Archivovat"), icon: <Icon name="archive" size={16} />, onSelect: () => archiveSession(s.id, project) },
             ]}
           >
             <Icon name="more" size={18} />
@@ -136,8 +137,8 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
             newSession(p.path);
             onPick?.();
           }}
-          aria-label={`Nový chat v projektu ${p.name}`}
-          title="Nový chat v projektu"
+          aria-label={tr("Nový chat v projektu {0}", p.name)}
+          title={tr("Nový chat v projektu")}
           className="row-actions mr-1 rounded-md p-0.5 text-chalk-dim hover:bg-rock-600"
         >
           <Icon name="plus" size={17} />
@@ -150,11 +151,11 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
               <ChatRow s={s} depth={filter ? 0 : depth} project={p.path} onPick={onPick} />
             </li>
           ))}
-          {sessions && sessions.length === 0 && <li className="py-1 pl-[34px] text-[13px] text-rock-400">Zatím bez chatů</li>}
+          {sessions && sessions.length === 0 && <li className="py-1 pl-[34px] text-[13px] text-rock-400">{tr("Zatím bez chatů")}</li>}
           {found.length > shown.length && (
             <li>
               <button type="button" onClick={() => setAll(true)} className="w-full rounded-lg py-1 pl-[34px] text-left text-[13px] text-rock-400 hover:bg-rock-800 hover:text-chalk">
-                Zobrazit dalších {found.length - shown.length}
+                {tr("Zobrazit dalších")} {found.length - shown.length}
               </button>
             </li>
           )}
@@ -164,7 +165,7 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
   );
 }
 
-const MODEL_TEXT: Partial<Record<string, string>> = { loading: "Načítá se model", paused: "Grafika má jinou práci", failed: "Model nejde spustit", off: "Model neběží" };
+const MODEL_TEXT: Partial<Record<string, string>> = { loading: tr("Načítá se model"), paused: tr("Grafika má jinou práci"), failed: tr("Model nejde spustit"), missing: tr("Model není stažený"), off: tr("Model neběží") };
 
 export function Sidebar({ onPick }: { onPick?: () => void }) {
   const model = useGolem((s) => modelState(s.monitor));
@@ -185,13 +186,13 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
     for (const p of s.projects) if (!s.sessions[p.path]) s.toggleProject(p.path, true);
   }, [filter === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const go = (v: "routines" | "memory" | "monitor" | "skills" | "evolve" | "train" | "documents") => {
+  const go = (v: "routines" | "memory" | "monitor" | "skills" | "evolve" | "train" | "documents" | "settings") => {
     setView(v);
     onPick?.();
   };
 
   return (
-    <aside aria-label="Projekty a chaty" className="flex h-full w-full flex-col bg-rock-850">
+    <aside aria-label={tr("Projekty a chaty")} className="flex h-full w-full flex-col bg-rock-850">
       <div className="space-y-0.5 px-2.5 pt-3">
         <button
           type="button"
@@ -199,12 +200,12 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
             newSession();
             onPick?.();
           }}
-          title="Nová relace (Ctrl+N)"
+          title={tr("Nová relace (Ctrl+N)")}
           aria-current={fresh ? "page" : undefined}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left font-medium ${fresh ? "bg-rock-700/80" : "hover:bg-rock-800"}`}
         >
           <Icon name="chat" className="text-glow" />
-          Nová relace
+          {tr("Nová relace")}
         </button>
         <Menu
           hover
@@ -212,18 +213,18 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
           disabled={!online}
           className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:opacity-50 aria-expanded:bg-rock-800 aria-expanded:text-chalk"
           items={[
-            { id: "project", label: "Nový projekt", hint: "Složka, ve které bude Golem pracovat", icon: <Icon name="folderPlus" />, onSelect: () => setPicking(true) },
-            { id: "routine", label: "Rutina", hint: "Úkol, který se spouští sám v daný čas", icon: <Icon name="clock" />, onSelect: () => go("routines") },
+            { id: "project", label: tr("Nový projekt"), hint: tr("Složka, ve které bude Golem pracovat"), icon: <Icon name="folderPlus" />, onSelect: () => setPicking(true) },
+            { id: "routine", label: tr("Rutina"), hint: tr("Úkol, který se spouští sám v daný čas"), icon: <Icon name="clock" />, onSelect: () => go("routines") },
           ]}
         >
           <Icon name="plus" />
-          <span className="flex-1">Vytvořit</span>
+          <span className="flex-1">{tr("Vytvořit")}</span>
           <Icon name="chevron" size={15} className="text-rock-400" />
         </Menu>
       </div>
 
       <div className="mt-5 flex items-center justify-between px-4 pb-1">
-        <h2 className="text-[13px] font-medium text-rock-400">Projekty</h2>
+        <h2 className="text-[13px] font-medium text-rock-400">{tr("Projekty")}</h2>
         <button
           type="button"
           onClick={() => {
@@ -231,8 +232,8 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
             requestAnimationFrame(() => search.current?.focus());
           }}
           aria-expanded={filter !== null}
-          aria-label="Hledat v chatech"
-          title="Hledat v chatech"
+          aria-label={tr("Hledat v chatech")}
+          title={tr("Hledat v chatech")}
           className="rounded-md p-1 text-rock-400 hover:bg-rock-800 hover:text-chalk"
         >
           <Icon name="search" size={16} />
@@ -245,13 +246,13 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setFilter(null)}
-            placeholder="Název chatu nebo projektu"
-            aria-label="Hledat v chatech"
+            placeholder={tr("Název chatu nebo projektu")}
+            aria-label={tr("Hledat v chatech")}
             className="w-full rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1 text-[13.5px] placeholder:text-rock-500"
           />
         </div>
       )}
-      <nav aria-label="Projekty" className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+      <nav aria-label={tr("Projekty")} className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
         <ul className="space-y-0.5">
           {list.map((p) => (
             <ProjectGroup key={p.path} p={p} filter={(filter ?? "").trim().toLocaleLowerCase("cs")} onPick={onPick} />
@@ -259,7 +260,7 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
         </ul>
         {online && list.length === 0 && (
           <button type="button" onClick={() => setPicking(true)} className="mt-1 w-full rounded-lg border border-dashed border-rock-600 px-3 py-3 text-left text-chalk-dim hover:bg-rock-800">
-            Vyber první složku, ve které má Golem pracovat.
+            {tr("Vyber první složku, ve které má Golem pracovat.")}
           </button>
         )}
       </nav>
@@ -267,26 +268,27 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
       <div className="flex items-center gap-2.5 border-t border-rock-700 px-3 py-2">
         <img src={logo} alt="" width={44} height={44} className={`head h-11 w-11 ${running ? "awake" : ""}`} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="font-display text-[15px] font-semibold">Golem v1.0</div>
+          <div className="font-display text-[15px] font-semibold">{tr("Golem v1.0")}</div>
           <div className="flex items-center gap-1.5 truncate text-[12.5px] text-rock-400" title={why ?? undefined}>
-            <span className={`h-1.5 w-1.5 rounded-full ${online ? (model === "failed" || model === "off" ? "bg-cinnabar" : model === "loading" || model === "paused" ? "bg-brass" : running ? "bg-glow" : "bg-moss") : link === "connecting" ? "bg-rock-400" : "bg-cinnabar"}`} />
-            {online ? ((model && MODEL_TEXT[model]) ?? (running ? "Pracuje" : "Připravený")) : link === "connecting" ? "Připojuji se" : link === "closed" ? "Démon neběží" : "Bez přístupu"}
+            <span className={`h-1.5 w-1.5 rounded-full ${online ? (model === "failed" || model === "missing" || model === "off" ? "bg-cinnabar" : model === "loading" || model === "paused" ? "bg-brass" : running ? "bg-glow" : "bg-moss") : link === "connecting" ? "bg-rock-400" : "bg-cinnabar"}`} />
+            {online ? ((model && MODEL_TEXT[model]) ?? (running ? tr("Pracuje") : tr("Připravený"))) : link === "connecting" ? tr("Připojuji se") : link === "closed" ? tr("Démon neběží") : tr("Bez přístupu")}
           </div>
         </div>
         <Menu
           place="above"
-          label="Další části aplikace"
+          label={tr("Další části aplikace")}
           className="rounded-lg p-1.5 text-rock-400 hover:bg-rock-800 hover:text-chalk aria-expanded:bg-rock-800"
           panelClass="-translate-x-[calc(100%-32px)]"
           disabled={!online}
           items={[
-            { id: "memory", label: "Paměť", hint: "Co si Golem pamatuje", icon: <Icon name="memory" />, selected: view === "memory", onSelect: () => go("memory") },
-            { id: "documents", label: "Dokumenty", hint: "Kde má Golem hledat odpovědi", icon: <Icon name="layers" />, selected: view === "documents", onSelect: () => go("documents") },
-            { id: "skills", label: "Dovednosti", hint: "Co Golem umí a co se učí", icon: <Icon name="book" />, selected: view === "skills", onSelect: () => go("skills") },
-            { id: "evolve", label: "Zlepšování", hint: "Co na sobě Golem zkouší změnit", icon: <Icon name="up" />, selected: view === "evolve", onSelect: () => go("evolve") },
-            { id: "train", label: "Trénink", hint: "Malé modely na jednu věc", icon: <Icon name="target" />, selected: view === "train", onSelect: () => go("train") },
-            { id: "routines", label: "Rutiny", hint: "Naplánované úkoly", icon: <Icon name="clock" />, selected: view === "routines", onSelect: () => go("routines") },
-            { id: "monitor", label: "Monitoring", hint: "Grafika, model a zálohy", icon: <Icon name="gauge" />, selected: view === "monitor", onSelect: () => go("monitor") },
+            { id: "memory", label: tr("Paměť"), hint: tr("Co si Golem pamatuje"), icon: <Icon name="memory" />, selected: view === "memory", onSelect: () => go("memory") },
+            { id: "documents", label: tr("Dokumenty"), hint: tr("Kde má Golem hledat odpovědi"), icon: <Icon name="layers" />, selected: view === "documents", onSelect: () => go("documents") },
+            { id: "skills", label: tr("Dovednosti"), hint: tr("Co Golem umí a co se učí"), icon: <Icon name="book" />, selected: view === "skills", onSelect: () => go("skills") },
+            { id: "evolve", label: tr("Zlepšování"), hint: tr("Co na sobě Golem zkouší změnit"), icon: <Icon name="up" />, selected: view === "evolve", onSelect: () => go("evolve") },
+            { id: "train", label: tr("Trénink"), hint: tr("Malé modely na jednu věc"), icon: <Icon name="target" />, selected: view === "train", onSelect: () => go("train") },
+            { id: "routines", label: tr("Rutiny"), hint: tr("Naplánované úkoly"), icon: <Icon name="clock" />, selected: view === "routines", onSelect: () => go("routines") },
+            { id: "monitor", label: tr("Monitoring"), hint: tr("Grafika, model a zálohy"), icon: <Icon name="gauge" />, selected: view === "monitor", onSelect: () => go("monitor") },
+            { id: "settings", label: tr("Nastavení"), hint: tr("Modely, účty, poradce a jazyk"), icon: <Icon name="sliders" />, selected: view === "settings", onSelect: () => go("settings") },
           ]}
         >
           <Icon name="more" />

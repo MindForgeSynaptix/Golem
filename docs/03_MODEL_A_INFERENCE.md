@@ -238,6 +238,10 @@ Router (`golem-llm`) vybírá **backend + profil** pro každý požadavek:
 | Nezávislost | RSI/Ctx2Skill judge může volat jiný model (cloud nebo lokální s jiným promptem), aby se model nehodnotil sám |
 | Rozpočet | cloud volání mají denní limit nákladů (config) |
 
+✅ Hlavní model se volí v Nastavení (`[llm.main] preset`, nabídka v `config/downloads.toml`), model chatu pod polem pro
+zprávu a jde ho měnit i uprostřed chatu. Cloudové modely: Claude (oficiální Rust SDK `anthropic`) a OpenAI (Responses
+API), seznam se načte po připojení účtu. Útrata je v `data/cloud-usage.json`, po vyčerpání limitu se dotaz neodešle.
+
 Backendy: `local-main` (7701), `local-embed` (7702), `local-rerank` (7703), volitelně
 `openrouter`, `anthropic`, `openai` (klíče v Windows Credential Manager).
 
@@ -302,6 +306,8 @@ Arbiter běží v démonu a půjčuje GPU procesům přes `/api/gpu` a `golem gp
   a jmenuje procesy na GPU.
 - Požadavky na model během půjčky nespadnou, ale počkají (nejdéle `[gpu] lease_timeout_s`).
 - Lease bez obnovy propadne (`ttl_s`, výchozí 60 s), takže spadlý worker GPU nezablokuje.
+- Půjčka přežije restart démona: zapisuje se do `data/gpu-lease.json`, nový démon ji převezme a modely odložené
+  kvůli ní spustí, až když ji držitel vrátí nebo ji přestane obnovovat.
 - `keep_warm_idle_s` se předává llama-serveru jako `--sleep-idle-seconds`. Při uspání se KV ztratí.
 - Kroky `vram_elastic` a `vision_cpu` na llama.cpp za běhu nejdou, zůstávají pro Stratu.
 

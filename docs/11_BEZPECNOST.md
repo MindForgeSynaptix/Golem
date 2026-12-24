@@ -39,6 +39,43 @@ path = "${golem}/config/policy/**|${golem}/eval/holdout/**|${golem}/crates/golem
 action = "deny"
 ```
 
+**Pravidla projektu (24. 12. 2026):** `<projekt>/.golem/policy.toml` má stejný zápis, ale `action`
+smí být jen `ask` nebo `deny`. Projekt se vyhodnotí zvlášť a rozhodne přísnější výsledek, takže soubor
+z cizího repozitáře nic nepovolí. Kód: `crates/golem-policy/src/project.rs`.
+
+```toml
+version = 1
+# default = "deny"     # volitelně: zakázat všechno, na co se nevztahuje žádné pravidlo
+
+[[rule]]
+id = "smlouvy"
+tool = "read|write|edit|shell"
+path = "${project}/smlouvy/**"
+action = "deny"
+reason = "smlouvy řeším sám"
+
+[[rule]]
+id = "testy"
+tool = "shell"
+command_regex = '^cargo test'
+action = "ask"
+modes_allow = ["auto"]   # v těchto režimech platí jen výchozí politika
+```
+
+- Povinné je `version = 1` a u pravidla `id` a `action`. Cesty začínají `${project}`, `${golem}`,
+  `${home}`, `**` nebo diskem; relativní cesta je chyba.
+- Chyba v souboru (překlep v klíči, neplatný regex, `allow`) chat zastaví s vysvětlením. Tiše vynechané
+  pravidlo by vypadalo, že platí.
+- Změna platí v okně od další zprávy, v terminálu (`golem`) po novém spuštění.
+- Subagent v pracovní kopii se řídí souborem původního projektu, i když není v gitu; `${project}` je
+  jeho kopie. Na zápis přímo do původní složky se ptá jako na zápis mimo projekt.
+- Soubor mění jen uživatel: zápis i zmínku v shellu zakazuje pravidlo `immutable-core`.
+- Cesty se porovnávají podle jména, které Windows opravdu použije: `policy.toml.`, `policy.toml::$DATA`
+  ani `POLICY~1.TOM` pravidla neobejdou (platí i pro výchozí politiku a tajné soubory).
+- Zakázaný nástroj (`skill`, `web`, `kb`, `memory`, `task`) model nedostane; s `ask` se na každé volání ptá.
+- Omezení: u shellu se `path` pozná jen podle doslovného začátku vzoru v textu příkazu, takže vzor
+  `**/x` tam neplatí a příkaz jde napsat jinak. Na shell použij `command_regex`.
+
 Kategorie rizik: čtení < zápis v projektu < shell < síť < mimo projekt < systém (registry,
 služby, instalace) < nevratné (mazání, push, odeslání zpráv, platby). Platby, zadávání hesel,
 obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.

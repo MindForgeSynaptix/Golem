@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 // Obrázky v chatu: příprava před odesláním (zmenšení, PNG/JPG) a adresy uložených obrázků.
 
 /** Delší strana obrázku pro model: víc detailů už odpověď nezlepší, jen zaplní kontext. */
@@ -16,7 +17,7 @@ function dataUrl(blob: Blob): Promise<string> {
 /** Obrázek jako data URL ve formátu, který model přečte. */
 export async function prepareImage(file: Blob): Promise<string> {
   const bmp = await createImageBitmap(file).catch(() => {
-    throw new Error("Tohle není obrázek, který umím otevřít.");
+    throw new Error(tr("Tohle není obrázek, který umím otevřít."));
   });
   const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
   const known = file.type === "image/png" || file.type === "image/jpeg";

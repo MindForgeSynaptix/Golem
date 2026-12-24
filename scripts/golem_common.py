@@ -25,9 +25,29 @@ def utf8_console() -> None:
             pass
 
 
+def overlay(base: dict, over: dict) -> dict:
+    """Přepíše jen hodnoty, které `over` uvádí (tabulky se slučují)."""
+    for k, v in over.items():
+        base[k] = overlay(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return base
+
+
 def load_config(path: Path = CONFIG_PATH) -> dict:
+    """config/golem.toml, volby zvoleného modelu a navrch nepovinné místní config/local.toml."""
     with open(path, "rb") as f:
-        return tomllib.load(f)
+        cfg = tomllib.load(f)
+    local, over = path.with_name("local.toml"), {}
+    if local.is_file():
+        with open(local, "rb") as f:
+            over = tomllib.load(f)
+    main = cfg.get("llm", {}).get("main", {})
+    preset = over.get("llm", {}).get("main", {}).get("preset", main.get("preset"))
+    downloads = path.with_name("downloads.toml")
+    if preset and downloads.is_file():
+        with open(downloads, "rb") as f:
+            overlay(main, tomllib.load(f).get(preset, {}).get("launch", {}))
+    overlay(cfg, over)
+    return cfg
 
 
 def resolve(rel: str | os.PathLike) -> Path:

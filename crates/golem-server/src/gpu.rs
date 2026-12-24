@@ -219,5 +219,19 @@ mod tests {
         );
         let main = json!({"kind": "llm_main", "owner": "t"});
         assert_eq!(call("POST", "/leases", main).await.unwrap().status(), 400);
+
+        // vypnutí démona: jen s tokenem v hlavičce
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/api/shutdown", l.local_addr().unwrap());
+        let app = crate::api_router(hub.clone(), "tajny-token".into());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let quit = || tokio::time::timeout(Duration::from_millis(300), hub.shutdown_requested());
+        for u in [url.clone(), format!("{url}?token=tajny-token&force=true")] {
+            assert_eq!(http.post(u).send().await.unwrap().status(), 401);
+        }
+        assert!(quit().await.is_err());
+        let r = http.post(&url).bearer_auth("tajny-token").send();
+        assert_eq!(r.await.unwrap().status(), 200);
+        assert!(quit().await.is_ok());
     }
 }

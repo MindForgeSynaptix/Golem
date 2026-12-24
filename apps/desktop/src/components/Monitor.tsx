@@ -1,14 +1,15 @@
 import { useState } from "react";
 import { useGolem, type MonitorPoint, type MonitorSnapshot } from "../store";
+import { LOCALE, tr } from "../i18n";
 
-const nf = (v: number, digits = 0) => v.toLocaleString("cs-CZ", { maximumFractionDigits: digits, minimumFractionDigits: digits });
-const time = (t: number) => new Date(t).toLocaleTimeString("cs-CZ");
+const nf = (v: number, digits = 0) => v.toLocaleString(LOCALE, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const time = (t: number) => new Date(t).toLocaleTimeString(LOCALE);
 const dash = "–";
 
 /** Stav hodnoty proti limitu: barva výplně + slovo (barva nikdy sama). */
 function level(pct: number, warn: number, crit: number): { fill: string; word: string | null } {
-  if (pct >= crit) return { fill: "bg-cinnabar", word: "kritické" };
-  if (pct >= warn) return { fill: "bg-brass", word: "vysoké" };
+  if (pct >= crit) return { fill: "bg-cinnabar", word: tr("kritické") };
+  if (pct >= warn) return { fill: "bg-brass", word: tr("vysoké") };
   return { fill: "bg-glow", word: null };
 }
 
@@ -34,7 +35,7 @@ function Spark({ points, pick, min, max, unit, label }: { points: MonitorPoint[]
   const W = 240;
   const H = 40;
   const data = points.map((p) => ({ t: p.t, v: pick(p) })).filter((d): d is { t: number; v: number } => d.v != null);
-  if (data.length < 2) return <div className="h-10 text-[12.5px] text-rock-500">sbírám data…</div>;
+  if (data.length < 2) return <div className="h-10 text-[12.5px] text-rock-500">{tr("sbírám data…")}</div>;
   const x = (i: number) => (i / (data.length - 1)) * W;
   const y = (v: number) => H - 3 - ((Math.min(max, Math.max(min, v)) - min) / (max - min)) * (H - 6);
   const d = data.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
@@ -50,7 +51,7 @@ function Spark({ points, pick, min, max, unit, label }: { points: MonitorPoint[]
         className="block h-10 w-full overflow-visible outline-none focus-visible:ring-1 focus-visible:ring-glow"
         tabIndex={0}
         role="img"
-        aria-label={`${label}: posledních ${data.length} vzorků, ${nf(lo)}–${nf(hi)} ${unit}, teď ${nf(last.v)} ${unit}`}
+        aria-label={tr("{0}: posledních {1} vzorků, {2}–{3} {4}, teď {5} {6}", label, data.length, nf(lo), nf(hi), unit, nf(last.v), unit)}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           setHover(Math.round(((e.clientX - r.left) / r.width) * (data.length - 1)));
@@ -103,62 +104,62 @@ const int = (k: string) => (a: Stats) => (a?.[k] != null ? nf(a[k]) : dash);
 const stat = (k: string, p: string, digits = 0) => (a: Stats) => (a?.[k]?.[p] != null ? nf(a[k][p], digits) : dash);
 
 const agentRows: [string, (a: Stats) => string][] = [
-  ["Volání modelu", int("model_calls")],
-  ["Tokeny promptu", int("prompt_tokens")],
-  ["– z toho z cache", int("cached_tokens")],
-  ["Vygenerované tokeny", int("completion_tokens")],
-  ["Generování, medián (tok/s)", stat("gen_tok_s", "p50", 1)],
-  ["Prefill, medián (tok/s)", stat("prefill_tok_s", "p50")],
-  ["První token, medián (ms)", stat("first_token_ms", "p50")],
-  ["První token, p95 (ms)", stat("first_token_ms", "p95")],
-  ["Běhy agenta", int("runs")],
-  ["Běh, medián (s)", stat("run_s", "p50", 1)],
-  ["Volání nástrojů", int("tool_calls")],
-  ["– selhalo", int("tool_failed")],
-  ["– zamítnuto", int("tool_denied")],
-  ["Chyby modelu", int("model_errors")],
-  ["Opakování po chybě spojení", int("model_retries")],
+  [tr("Volání modelu"), int("model_calls")],
+  [tr("Tokeny promptu"), int("prompt_tokens")],
+  [tr("– z toho z cache"), int("cached_tokens")],
+  [tr("Vygenerované tokeny"), int("completion_tokens")],
+  [tr("Generování, medián (tok/s)"), stat("gen_tok_s", "p50", 1)],
+  [tr("Prefill, medián (tok/s)"), stat("prefill_tok_s", "p50")],
+  [tr("První token, medián (ms)"), stat("first_token_ms", "p50")],
+  [tr("První token, p95 (ms)"), stat("first_token_ms", "p95")],
+  [tr("Běhy agenta"), int("runs")],
+  [tr("Běh, medián (s)"), stat("run_s", "p50", 1)],
+  [tr("Volání nástrojů"), int("tool_calls")],
+  [tr("– selhalo"), int("tool_failed")],
+  [tr("– zamítnuto"), int("tool_denied")],
+  [tr("Chyby modelu"), int("model_errors")],
+  [tr("Opakování po chybě spojení"), int("model_retries")],
 ];
 
 function Backups({ b, kv }: { b: NonNullable<MonitorSnapshot["backup"]>; kv?: MonitorSnapshot["kv_slots"] }) {
   const { backupBusy, backupNote, backupNow } = useGolem();
-  const when = (t: string) => new Date(t).toLocaleString("cs-CZ", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  const when = (t: string) => new Date(t).toLocaleString(LOCALE, { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
   const mb = (n: number) => `${nf(n / 1048576, 1)} MB`;
   const stale = b.last ? Date.now() - Date.parse(b.last.created_at) > 3 * 24 * 3600 * 1000 : true;
   return (
-    <Section title="Zálohy" aside={b.dir}>
+    <Section title={tr("Zálohy")} aside={b.dir}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-rock-700 bg-rock-850 px-4 py-3 text-[14px]">
         <span>
           {b.last ? (
             <>
-              Poslední <b className="font-medium">{when(b.last.created_at)}</b> · {b.last.files} souborů, {mb(b.last.bytes)}
-              {!b.last.chain_ok && <span className="ml-2 text-cinnabar">▲ porušený řetěz eventů</span>}
+              {tr("Poslední")} <b className="font-medium">{when(b.last.created_at)}</b> · {b.last.files} {tr("souborů,")} {mb(b.last.bytes)}
+              {!b.last.chain_ok && <span className="ml-2 text-cinnabar">{tr("▲ porušený řetěz eventů")}</span>}
             </>
           ) : (
-            "Zatím žádná záloha"
+            tr("Zatím žádná záloha")
           )}
-          {stale && b.last && <span className="ml-2 text-brass">▲ starší než 3 dny</span>}
+          {stale && b.last && <span className="ml-2 text-brass">{tr("▲ starší než 3 dny")}</span>}
         </span>
         <span className="text-chalk-dim">
-          {b.count} {b.count === 1 ? "záloha" : b.count >= 2 && b.count <= 4 ? "zálohy" : "záloh"}
-          {b.enabled ? (b.next ? ` · další ${when(b.next)}` : "") : " · automatické vypnuté"}
+          {b.count} {b.count === 1 ? tr("záloha") : b.count >= 2 && b.count <= 4 ? tr("zálohy") : tr("záloh")}
+          {b.enabled ? (b.next ? tr(" · další {0}", when(b.next)) : "") : tr(" · automatické vypnuté")}
         </span>
         <button
           onClick={backupNow}
           disabled={backupBusy}
           className="ml-auto rounded-lg border border-glow-dim px-3 py-1.5 text-glow hover:bg-rock-800 disabled:cursor-wait disabled:opacity-60"
         >
-          {backupBusy ? "Zálohuji…" : "Zálohovat teď"}
+          {backupBusy ? tr("Zálohuji…") : tr("Zálohovat teď")}
         </button>
       </div>
       {backupNote && <p className={`mt-2 text-[13.5px] ${backupNote.ok ? "text-chalk-dim" : "text-cinnabar"}`}>{backupNote.text}</p>}
-      <p className="mt-1 text-[12.5px] text-rock-400">Obnova jen z příkazové řádky se zastaveným démonem: golem backup restore latest</p>
+      <p className="mt-1 text-[12.5px] text-rock-400">{tr("Obnova jen z příkazové řádky se zastaveným démonem: golem backup restore latest")}</p>
       {kv && (
         <p className="mt-3 text-[13.5px] text-chalk-dim">
-          KV sloty relací (nezálohují se): {kv.count} souborů, {nf(kv.bytes / 1073741824, 1)} GB z limitu{" "}
-          {nf(kv.limit_bytes / 1073741824, 0)} GB
+          {tr("KV sloty relací (nezálohují se):")} {kv.count} {tr("souborů,")} {nf(kv.bytes / 1073741824, 1)} {tr("GB z limitu")}{" "}
+          {nf(kv.limit_bytes / 1073741824, 0)} {tr("GB")}
           {kv.bytes > kv.limit_bytes && (
-            <span className="ml-2 text-brass">▲ {kv.gc ? "démon je brzy uklidí" : "úklid je vypnutý – golem kv gc"}</span>
+            <span className="ml-2 text-brass">▲ {kv.gc ? tr("démon je brzy uklidí") : tr("úklid je vypnutý – golem kv gc")}</span>
           )}
         </p>
       )}
@@ -179,21 +180,21 @@ function Body({ m, hist }: { m: MonitorSnapshot; hist: MonitorPoint[] }) {
   const lm = m.llm.metrics;
   const tools: Stats[] = [...(m.agent["24h"]?.tools ?? [])].sort((a, b) => b.calls + b.denied - (a.calls + a.denied));
   const temp = g?.temp_c ?? null;
-  const tempWord = temp == null ? null : temp >= 90 ? "kritická" : temp >= 83 ? "vysoká" : null;
+  const tempWord = temp == null ? null : temp >= 90 ? tr("kritická") : temp >= 83 ? tr("vysoká") : null;
   return (
     <>
-      <Section title="Grafická karta" aside={g ? `${g.name}${g.power_w != null ? ` · ${nf(g.power_w)} W` : ""}` : "nvidia-smi nenalezen"}>
+      <Section title={tr("Grafická karta")} aside={g ? `${g.name}${g.power_w != null ? ` · ${nf(g.power_w)} W` : ""}` : "nvidia-smi nenalezen"}>
         {g && (
           <div className="grid grid-cols-1 gap-3 min-[900px]:grid-cols-3">
-            <Tile label="VRAM" value={`${nf(g.vram_used_mib / 1024, 1)} / ${nf(g.vram_total_mib / 1024, 1)} GB`}>
-              <Spark points={hist} pick={(p) => p.vram} min={0} max={100} unit="%" label="Obsazení VRAM" />
+            <Tile label={tr("VRAM")} value={`${nf(g.vram_used_mib / 1024, 1)} / ${nf(g.vram_total_mib / 1024, 1)} GB`}>
+              <Spark points={hist} pick={(p) => p.vram} min={0} max={100} unit="%" label={tr("Obsazení VRAM")} />
             </Tile>
-            <Tile label="Využití GPU" value={g.util_pct != null ? `${nf(g.util_pct)} %` : dash}>
-              <Spark points={hist} pick={(p) => p.gpu} min={0} max={100} unit="%" label="Využití GPU" />
+            <Tile label={tr("Využití GPU")} value={g.util_pct != null ? `${nf(g.util_pct)} %` : dash}>
+              <Spark points={hist} pick={(p) => p.gpu} min={0} max={100} unit="%" label={tr("Využití GPU")} />
             </Tile>
-            <Tile label="Teplota GPU" value={temp != null ? `${nf(temp)} °C` : dash}>
+            <Tile label={tr("Teplota GPU")} value={temp != null ? `${nf(temp)} °C` : dash}>
               {tempWord && <div className={`-mt-1 mb-1 text-[13px] ${temp! >= 90 ? "text-cinnabar" : "text-brass"}`}>▲ {tempWord}</div>}
-              <Spark points={hist} pick={(p) => p.temp} min={30} max={100} unit="°C" label="Teplota GPU" />
+              <Spark points={hist} pick={(p) => p.temp} min={30} max={100} unit="°C" label={tr("Teplota GPU")} />
             </Tile>
           </div>
         )}
@@ -201,53 +202,53 @@ function Body({ m, hist }: { m: MonitorSnapshot; hist: MonitorPoint[] }) {
           <p className="mt-2 text-[13px] text-brass">{leaseText(m.gpu_lease)}</p>
         )}
         {m.gpu_processes.length > 0 && (
-          <p className="mt-2 text-[13px] text-chalk-dim">Na GPU: {m.gpu_processes.map((p) => `${p.name} (${p.pid})`).join(", ")}</p>
+          <p className="mt-2 text-[13px] text-chalk-dim">{tr("Na GPU:")} {m.gpu_processes.map((p) => `${p.name} (${p.pid})`).join(", ")}</p>
         )}
       </Section>
 
-      <Section title="Počítač">
+      <Section title={tr("Počítač")}>
         <div className="grid grid-cols-1 gap-3 min-[900px]:grid-cols-2">
-          <Tile label="Paměť RAM" value={`${nf(m.system.ram_used_mib / 1024, 1)} / ${nf(m.system.ram_total_mib / 1024, 1)} GB`}>
-            <Spark points={hist} pick={(p) => p.ram} min={0} max={100} unit="%" label="Obsazení RAM" />
+          <Tile label={tr("Paměť RAM")} value={`${nf(m.system.ram_used_mib / 1024, 1)} / ${nf(m.system.ram_total_mib / 1024, 1)} GB`}>
+            <Spark points={hist} pick={(p) => p.ram} min={0} max={100} unit="%" label={tr("Obsazení RAM")} />
           </Tile>
-          <Tile label="Procesor" value={m.system.cpu_pct != null ? `${nf(m.system.cpu_pct)} %` : dash}>
-            <Spark points={hist} pick={(p) => p.cpu} min={0} max={100} unit="%" label="Vytížení CPU" />
+          <Tile label={tr("Procesor")} value={m.system.cpu_pct != null ? `${nf(m.system.cpu_pct)} %` : dash}>
+            <Spark points={hist} pick={(p) => p.cpu} min={0} max={100} unit="%" label={tr("Vytížení CPU")} />
           </Tile>
         </div>
       </Section>
 
-      <Section title="Model" aside={m.llm.up ? m.llm.url : `${m.llm.url} neodpovídá`}>
+      <Section title={tr("Model")} aside={m.llm.up ? m.llm.url : tr("{0} neodpovídá", m.llm.url)}>
         {m.llm.up ? (
           <div className="rounded-lg border border-rock-700 bg-rock-850 px-4 py-2">
-            <Meter label="VRAM" pct={vramPct} text={vramPct != null ? `${nf(vramPct)} %` : dash} warn={92} crit={98} />
-            <Meter label="RAM" pct={ramPct} text={ramPct != null ? `${nf(ramPct)} %` : dash} warn={88} crit={95} />
-            {lm.kv_cache_usage_ratio != null && <Meter label="KV cache" pct={lm.kv_cache_usage_ratio * 100} text={`${nf(lm.kv_cache_usage_ratio * 100)} %`} />}
+            <Meter label={tr("VRAM")} pct={vramPct} text={vramPct != null ? `${nf(vramPct)} %` : dash} warn={92} crit={98} />
+            <Meter label={tr("RAM")} pct={ramPct} text={ramPct != null ? `${nf(ramPct)} %` : dash} warn={88} crit={95} />
+            {lm.kv_cache_usage_ratio != null && <Meter label={tr("KV cache")} pct={lm.kv_cache_usage_ratio * 100} text={`${nf(lm.kv_cache_usage_ratio * 100)} %`} />}
             <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 border-t border-rock-700 pt-2 text-[13.5px] text-chalk-dim">
               <span>
-                Generování <b className="font-medium text-chalk tabular-nums">{m.llm.gen_tok_s != null ? `${nf(m.llm.gen_tok_s, 1)} tok/s` : dash}</b>
+                {tr("Generování")} <b className="font-medium text-chalk tabular-nums">{m.llm.gen_tok_s != null ? tr("{0} tok/s", nf(m.llm.gen_tok_s, 1)) : dash}</b>
               </span>
               <span>
-                Prefill <b className="font-medium text-chalk tabular-nums">{m.llm.prefill_tok_s != null ? `${nf(m.llm.prefill_tok_s)} tok/s` : dash}</b>
+                {tr("Prefill")} <b className="font-medium text-chalk tabular-nums">{m.llm.prefill_tok_s != null ? tr("{0} tok/s", nf(m.llm.prefill_tok_s)) : dash}</b>
               </span>
               <span>
-                Zpracovává <b className="font-medium text-chalk tabular-nums">{lm.requests_processing ?? dash}</b>, čeká{" "}
+                {tr("Zpracovává")} <b className="font-medium text-chalk tabular-nums">{lm.requests_processing ?? dash}</b>{tr(", čeká")}{" "}
                 <b className="font-medium text-chalk tabular-nums">{lm.requests_deferred ?? dash}</b>
               </span>
             </div>
-            <p className="mt-1 pb-1 text-[12.5px] text-rock-400">Rychlosti jsou průměr od startu modelu. Rychlost jednotlivých běhů ukazuje tabulka Agent.</p>
+            <p className="mt-1 pb-1 text-[12.5px] text-rock-400">{tr("Rychlosti jsou průměr od startu modelu. Rychlost jednotlivých běhů ukazuje tabulka Agent.")}</p>
           </div>
         ) : (
-          <p className="text-chalk-dim">{m.gpu_lease?.evicted.includes("llama-main") ? "Model je odložený, grafiku má jiná úloha. Zprávy na něj počkají." : "Model neběží. Démon ho spustí sám, nebo ručně: python scripts/start_llm.py"}</p>
+          <p className="text-chalk-dim">{m.gpu_lease?.evicted.includes("llama-main") ? tr("Model je odložený, grafiku má jiná úloha. Zprávy na něj počkají.") : tr("Model neběží. Démon ho spustí sám.")}</p>
         )}
       </Section>
 
-      <Section title="Agent">
+      <Section title={tr("Agent")}>
         <table className="w-full max-w-[640px] text-[14px] tabular-nums">
           <thead>
             <tr className="text-[13px] text-chalk-dim">
-              <th className="py-1 text-left font-normal">Za poslední</th>
-              <th className="py-1 text-right font-normal">hodinu</th>
-              <th className="py-1 text-right font-normal">den</th>
+              <th className="py-1 text-left font-normal">{tr("Za poslední")}</th>
+              <th className="py-1 text-right font-normal">{tr("hodinu")}</th>
+              <th className="py-1 text-right font-normal">{tr("den")}</th>
             </tr>
           </thead>
           <tbody>
@@ -263,15 +264,15 @@ function Body({ m, hist }: { m: MonitorSnapshot; hist: MonitorPoint[] }) {
       </Section>
 
       {tools.length > 0 && (
-        <Section title="Nástroje" aside="za poslední den">
+        <Section title={tr("Nástroje")} aside={tr("za poslední den")}>
           <table className="w-full max-w-[640px] text-[14px] tabular-nums">
             <thead>
               <tr className="text-[13px] text-chalk-dim">
-                <th className="py-1 text-left font-normal">Nástroj</th>
-                <th className="py-1 text-right font-normal">Volání</th>
-                <th className="py-1 text-right font-normal">Selhalo</th>
-                <th className="py-1 text-right font-normal">Zamítnuto</th>
-                <th className="py-1 text-right font-normal">p95 (ms)</th>
+                <th className="py-1 text-left font-normal">{tr("Nástroj")}</th>
+                <th className="py-1 text-right font-normal">{tr("Volání")}</th>
+                <th className="py-1 text-right font-normal">{tr("Selhalo")}</th>
+                <th className="py-1 text-right font-normal">{tr("Zamítnuto")}</th>
+                <th className="py-1 text-right font-normal">{tr("p95 (ms)")}</th>
               </tr>
             </thead>
             <tbody>
@@ -293,8 +294,8 @@ function Body({ m, hist }: { m: MonitorSnapshot; hist: MonitorPoint[] }) {
 
       {m.daemon && (
         <p className="mt-7 text-[13px] text-rock-400">
-          Démon běží {duration(m.daemon.uptime_s)} · připojená okna {m.daemon.clients}
-          {m.daemon.pending_approvals > 0 && ` · čeká na schválení ${m.daemon.pending_approvals}`}
+          {tr("Démon běží")} {duration(m.daemon.uptime_s)} {tr("· připojená okna")} {m.daemon.clients}
+          {m.daemon.pending_approvals > 0 && tr(" · čeká na schválení {0}", m.daemon.pending_approvals)}
         </p>
       )}
     </>
@@ -302,19 +303,19 @@ function Body({ m, hist }: { m: MonitorSnapshot; hist: MonitorPoint[] }) {
 }
 
 const LEASE: Record<string, string> = {
-  diffusion: "generování obrázku",
-  music: "generování hudby",
-  sfx: "generování zvuku",
-  stt_gpu: "přepis řeči",
-  train_local: "trénink",
+  diffusion: tr("generování obrázku"),
+  music: tr("generování hudby"),
+  sfx: tr("generování zvuku"),
+  stt_gpu: tr("přepis řeči"),
+  train_local: tr("trénink"),
 };
 
 /** Kdo má grafiku půjčenou, jednou větou. */
 function leaseText(g: NonNullable<MonitorSnapshot["gpu_lease"]>): string {
-  if (!g.lease) return "Grafika je volná, modely se vracejí.";
+  if (!g.lease) return tr("Grafika je volná, modely se vracejí.");
   const what = LEASE[g.lease.kind] ?? g.lease.kind;
-  const head = g.lease.ready ? `Grafiku má ${what} (${g.lease.owner}) už ${g.lease.held_s} s.` : `Uvolňuje se místo pro ${what} (${g.lease.owner}).`;
-  return g.queue.length > 0 ? `${head} Ve frontě: ${g.queue.length}.` : head;
+  const head = g.lease.ready ? tr("Grafiku má {0} ({1}) už {2} s.", what, g.lease.owner, g.lease.held_s) : tr("Uvolňuje se místo pro {0} ({1}).", what, g.lease.owner);
+  return g.queue.length > 0 ? tr("{0} Ve frontě: {1}.", head, g.queue.length) : head;
 }
 
 export function Monitor() {
@@ -323,9 +324,9 @@ export function Monitor() {
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-10 min-[760px]:px-6">
         <div className="mx-auto max-w-[1000px]">
-          <h1 className="font-display text-2xl font-semibold">Monitoring</h1>
-          <p className="mt-1 text-chalk-dim">Vytížení počítače a práce modelu.{monitor && ` Stav v ${time(Date.parse(monitor.ts))}.`}</p>
-          {monitor ? <Body m={monitor} hist={monitorHistory} /> : <p className="mt-6 text-chalk-dim">Načítám…</p>}
+          <h1 className="font-display text-2xl font-semibold">{tr("Monitoring")}</h1>
+          <p className="mt-1 text-chalk-dim">{tr("Vytížení počítače a práce modelu.")}{monitor && tr(" Stav v {0}.", time(Date.parse(monitor.ts)))}</p>
+          {monitor ? <Body m={monitor} hist={monitorHistory} /> : <p className="mt-6 text-chalk-dim">{tr("Načítám…")}</p>}
         </div>
       </div>
     </div>

@@ -9,6 +9,7 @@
 //! - `openai`: streamovací klient OpenAI-kompatibilního API (`OpenAiClient`, `SseDecoder`).
 
 pub mod backend;
+pub mod cloud;
 pub mod embed;
 pub mod rerank;
 pub mod openai;
@@ -159,6 +160,10 @@ pub trait LlmBackend: Send + Sync {
     async fn slot_save(&self, slot: u32, file: &str) -> Result<(), LlmError>;
     async fn slot_restore(&self, slot: u32, file: &str) -> Result<(), LlmError>;
     async fn tokenize_count(&self, text: &str) -> Result<usize, LlmError>;
+    /// Běží model na tomhle počítači? (Cloud nepotřebuje sloty ani poradce.)
+    fn is_local(&self) -> bool {
+        true
+    }
 }
 
 /// Typ úlohy pro router (docs/03 kap. 7).

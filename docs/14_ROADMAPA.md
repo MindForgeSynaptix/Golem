@@ -201,6 +201,10 @@ zálohy, auto-update.
   pozadí, cron úloha, selhaná záloha, aktualizace, pád modelu) → upozornění v desktopu,
   systémová notifikace Windows jen bez fokusu okna, volitelně Telegram; `[notifications]`,
   `golem notify test` – [F2-notifikace](../eval/reports/F2-notifikace.md)
+- ✅ okno: úprava a opakování starší zprávy ve větvi (i s vrácením souborů), panel Změny, detail subagenta –
+  [F3-blok11](../eval/reports/F3-blok11.md)
+- ✅ Nastavení v aplikaci, čeština i angličtina, výběr modelu, účty Claude a OpenAI (docs/12), cloudový poradce
+  lokálního modelu (docs/04 kap. 3) a instalátor (docs/15 kap. 1b2, ADR-020)
 - ✅ akceptace F2 ([F2-akceptace](../eval/reports/F2-akceptace.md)): UI 60 fps ✅ (165 fps),
   3 paralelní subagenti ✅; golem-bench coding/agentic vs. Hermes – měření 1 (16. 12. 2026)
   GOLEM 15/21, Hermes 19/21 (agentic 8/9 : 8/9, coding 8/12 : 11/12; p = 0,24) → nesplněno,
@@ -268,7 +272,9 @@ NCM poráží baseline „jen vektorový RAG“.
   úsek na 1. místě u 49 % otázek místo 30 %, do 5. místa u 84 % místo 76 %; hledání 0,4 s, vedle hlavního
   modelu se vejde (~320 MB VRAM)
 - ✅ obrazovka Dokumenty (přidání, hledání, odebrání) a hledání mezer ve znalostech (`golem skill gaps`)
-- ⬜ knowledge base: query expansion, multi-hop, GraphRAG
+- ✅ dotazy do dokumentů ([F3-blok11](../eval/reports/F3-blok11.md)): jiná znění dotazu nepomáhají, agent proto hledá
+  celou otázkou a další dotaz přidá jen pro další část; neviděná sada do 3. místa 39 → 54 %, do 5. místa 54 → 57 %
+- ⬜ otázky s odpovědí na víc místech (jedno hledání je pokryje málokdy); GraphRAG se nestaví, strop je v prvním výběru
 
 ## F4 – Multimodalita (≈ 4–6 týdnů)
 
@@ -339,7 +345,8 @@ přijetí MTP návrhů po fine-tunu (s přetrénovaným drafterem) neklesne o v�
   VRAM, LoRA/QLoRA/DPO, předčasné zastavení, navázání, převod do GGUF, registr, párové měření, schválení
 - ✅ **akceptace lokální části:** třídič požadavků (Qwen3-0.6B) 21 % → 89 %, +68 p. b. (interval +57 až +77)
 - ⬜ Qwen4 LoRA na cloudu a kontrola MTP návrhů (potřebuje pronajatou GPU a účet uživatele)
-- ⬜ GRPO, Optuna, multi-LoRA, drafter, REAP, vzdálený worker, shadow A/B, zapojení třídiče do agenta
+- třídič se do agenta nezapojuje: úspora 1–2 s nevyváží jeho čas, paměť a omyly ([F3-blok11](../eval/reports/F3-blok11.md))
+- ⬜ GRPO, Optuna, multi-LoRA, drafter, REAP, vzdálený worker, shadow A/B
 
 ## F8 – Výzkum (průběžně)
 

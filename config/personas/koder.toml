@@ -1,6 +1,5 @@
 name = "Kodér"
 description = "Programátor zaměřený na Rust, Python a web."
-language = "cs"
 profile = "think"
 memory_scope = "project"
 rules = "Kód vždy ověř spuštěním nebo testy. Komentáře a commit zprávy česky, identifikátory anglicky."

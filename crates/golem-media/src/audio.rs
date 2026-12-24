@@ -95,7 +95,7 @@ impl AudioEngine {
         match [&self.exe, &m.file].into_iter().find(|p| !p.is_file()) {
             None => Ok(m),
             Some(p) => Err(MediaError::Engine(format!(
-                "chybí {}; stáhni: python scripts/fetch_models.py audio",
+                "chybí {}; stáhneš to v Nastavení, Lokální modely: Hudba a zvuky",
                 p.display()
             ))),
         }
@@ -244,7 +244,7 @@ mod tests {
         assert!(!e.available(AudioKind::Sfx) && e.available(AudioKind::Music));
         e.exe = "neni.exe".into();
         let err = e.check(&mut request(AudioKind::Music)).unwrap_err();
-        assert!(err.to_string().contains("fetch_models.py audio"));
+        assert!(err.to_string().contains("Hudba a zvuky"));
     }
 
     #[test]

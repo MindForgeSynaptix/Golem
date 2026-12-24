@@ -209,7 +209,7 @@ pub fn build(
     {
         opt("--sleep-idle-seconds", &[s.to_string()]);
     }
-    if let Some(mp) = get(m, "mmproj").and_then(Value::as_str)
+    if let Some(mp) = get(m, "mmproj").and_then(Value::as_str).filter(|p| !p.is_empty())
         && !ov.no_mmproj
     {
         let mp = resolve(root, mp);

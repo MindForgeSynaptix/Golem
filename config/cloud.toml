@@ -1,0 +1,85 @@
+# Cloudové modely: co o nich API neuvádí. Ceny v USD za milion tokenů (k 23. 12. 2026,
+# platform.claude.com/docs/en/pricing a developers.openai.com/api/docs/models). Podle nich Golem
+# počítá útratu a hlídá limity; vyúčtování poskytovatele se může o drobné lišit.
+# Které modely se nabídnou, určuje účet: seznam se stáhne při připojení klíče.
+
+# model, který v seznamu není: raději počítat víc než méně
+[unknown]
+input = 10.0
+output = 50.0
+cache_read = 1.0
+cache_write = 12.5
+
+[[model]]
+id = "claude-opus-5-6"
+input = 4.0
+output = 20.0
+cache_read = 0.2
+cache_write = 5.0
+
+[[model]]
+id = "claude-opus-5-5"
+input = 4.0
+output = 20.0
+cache_read = 0.2
+cache_write = 5.0
+
+[[model]]
+id = "claude-opus-5"
+input = 5.0
+output = 25.0
+cache_read = 0.5
+cache_write = 6.25
+
+[[model]]
+id = "claude-opus-4-8"
+input = 5.0
+output = 25.0
+cache_read = 0.5
+cache_write = 6.25
+
+[[model]]
+id = "claude-sonnet-5-6"
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+
+[[model]]
+id = "claude-sonnet-5-5"
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+
+[[model]]
+id = "claude-haiku-5-5"
+input = 0.5           # nad 100 tisíc tokenů; do té doby pětina
+output = 2.5
+cache_read = 0.05
+cache_write = 0.625
+
+[[model]]
+id = "claude-fable-5-2"
+input = 8.0
+output = 40.0
+cache_read = 0.2
+cache_write = 10.0
+
+[[model]]
+id = "gpt-6-astra"
+context = 922000
+max_output = 128000
+input = 10.0
+output = 50.0
+cache_read = 1.0
+cache_write = 12.5
+
+[[model]]
+id = "gpt-6.3-astra"
+context = 922000
+max_output = 128000
+input = 8.0
+output = 40.0
+cache_read = 0.4
+cache_write = 10.0

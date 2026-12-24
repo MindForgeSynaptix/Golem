@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 /** Dlouhá práce na pozadí: co se děje, poslední řádek výstupu a celý průběh. */
 export interface Job {
   state: "running" | "done" | "failed" | "stopped";
@@ -14,14 +15,14 @@ export function JobCard({ job, title, onStop }: { job: Job; title: string; onSto
         <h2 className="min-w-0 flex-1 font-medium">{title}</h2>
         {running && (
           <button type="button" onClick={onStop} className="rounded-lg px-3 py-1 text-chalk-dim hover:bg-rock-800 hover:text-cinnabar">
-            Zastavit
+            {tr("Zastavit")}
           </button>
         )}
       </div>
       {last && <p className={`mt-1 truncate pl-5 text-[13.5px] ${job.state === "failed" ? "text-cinnabar" : "text-chalk-dim"}`}>{last}</p>}
       {job.log.length > 1 && (
         <details className="mt-1 pl-5 text-[13px] text-rock-400">
-          <summary className="cursor-pointer hover:text-chalk">Průběh</summary>
+          <summary className="cursor-pointer hover:text-chalk">{tr("Průběh")}</summary>
           <pre className="mt-1 max-h-72 overflow-auto font-mono text-[12px] whitespace-pre-wrap">{job.log.join("\n")}</pre>
         </details>
       )}

@@ -3,6 +3,7 @@ import { panel, type Folder } from "../panels";
 import { useGolem } from "../store";
 import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
+import { tr } from "../i18n";
 
 /** Nový projekt: výběr (nebo založení) složky, ve které bude agent pracovat. */
 export function FolderPicker({ onClose }: { onClose: () => void }) {
@@ -42,8 +43,8 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Nový projekt" onClose={onClose}>
-      <p className="px-5 pb-3 text-chalk-dim">Vyber složku, ve které má Golem pracovat.</p>
+    <Dialog title={tr("Nový projekt")} onClose={onClose}>
+      <p className="px-5 pb-3 text-chalk-dim">{tr("Vyber složku, ve které má Golem pracovat.")}</p>
       <form
         className="flex gap-2 px-5"
         onSubmit={(e) => {
@@ -55,8 +56,8 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
           type="button"
           disabled={!at?.parent}
           onClick={() => go(at?.parent ?? undefined)}
-          aria-label="O složku výš"
-          title="O složku výš"
+          aria-label={tr("O složku výš")}
+          title={tr("O složku výš")}
           className="rounded-lg border border-rock-600 px-2 text-chalk-dim hover:bg-rock-800 disabled:opacity-40"
         >
           <Icon name="up" />
@@ -64,13 +65,13 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
         <input
           value={path}
           onChange={(e) => setPath(e.target.value)}
-          aria-label="Cesta ke složce"
+          aria-label={tr("Cesta ke složce")}
           spellCheck={false}
           className="min-w-0 flex-1 rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5 font-mono text-[13px]"
         />
         {at && at.roots.length > 1 && (
           <select
-            aria-label="Disk"
+            aria-label={tr("Disk")}
             value={at.roots.find((r) => at.path.toUpperCase().startsWith(r.toUpperCase())) ?? ""}
             onChange={(e) => go(e.target.value)}
             className="rounded-lg border border-rock-600 bg-rock-900 px-2 text-[13px]"
@@ -91,7 +92,7 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
             </button>
           </li>
         ))}
-        {at && at.dirs.length === 0 && <li className="px-3 py-2 text-rock-400">Žádné podsložky.</li>}
+        {at && at.dirs.length === 0 && <li className="px-3 py-2 text-rock-400">{tr("Žádné podsložky.")}</li>}
       </ul>
       {error && (
         <p role="alert" className="px-5 pt-3 text-cinnabar">
@@ -101,7 +102,7 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
       <div className="flex flex-wrap items-center gap-2 px-5 py-4">
         {name === null ? (
           <button type="button" onClick={() => setName("")} disabled={!at} className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-chalk-dim hover:bg-rock-800">
-            <Icon name="folderPlus" /> Nová složka
+            <Icon name="folderPlus" /> {tr("Nová složka")}
           </button>
         ) : (
           <form
@@ -115,12 +116,12 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Název složky"
-              aria-label="Název nové složky"
+              placeholder={tr("Název složky")}
+              aria-label={tr("Název nové složky")}
               className="min-w-0 flex-1 rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5"
             />
             <button type="submit" disabled={!name.trim()} className="rounded-lg border border-rock-600 px-3 text-chalk hover:bg-rock-800 disabled:opacity-40">
-              Vytvořit
+              {tr("Vytvořit")}
             </button>
           </form>
         )}
@@ -133,7 +134,7 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
           }}
           className="ml-auto max-w-full truncate rounded-lg bg-glow px-4 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-40"
         >
-          Otevřít {at ? at.path.split(/[\\/]/).filter(Boolean).pop() : ""}
+          {tr("Otevřít")} {at ? at.path.split(/[\\/]/).filter(Boolean).pop() : ""}
         </button>
       </div>
     </Dialog>

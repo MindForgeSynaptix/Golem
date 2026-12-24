@@ -11,7 +11,7 @@
 
 pub mod chunk;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -30,6 +30,8 @@ use crate::recall::{fts_query, short_id};
 const EMBED_BATCH: usize = 16;
 /// RRF: skóre = Σ 1 / (K + pořadí).
 const RRF_K: f64 = 60.0;
+/// Kolik dotazů najednou nejvýš (každý stojí jedno čtení rerankerem).
+pub const MAX_QUERIES: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -574,56 +576,59 @@ impl KnowledgeBase {
 
     /// Hybridní hledání: vektory ∪ BM25 → RRF → nejvýš `per_doc` z dokumentu → `k` do rozpočtu.
     pub async fn search(&self, query: &str, scopes: &[String], k: usize) -> Result<KbSearch> {
+        self.search_many(&[query.to_string()], scopes, k).await
+    }
+
+    /// Hledání s víc dotazy najednou: části otázky, jejichž odpovědi leží v různých dokumentech
+    /// (multi-hop). Výsledky se berou střídavě, takže každá část dostane své nejlepší úseky; součet
+    /// pořadí i společné řazení podle rerankeru vyšly v měření hůř (eval/reports/F3-blok11.md).
+    pub async fn search_many(
+        &self,
+        queries: &[String],
+        scopes: &[String],
+        k: usize,
+    ) -> Result<KbSearch> {
         let t0 = Instant::now();
         let mut out = KbSearch::default();
-        let mut score: HashMap<String, (f64, Vec<&'static str>)> = HashMap::new();
-        // vektory
-        if let Some(e) = &self.embedder {
-            let te = Instant::now();
-            if let Ok(mut v) = e.embed(&[query.to_string()], EmbedKind::Query).await
-                && let Some(q) = v.pop()
-            {
-                out.embed_ms = te.elapsed().as_secs_f64() * 1000.0;
-                let near = self
-                    .index
-                    .read()
-                    .map(|i| i.search(&q, 60))
-                    .unwrap_or_default();
-                for (rank, (id, sim)) in near.into_iter().enumerate() {
-                    if sim < 0.3 {
-                        break;
-                    }
-                    let s = score.entry(id).or_insert((0.0, vec![]));
-                    s.0 += 1.0 / (RRF_K + rank as f64 + 1.0);
-                    s.1.push("vec");
+        let mut asked: Vec<String> = vec![];
+        for q in queries.iter().map(|q| q.trim()).filter(|q| !q.is_empty()) {
+            if asked.len() < MAX_QUERIES && !asked.iter().any(|a| a.eq_ignore_ascii_case(q)) {
+                asked.push(q.to_string());
+            }
+        }
+        let vecs = match &self.embedder {
+            Some(e) if !asked.is_empty() => {
+                let t = Instant::now();
+                let v = e.embed(&asked, EmbedKind::Query).await.unwrap_or_default();
+                out.embed_ms = t.elapsed().as_secs_f64() * 1000.0;
+                v
+            }
+            _ => vec![],
+        };
+        let mut lists = vec![];
+        for (i, q) in asked.iter().enumerate() {
+            lists.push(self.candidates(q, vecs.get(i), scopes).await?);
+        }
+        for (q, list) in asked.iter().zip(&mut lists) {
+            match self.rerank(q, list).await {
+                Ok(ms) => out.rerank_ms += ms,
+                Err(e) => {
+                    out.rerank_error = Some(e.to_string());
+                    break;
                 }
             }
         }
-        // fulltext; přesné názvy (`verify_on_stop`, `7702`, `--fit`) zvlášť, ve slovech dotazu
-        // by z nich zbyl jen začátek
-        let queries = [("bm25", fts_query(query)), ("exact", exact_query(query))];
-        for (via, q) in queries {
-            let Some(q) = q else { continue };
-            for (rank, id) in self.fulltext(&q, scopes).await?.into_iter().enumerate() {
-                let s = score.entry(id).or_insert((0.0, vec![]));
-                s.0 += 1.0 / (RRF_K + rank as f64 + 1.0);
-                s.1.push(via);
+        let mut hits: Vec<KbHit> = vec![];
+        let mut seen = HashSet::new();
+        let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+        for i in 0..longest {
+            for h in lists.iter().filter_map(|l| l.get(i)) {
+                if seen.insert(h.id.clone()) {
+                    hits.push(h.clone());
+                }
             }
         }
-        out.candidates = score.len();
-        let ids: Vec<String> = score.keys().cloned().collect();
-        let mut hits = self.hits_for(&ids, scopes).await?;
-        for h in &mut hits {
-            if let Some((s, via)) = score.get(&h.id) {
-                h.score = *s;
-                h.via = via.clone();
-            }
-        }
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        match self.rerank(query, &mut hits).await {
-            Ok(ms) => out.rerank_ms = ms,
-            Err(e) => out.rerank_error = Some(e.to_string()),
-        }
+        out.candidates = hits.len();
         let k = if k == 0 { self.cfg.search_k } else { k };
         let mut per_doc: HashMap<String, usize> = HashMap::new();
         let mut used = 0;
@@ -645,6 +650,53 @@ impl KnowledgeBase {
         }
         out.total_ms = t0.elapsed().as_secs_f64() * 1000.0;
         Ok(out)
+    }
+
+    /// Kandidáti jednoho dotazu seřazení podle RRF.
+    async fn candidates(
+        &self,
+        query: &str,
+        vec: Option<&Vec<f32>>,
+        scopes: &[String],
+    ) -> Result<Vec<KbHit>> {
+        let mut score: HashMap<String, (f64, Vec<&'static str>)> = HashMap::new();
+        if let Some(q) = vec {
+            let near = self
+                .index
+                .read()
+                .map(|i| i.search(q, 60))
+                .unwrap_or_default();
+            for (rank, (id, sim)) in near.into_iter().enumerate() {
+                if sim < 0.3 {
+                    break;
+                }
+                let s = score.entry(id).or_insert((0.0, vec![]));
+                s.0 += 1.0 / (RRF_K + rank as f64 + 1.0);
+                s.1.push("vec");
+            }
+        }
+        // fulltext; přesné názvy (`verify_on_stop`, `7702`, `--fit`) zvlášť, ve slovech dotazu
+        // by z nich zbyl jen začátek
+        let queries = [("bm25", fts_query(query)), ("exact", exact_query(query))];
+        for (via, q) in queries {
+            let Some(q) = q else { continue };
+            for (rank, id) in self.fulltext(&q, scopes).await?.into_iter().enumerate() {
+                let s = score.entry(id).or_insert((0.0, vec![]));
+                s.0 += 1.0 / (RRF_K + rank as f64 + 1.0);
+                s.1.push(via);
+            }
+        }
+        let ids: Vec<String> = score.keys().cloned().collect();
+        let mut hits = self.hits_for(&ids, scopes).await?;
+        for h in &mut hits {
+            if let Some((s, via)) = score.get(&h.id) {
+                h.score = *s;
+                h.via = via.clone();
+            }
+        }
+        // stejné skóre řadit pevně, ať hledání vrací pokaždé totéž
+        hits.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
+        Ok(hits)
     }
 
     /// Id úseků podle BM25 (nejvýš 60).

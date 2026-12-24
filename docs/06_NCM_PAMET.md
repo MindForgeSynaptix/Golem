@@ -257,7 +257,7 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Část | Stav |
 |---|---|
 | Úložiště | ✅ migrace `0007_kb.sql`: `kb_documents`, `kb_chunks`, `kb_vectors`, `kb_fts` (FTS5 bez diakritiky) ve stejné `golem.db`; vektory v RAM jen pro aktuální embedding model (`golem-memory::kb`) |
-| Import | ✅ `golem kb add` – soubory, složky (respektuje `.gitignore`, bez skrytých souborů a citlivých jmen jako `.env`, `auth.json`, `*.pem`), URL přes pojistky nástroje `web` (blokace soukromých adres, limit velikosti); Markdown, text, HTML (→ Markdown), kód (~30 přípon); redakce tajemství před uložením. PDF zatím ne |
+| Import | ✅ `golem kb add` – soubory, složky (respektuje `.gitignore`, bez skrytých souborů a citlivých jmen jako `.env`, `auth.json`, `*.pem`), URL přes pojistky nástroje `web` (blokace soukromých adres, limit velikosti); Markdown, text, HTML (→ Markdown), kód (~30 přípon); redakce tajemství před uložením. PDF a dokumenty Office přes čtečku z F4 |
 | Chunking | ✅ Markdown podle nadpisů (cesta nadpisů = kontext, bloky kódu se netrhají, samotný nadpis zůstane u obsahu), kód podle bloků na nejvyšší úrovni (symbol = kontext), text podle odstavců; limit `chunk_tokens`, malé sousední úseky se slučují. **Odchylka:** kód heuristikou (prázdný řádek + řádek v 1. sloupci), ne podle AST – tree-sitter by byla nová závislost |
 | Contextual retrieval | ✅ levná varianta: „Název › Nadpis“ se přidá k textu pro embedding a je ve fulltextu (bez volání modelu) |
 | Verze | ✅ stejný zdroj + scope s jiným obsahem (nebo jiným dělením – `CHUNKER_VERSION`, `chunk_tokens`) → nové úseky, `version + 1`; stejný obsah = beze změny |
@@ -268,8 +268,10 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Nástroj `kb` | ✅ `op`: search, read (úsek se sousedy), list; jen čtení. Agent ho dostane, když policy povolí `kb search` bez ptaní – pravidlo `kb-read` (schváleno uživatelem 17. 12. 2026) |
 | Spánek | ✅ konsolidace doplní chybějící vektory KB (výpadek embeddingu) |
 | Reranker | ✅ bge-reranker-v2-m3 na GPU (`[llm.rerank]`, 7703): přeřadí 20 nejlepších kandidátů; 1. místo 30 → 49 %, MRR 0,46 → 0,62, hledání ~0,4 s; při výpadku nebo bez modelu platí RRF ([F3-blok10](../eval/reports/F3-blok10.md)) |
-| Měření | ✅ `golem kb bench` (`eval/kb/questions.toml`) |
-| Později | query expansion, multi-hop, GraphRAG, `about` hrany NCM → KB, knowledge gap detection, crawl, PDF, UI |
+| Měření | ✅ `golem kb bench [--model]` (`eval/kb/questions.toml`, neviděná sada `questions-test.toml`) |
+| Dotazy | ✅ `kb search`: `query` = celá otázka, `also` = další části (nejvýš 3), výsledky se střídají; jiná znění dotazu v měření nepomohla ([F3-blok11](../eval/reports/F3-blok11.md)) |
+| UI, mezery ve znalostech | ✅ obrazovka Dokumenty, `golem skill gaps` |
+| Později | otázky na víc míst, `about` hrany NCM → KB, crawl; GraphRAG se podle měření nevyplatí |
 
 ## 9. Rozhraní
 

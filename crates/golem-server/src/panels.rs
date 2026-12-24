@@ -75,6 +75,23 @@ pub enum PanelRequest {
         session_id: String,
         archived: bool,
     },
+    /// Větev chatu od zadání na místě `at`; `files` = vrátit i soubory do stavu před ním.
+    BranchSession {
+        session_id: String,
+        at: usize,
+        #[serde(default)]
+        files: bool,
+    },
+    /// Soubory, které chat změnil.
+    Changes {
+        session_id: String,
+    },
+    Subagents {
+        session_id: String,
+    },
+    Subagent {
+        session: String,
+    },
     Media {
         #[serde(default)]
         limit: Option<usize>,
@@ -147,6 +164,38 @@ pub enum PanelRequest {
         #[serde(default)]
         project: Option<String>,
     },
+    Settings,
+    SettingSet {
+        path: String,
+        /// `null` = výchozí hodnota.
+        value: Value,
+    },
+    Cloud,
+    CloudConnect {
+        provider: String,
+        key: crate::settings::Secret,
+    },
+    CloudRefresh {
+        provider: String,
+    },
+    CloudDisconnect {
+        provider: String,
+    },
+    Models,
+    ModelsInstall {
+        ids: Vec<String>,
+    },
+    ModelsStop,
+    ModelRemove {
+        id: String,
+    },
+    /// Model chatu; bez `model` lokální.
+    SetModel {
+        session_id: String,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    Restart,
 }
 
 impl Hub {
@@ -154,6 +203,18 @@ impl Hub {
         use PanelRequest::*;
         Ok(match r {
             Voice => crate::voice::status(self.env()),
+            Settings => self.settings()?,
+            SettingSet { path, value } => self.setting_set(&path, value).await?,
+            Cloud => self.cloud(),
+            CloudConnect { provider, key } => self.cloud_connect(&provider, &key).await?,
+            CloudRefresh { provider } => self.cloud_refresh(&provider).await?,
+            CloudDisconnect { provider } => self.cloud_disconnect(&provider).await?,
+            Models => self.models()?,
+            ModelsInstall { ids } => self.models_install(ids)?,
+            ModelsStop => self.models_stop()?,
+            ModelRemove { id } => self.model_remove(&id).await?,
+            SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
+            Restart => self.restart().await?,
             Processes => self.processes().await?,
             StopProcess { id } => {
                 json!({"stopped": golem_tools::shell::jobs::ShellJobs::global().stop(&id)})
@@ -254,6 +315,14 @@ impl Hub {
                 }
                 json!({"session_id": session_id, "archived": archived})
             }
+            BranchSession {
+                session_id,
+                at,
+                files,
+            } => self.branch_session(&session_id, at, files).await?,
+            Changes { session_id } => self.session_changes(&session_id).await?,
+            Subagents { session_id } => self.subagents(&session_id).await?,
+            Subagent { session } => self.subagent_events(&session).await?,
             Media { limit } => {
                 let dir = golem_app::media::media_dir(self.env());
                 json!({"items": golem_app::media::library(&dir, limit.unwrap_or(200).min(500))})
@@ -269,7 +338,7 @@ impl Hub {
         self.audit(kind, payload).await
     }
 
-    async fn audit(&self, kind: &str, payload: Value) {
+    pub(crate) async fn audit(&self, kind: &str, payload: Value) {
         use golem_bus::EventStore;
         let store = self.store();
         if let Err(e) = store.append(golem_types::Event::draft(kind, payload)).await {
@@ -301,7 +370,7 @@ impl Hub {
             .await
             .context("relace není otevřená")?;
         // může čekat na načtení modelu → dřív, než se relace zamkne (jinak stojí i její otevření)
-        let rt = self.project_rt(&hs.project, hs.persona.as_ref(), hs.variant.as_deref()).await?;
+        let rt = self.project_rt(&hs.project, hs.persona.as_ref(), hs.variant.as_deref(), hs.model().as_deref()).await?;
         let Ok(s) = hs.session.try_lock() else {
             // relaci drží běh; UI nechá poslední rozpad
             return Ok(json!({"busy": true}));
@@ -346,7 +415,7 @@ impl Hub {
             if tg {
                 "psaní s agentem a schvalování z mobilu".into()
             } else {
-                "zapíná se v config/golem.toml".into()
+                "zapíná se v Nastavení".into()
             },
         );
         let web = env.web_config().is_some();
@@ -358,27 +427,27 @@ impl Hub {
         );
         let images = golem_app::media::Images::from_env(env);
         let (state, detail) = match &images {
-            None => ("off", "zapíná se v config/golem.toml".to_string()),
+            None => ("off", "zapíná se v Nastavení".to_string()),
             Some(i) if i.engine.available() => ("on", format!("model {}", i.engine.default_model)),
             Some(_) => (
                 "setup",
-                "model není stažený: python scripts/fetch_models.py image".into(),
+                "není stažený, najdeš ho v Nastavení".into(),
             ),
         };
         add("images", "Obrázky", state, detail);
         let (state, detail) = match golem_app::sounds::Sounds::from_env(env) {
-            None => ("off", "zapíná se v config/golem.toml"),
+            None => ("off", "zapíná se v Nastavení"),
             Some(s) => match [AudioKind::Music, AudioKind::Sfx].map(|k| s.engine.available(k)) {
                 [true, true] => ("on", "skladby, písně a zvukové efekty"),
                 [true, false] => ("on", "skladby a písně"),
                 [false, true] => ("on", "zvukové efekty"),
-                _ => ("setup", "model není stažený: python scripts/fetch_models.py audio"),
+                _ => ("setup", "není stažený, najdeš ho v Nastavení"),
             },
         };
         add("audio", "Hudba a zvuky", state, detail.to_string());
         let (state, detail) = match golem_app::video::from_env(env) {
             Some(_) => ("on", "rozbor a skládání videa"),
-            None => ("setup", "chybí ffmpeg, návod je v docs/15"),
+            None => ("setup", "není stažený, najdeš ho v Nastavení"),
         };
         add("video", "Video", state, detail.to_string());
         let v = crate::voice::status(env);
@@ -386,9 +455,9 @@ impl Hub {
             Some("on") => ("on", "diktování, hovor a čtení odpovědí".to_string()),
             Some("missing") => (
                 "setup",
-                "chybí model nebo program, návod je v docs/15".to_string(),
+                "není stažený, najdeš ho v Nastavení".to_string(),
             ),
-            _ => ("off", "zapíná se v config/golem.toml".to_string()),
+            _ => ("off", "zapíná se v Nastavení".to_string()),
         };
         add("voice", "Hlas", state, detail);
         for (id, name, key, detail) in [

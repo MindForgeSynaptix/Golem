@@ -2,13 +2,19 @@
 //! naimportují do vlastní databáze `data/eval/kb/bench.db` a stejné otázky jdou přes hledání bez
 //! rerankeru a s ním. Bez hlavního modelu: správnost určují řetězce, které má úsek obsahovat.
 
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use golem_app::GolemEnv;
 use golem_app::kb::{KbSettings, import_path};
+use futures::StreamExt;
+use golem_llm::{ChatRequest, Delta, LlmBackend};
 use golem_memory::{KbSearch, KnowledgeBase};
-use serde::Deserialize;
+use golem_types::{ContentPart, Message, ProfileName, Role};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Co se prohledává (relativně ke kořeni GOLEMu).
 const SOURCES: [&str; 3] = ["docs", "eval/reports", "skills"];
@@ -25,11 +31,27 @@ struct Question {
     /// …nebo aspoň jeden z těchto.
     #[serde(default)]
     any: Vec<String>,
+    /// Otázka na víc míst: za každé musí přijít úsek se všemi jeho řetězci.
+    #[serde(default)]
+    hops: Vec<Vec<String>>,
     kind: String,
 }
 
+/// Dotazy, které k otázce napsal hlavní model.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Asked {
+    query: String,
+    #[serde(default)]
+    also: Vec<String>,
+}
+
 impl Question {
-    fn answered_by(&self, passage: &str) -> bool {
+    /// Místa, která mají výsledky pokrýt (u běžné otázky jedno).
+    fn places(&self) -> usize {
+        self.hops.len().max(1)
+    }
+
+    fn answered_by(&self, place: usize, passage: &str) -> bool {
         // zalomení řádku uvnitř hledaného textu nevadí
         let norm = |s: &str| {
             s.split_whitespace()
@@ -39,15 +61,23 @@ impl Question {
         };
         let p = norm(passage);
         let has = |s: &String| p.contains(&norm(s));
+        if let Some(hop) = self.hops.get(place) {
+            return hop.iter().all(has);
+        }
         (!self.expect.is_empty() && self.expect.iter().all(has)) || self.any.iter().any(has)
     }
 
-    /// Pořadí prvního správného výsledku (od 1).
+    /// Kolikátým výsledkem je odpověď úplná (od 1).
     fn rank(&self, r: &KbSearch) -> Option<usize> {
-        r.hits
-            .iter()
-            .position(|h| self.answered_by(&format!("{}\n{}", h.context, h.content)))
-            .map(|i| i + 1)
+        let mut last = 0;
+        for place in 0..self.places() {
+            let at = r
+                .hits
+                .iter()
+                .position(|h| self.answered_by(place, &format!("{}\n{}", h.context, h.content)))?;
+            last = last.max(at + 1);
+        }
+        Some(last)
     }
 }
 
@@ -62,9 +92,9 @@ fn load(path: &Path) -> anyhow::Result<Vec<Question>> {
     if let Some(q) = f
         .question
         .iter()
-        .find(|q| q.expect.is_empty() && q.any.is_empty())
+        .find(|q| q.expect.is_empty() && q.any.is_empty() && q.hops.is_empty())
     {
-        bail!("otázka bez `expect` i `any`: {}", q.text);
+        bail!("otázka bez `expect`, `any` i `hops`: {}", q.text);
     }
     Ok(f.question)
 }
@@ -88,11 +118,19 @@ struct Row {
     reranked: bool,
 }
 
-async fn run(kb: &KnowledgeBase, questions: &[Question], k: usize) -> anyhow::Result<Vec<Row>> {
+/// `queries` = dotazy ke každé otázce; prázdné = hledá se její text.
+async fn run(
+    kb: &KnowledgeBase,
+    questions: &[Question],
+    queries: &[Vec<String>],
+    k: usize,
+) -> anyhow::Result<Vec<Row>> {
     let mut out = vec![];
-    for q in questions {
+    for (i, q) in questions.iter().enumerate() {
+        let own = [q.text.clone()];
+        let asked = queries.get(i).map_or(&own[..], |v| v);
         let r = kb
-            .search(&q.text, &[], k)
+            .search_many(asked, &[], k)
             .await
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         out.push(Row {
@@ -100,6 +138,79 @@ async fn run(kb: &KnowledgeBase, questions: &[Question], k: usize) -> anyhow::Re
             ms: r.total_ms,
             reranked: r.rerank_ms > 0.0,
         });
+    }
+    Ok(out)
+}
+
+/// Nechá model zavolat nástroj `kb`, jak by to udělal agent. Odpovědi se ukládají, ať další
+/// měření běží se stejnými dotazy.
+async fn ask_model(
+    env: &GolemEnv,
+    settings: &KbSettings,
+    questions: &[Question],
+) -> anyhow::Result<Vec<Asked>> {
+    use golem_tools::Tool;
+    let tool = golem_app::kb::KbTool::new(settings.clone());
+    let spec = tool.spec();
+    let schema = json!({"type": "function", "function": {
+        "name": spec.name, "description": spec.description, "parameters": spec.input_schema,
+    }});
+    let system = "Jsi GOLEM, asistent uživatele. Na otázky k projektu odpovídáš podle dokumentů: \
+                  nejdřív v nich hledej nástrojem kb (op search).";
+    let file = env.data_dir().join("eval/kb/queries.jsonl");
+    let mut cache: HashMap<String, Asked> = std::fs::read_to_string(&file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<(String, Asked)>(l).ok())
+        .collect();
+    let llm = env.llm_client(&env.llm_url(None), &[])?;
+    let mut out = vec![];
+    for q in questions {
+        let key = blake3::hash(format!("{schema}\u{1}{system}\u{1}{}", q.text).as_bytes())
+            .to_hex()
+            .to_string();
+        if let Some(a) = cache.get(&key) {
+            out.push(a.clone());
+            continue;
+        }
+        let text = |role, text: &str| Message {
+            role,
+            content: vec![ContentPart::Text { text: text.into() }],
+            tool_calls: vec![],
+            tool_call_id: None,
+            reasoning: None,
+        };
+        let req = ChatRequest {
+            messages: vec![text(Role::System, system), text(Role::User, &q.text)],
+            tools: vec![schema.clone()],
+            profile: ProfileName("fast".into()),
+            slot: None,
+            json_schema: None,
+        };
+        let mut stream = llm.chat_stream(req).await.context("hlavní model neběží")?;
+        let mut asked = None;
+        while let Some(d) = stream.next().await {
+            match d? {
+                Delta::ToolCall(c) => {
+                    asked = serde_json::from_value::<Asked>(c.arguments).ok();
+                    break;
+                }
+                Delta::Done => break,
+                _ => {}
+            }
+        }
+        // model nehledal → platí text otázky
+        let a = asked.unwrap_or_else(|| Asked {
+            query: q.text.clone(),
+            also: vec![],
+        });
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&file)?;
+        writeln!(f, "{}", serde_json::to_string(&(&key, &a))?)?;
+        cache.insert(key, a.clone());
+        out.push(a);
     }
     Ok(out)
 }
@@ -140,6 +251,7 @@ pub async fn cmd(
     settings: &KbSettings,
     questions: Option<&PathBuf>,
     candidates: Option<usize>,
+    model: bool,
 ) -> anyhow::Result<bool> {
     let path = questions
         .cloned()
@@ -191,7 +303,7 @@ pub async fn cmd(
     pool.cfg.per_doc = usize::MAX;
     pool.cfg.token_budget = usize::MAX;
     let pool = pool.open_fresh().await.context("měřicí databáze")?;
-    let reachable = run(&pool, &questions, n)
+    let reachable = run(&pool, &questions, &[], n)
         .await?
         .iter()
         .filter(|r| r.rank.is_some())
@@ -200,20 +312,36 @@ pub async fn cmd(
         "Správný úsek je mezi prvními {n} kandidáty u {reachable} z {} otázek (strop rerankeru).\n",
         questions.len()
     );
-    let a = run(&plain, &questions, TOP).await?;
-    let b = run(&ranked, &questions, TOP).await?;
+    let a = run(&plain, &questions, &[], TOP).await?;
+    let b = run(&ranked, &questions, &[], TOP).await?;
+    let mut extra: Vec<(&str, Vec<Row>)> = vec![];
+    if model {
+        let asked = ask_model(env, &settings, &questions).await?;
+        let more = asked.iter().filter(|a| !a.also.is_empty()).count();
+        println!("Model přidal další dotazy u {more} z {} otázek.\n", asked.len());
+        let single: Vec<Vec<String>> = asked.iter().map(|a| vec![a.query.clone()]).collect();
+        let many: Vec<Vec<String>> = asked
+            .iter()
+            .map(|a| std::iter::once(&a.query).chain(&a.also).cloned().collect())
+            .collect();
+        extra.push(("jen první dotaz modelu", run(&ranked, &questions, &single, TOP).await?));
+        extra.push(("dotazy modelu", run(&ranked, &questions, &many, TOP).await?));
+        for (q, a) in questions.iter().zip(&asked) {
+            println!("  {} → {} | {}", q.text, a.query, a.also.join(" | "));
+        }
+    }
     let used = b.iter().filter(|r| r.reranked).count();
     println!("| řazení | otázek | 1. místo | do 3 | do {TOP} | MRR | ms medián | ms p95 |");
     println!("|---|---|---|---|---|---|---|---|");
     let mut kinds: Vec<&str> = questions.iter().map(|q| q.kind.as_str()).collect();
     kinds.sort_unstable();
     kinds.dedup();
-    let arms: &[(&str, &[Row])] = if used > 0 {
-        &[("RRF", &a), ("RRF + reranker", &b)]
-    } else {
-        &[("RRF", &a)]
-    };
-    for &(name, rows) in arms {
+    let mut arms: Vec<(&str, &[Row])> = vec![("RRF", &a)];
+    if used > 0 {
+        arms.push(("RRF + reranker", &b));
+    }
+    arms.extend(extra.iter().map(|(n, r)| (*n, r.as_slice())));
+    for (name, rows) in arms {
         println!("{}", summary(name, &rows.iter().collect::<Vec<_>>()));
         for kind in &kinds {
             let part: Vec<&Row> = rows
@@ -248,8 +376,9 @@ mod tests {
     #[test]
     fn questions_are_answerable_from_docs() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let questions = load(&root.join("eval/kb/questions.toml")).unwrap();
-        assert!(questions.len() >= 30);
+        let mut questions = load(&root.join("eval/kb/questions.toml")).unwrap();
+        questions.extend(load(&root.join("eval/kb/questions-test.toml")).unwrap());
+        assert!(questions.len() >= 70);
         let mut files = vec![];
         for s in SOURCES {
             markdown_files(&root.join(s), &mut files).unwrap();
@@ -259,12 +388,14 @@ mod tests {
             .map(|f| std::fs::read_to_string(f).unwrap())
             .collect();
         for q in &questions {
-            let found = texts.iter().any(|t| {
-                t.replace("\r\n", "\n")
-                    .split("\n\n")
-                    .any(|p| q.answered_by(p))
-            });
-            assert!(found, "odpověď v dokumentech není: {}", q.text);
+            for place in 0..q.places() {
+                let found = texts.iter().any(|t| {
+                    t.replace("\r\n", "\n")
+                        .split("\n\n")
+                        .any(|p| q.answered_by(place, p))
+                });
+                assert!(found, "odpověď v dokumentech není: {} ({place})", q.text);
+            }
         }
     }
 }

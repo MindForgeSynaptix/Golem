@@ -123,3 +123,11 @@ označit „nahrazeno“.
 - **Důsledky:** worker není MCP server, ale proces nad složkou jobu (`job.json`, data, `events.jsonl`). Složka je
   soběstačná, takže stejný job půjde spustit i na jiném stroji. Stahování cizího kódu z Hugging Face (hub kernels)
   je vypnuté.
+
+## ADR-020 Instalátor v NSIS, modely se stahují při instalaci (23. 12. 2026)
+- **Kontext:** uživatel si má při instalaci vybrat složku a modely. Instalátor z Tauri (také NSIS) takovou nabídku
+  nemá a modely mají desítky GB, do instalátoru se nevejdou.
+- **Rozhodnutí:** vlastní předpis `installer/golem.nsi`, instalace pro jednoho uživatele bez práv správce, vše v jedné
+  složce. Stahuje `golem models install`, stejný kód jako Nastavení v aplikaci; průběh předává v souboru INI.
+- **Důsledky:** nabídka modelů je jen v `config/downloads.toml`. Instalátor není podepsaný (certifikát se platí),
+  SmartScreen proto varuje. Trenažér se neinstaluje, potřebuje Python a uv.

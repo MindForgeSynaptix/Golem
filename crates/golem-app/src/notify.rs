@@ -65,6 +65,8 @@ pub struct NotifyConfig {
     pub toast: bool,
     pub sound: bool,
     pub telegram: bool,
+    /// Nadpisy systémových oznámení anglicky (`[app] language`).
+    pub english: bool,
     /// Konec běhu agenta hlásit až od takové délky (s).
     pub min_run_s: f64,
     /// Druhy, které se posílají (prázdné = všechny).
@@ -73,7 +75,7 @@ pub struct NotifyConfig {
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        Self { enabled: true, toast: true, sound: true, telegram: false, min_run_s: 30.0, kinds: Vec::new() }
+        Self { enabled: true, toast: true, sound: true, telegram: false, english: false, min_run_s: 30.0, kinds: Vec::new() }
     }
 }
 
@@ -86,6 +88,7 @@ impl NotifyConfig {
             toast: get("toast").and_then(|v| v.as_bool()).unwrap_or(d.toast),
             sound: get("sound").and_then(|v| v.as_bool()).unwrap_or(d.sound),
             telegram: get("telegram").and_then(|v| v.as_bool()).unwrap_or(d.telegram),
+            english: env.language() == "en",
             min_run_s: get("min_run_s")
                 .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
                 .unwrap_or(d.min_run_s),
@@ -202,10 +205,37 @@ impl Notifier {
                         t.push(n);
                     }
                 }
-                None => toast(&n.title, &n.body, self.cfg.sound),
+                None => {
+                    let title = if self.cfg.english { english(&n.title) } else { &n.title };
+                    toast(title, &n.body, self.cfg.sound);
+                }
             }
         }
         true
+    }
+}
+
+/// Nadpis pro systémové oznámení; okno si texty překládá samo.
+fn english(title: &str) -> &str {
+    match title {
+        "Čeká na schválení" => "Waiting for approval",
+        "Plán je připravený ke schválení" => "The plan is ready for approval",
+        "Agent dokončil úlohu" => "The agent finished the task",
+        "Agent skončil předčasně" => "The agent stopped early",
+        "Model spadl – restartuji" => "The model crashed, restarting",
+        "Model se nepodařilo spustit" => "The model could not be started",
+        "Záloha selhala" => "Backup failed",
+        "Jsou k dispozici aktualizace" => "Updates are available",
+        "Golem navrhuje zlepšení" => "Golem suggests an improvement",
+        "Zkoušená změna se osvědčila a platí" => "The change on trial worked and is now in use",
+        "Zkoušená změna se neosvědčila" => "The change on trial didn't work out",
+        "Trénovací data jsou připravená" => "Training data is ready",
+        "Příprava dat se nepovedla" => "Preparing data failed",
+        "Model je natrénovaný" => "The model is trained",
+        "Trénink se nepovedl" => "Training failed",
+        "Model je změřený" => "The model has been measured",
+        "Měření se nepovedlo" => "Measuring failed",
+        other => other,
     }
 }
 

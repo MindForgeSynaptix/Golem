@@ -7,6 +7,7 @@ import { openMemory, useMemory } from "../memory";
 import { useGolem } from "../store";
 import { Icon } from "./Icon";
 import { Lightbox } from "./Lightbox";
+import { tr } from "../i18n";
 
 /** Rozdělí Markdown na bloky u prázdných řádků mimo bloky kódu. */
 export function splitBlocks(text: string): string[] {
@@ -54,10 +55,10 @@ const storedImage = (src: unknown) => (typeof src === "string" && /^b3:[0-9a-f]{
 function MediaImage({ file, alt }: { file: string; alt: string }) {
   const [open, setOpen] = useState(false);
   const [gone, setGone] = useState(false);
-  if (gone) return <span className="text-rock-400">Obrázek už v knihovně není: {alt}</span>;
+  if (gone) return <span className="text-rock-400">{tr("Obrázek už v knihovně není:")} {alt}</span>;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="Zvětšit" className="block">
+      <button type="button" onClick={() => setOpen(true)} title={tr("Zvětšit")} className="block">
         <img src={mediaUrl(file)} alt={alt} onError={() => setGone(true)} />
       </button>
       {open && <Lightbox item={{ file, prompt: alt }} onClose={() => setOpen(false)} />}
@@ -78,8 +79,8 @@ function Code({ text, children }: { text: string; children: React.ReactNode }) {
             setTimeout(() => setDone(false), 1500);
           })
         }
-        aria-label={done ? "Zkopírováno" : "Kopírovat kód"}
-        title={done ? "Zkopírováno" : "Kopírovat"}
+        aria-label={done ? tr("Zkopírováno") : tr("Kopírovat kód")}
+        title={done ? tr("Zkopírováno") : tr("Kopírovat")}
         className="absolute top-1.5 right-1.5 rounded-md bg-rock-800 p-1.5 text-chalk-dim opacity-0 group-hover/code:opacity-100 hover:text-chalk focus-visible:opacity-100"
       >
         <Icon name={done ? "check" : "copy"} size={15} />
@@ -100,13 +101,13 @@ function Cite({ id, children }: { id: string; children: ReactNode }) {
   }, [id, open]);
   if (known === false) {
     return (
-      <span className="cite-missing" title="Taková vzpomínka v paměti není. Golem si ji vymyslel, nebo už byla smazaná.">
-        neověřená vzpomínka
+      <span className="cite-missing" title={tr("Taková vzpomínka v paměti není. Golem si ji vymyslel, nebo už byla smazaná.")}>
+        {tr("neověřená vzpomínka")}
       </span>
     );
   }
   return (
-    <button type="button" className="cite" onClick={() => openMemory(id)} title="Otevřít vzpomínku v panelu Paměť">
+    <button type="button" className="cite" onClick={() => openMemory(id)} title={tr("Otevřít vzpomínku v panelu Paměť")}>
       {children}
     </button>
   );
@@ -121,7 +122,7 @@ const components: Components = {
     if (file?.endsWith(".mp4")) return <video controls preload="metadata" src={mediaUrl(file)} className="max-h-[420px] max-w-full rounded-xl" />;
     if (file) return <audio controls src={mediaUrl(file)} className="w-full max-w-[520px]" />;
     // cizí obrázky se nenačítají (adresa by mohla vynést obsah chatu)
-    return <span className="text-rock-400">[obrázek: {alt || String(src ?? "")}]</span>;
+    return <span className="text-rock-400">{tr("[obrázek:")} {alt || String(src ?? "")}]</span>;
   },
   pre({ children, node }) {
     return <Code text={plain(node)}>{children}</Code>;

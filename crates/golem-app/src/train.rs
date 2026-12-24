@@ -655,7 +655,7 @@ fn tools(env: &GolemEnv) -> anyhow::Result<Value> {
     );
     if !convert.join("convert_hf_to_gguf.py").is_file() {
         bail!(
-            "chybí převod do GGUF v {}; stáhne ho python scripts/fetch_models.py trainer",
+            "chybí převod do GGUF v {}; stáhne ho `golem models install trainer`",
             convert.display()
         );
     }

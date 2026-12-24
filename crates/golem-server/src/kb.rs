@@ -44,7 +44,7 @@ fn err(e: golem_memory::anyhow_like::Error) -> anyhow::Error {
 impl Hub {
     async fn kb(&self) -> anyhow::Result<(KbSettings, Arc<KnowledgeBase>)> {
         let settings = KbSettings::from_env(self.env())
-            .context("dokumenty jsou vypnuté ([kb] enabled v config/golem.toml)")?;
+            .context("dokumenty jsou vypnuté (Nastavení, Hledání v dokumentech)")?;
         let kb = settings
             .open()
             .await
@@ -101,7 +101,7 @@ impl Hub {
         }
         let web = self.env().web_config();
         if web.is_none() && targets.iter().any(|t| is_web(t)) {
-            bail!("web je vypnutý ([web] enabled v config/golem.toml)");
+            bail!("web je vypnutý (Nastavení, Hledání a čtení na webu)");
         }
         {
             let mut i = IMPORT.lock().unwrap();

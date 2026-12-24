@@ -3,6 +3,7 @@ import { notify, useGolem } from "../store";
 import { levels, useVoice, voiceLevel } from "../voice";
 import { Icon } from "./Icon";
 import { Menu } from "./Menu";
+import { td, tr } from "../i18n";
 
 /** Vlna hlasu: světlá, když mluví uživatel, modrá, když mluví Golem. */
 function Wave() {
@@ -60,8 +61,8 @@ export function VoiceStrip() {
   if (error)
     return (
       <div role="alert" className="unfold flex items-center gap-2 border-b border-rock-700 px-4 py-2 text-[13.5px] text-cinnabar">
-        <span className="flex-1">{error}</span>
-        <button type="button" onClick={() => useVoice.setState({ error: null })} aria-label="Zavřít" className="rounded p-0.5 text-rock-400 hover:text-chalk">
+        <span className="flex-1">{td(error)}</span>
+        <button type="button" onClick={() => useVoice.setState({ error: null })} aria-label={tr("Zavřít")} className="rounded p-0.5 text-rock-400 hover:text-chalk">
           <Icon name="close" size={15} />
         </button>
       </div>
@@ -69,22 +70,22 @@ export function VoiceStrip() {
   if (mode === "off" && !speaking) return null;
   const said = speaking ? saying : partial;
   const state = opening
-    ? "Zapínám mikrofon"
+    ? tr("Zapínám mikrofon")
     : speaking
-      ? "Golem mluví"
+      ? tr("Golem mluví")
       : muted
-        ? "Mikrofon je ztlumený"
+        ? tr("Mikrofon je ztlumený")
         : hearing
-          ? "Poslouchám"
+          ? tr("Poslouchám")
           : asks
-            ? "Řekni povoluji, nebo zamítám"
+            ? tr("Řekni povoluji, nebo zamítám")
             : working
-              ? "Golem pracuje"
+              ? tr("Golem pracuje")
               : mode === "dictate"
-                ? "Diktuj, text se píše do zprávy"
+                ? tr("Diktuj, text se píše do zprávy")
                 : wakeOnly
-                  ? "Čekám na oslovení „Goleme“"
-                  : "Mluv, poslouchám";
+                  ? tr("Čekám na oslovení „Goleme“")
+                  : tr("Mluv, poslouchám");
   const voices = info?.voices ?? [];
   const btn = "rounded-lg p-1.5 text-rock-400 hover:bg-rock-700 hover:text-chalk";
   return (
@@ -95,25 +96,25 @@ export function VoiceStrip() {
         </span>
         <Wave />
         {speaking && (
-          <button type="button" onClick={hush} title="Umlčet" aria-label="Umlčet Golema" className={btn}>
+          <button type="button" onClick={hush} title={tr("Umlčet")} aria-label={tr("Umlčet Golema")} className={btn}>
             <Icon name="stop" size={18} />
           </button>
         )}
         {mode === "talk" && (
           <>
-            <button type="button" onClick={() => setMuted(!muted)} aria-pressed={muted} title={muted ? "Zapnout mikrofon" : "Ztlumit mikrofon"} aria-label={muted ? "Zapnout mikrofon" : "Ztlumit mikrofon"} className={btn}>
+            <button type="button" onClick={() => setMuted(!muted)} aria-pressed={muted} title={muted ? tr("Zapnout mikrofon") : tr("Ztlumit mikrofon")} aria-label={muted ? tr("Zapnout mikrofon") : tr("Ztlumit mikrofon")} className={btn}>
               <Icon name={muted ? "micOff" : "mic"} size={18} className={muted ? "text-cinnabar" : ""} />
             </button>
             <Menu
               place="above"
-              title="Nastavení hlasu"
-              label="Nastavení hlasu"
+              title={tr("Nastavení hlasu")}
+              label={tr("Nastavení hlasu")}
               className={btn}
               items={[
-                { id: "always", label: "Reagovat na všechno", selected: !wakeOnly, onSelect: () => setWakeOnly(false) },
-                { id: "wake", label: "Jen po oslovení „Goleme“", hint: "Po odpovědi jde chvíli navázat i bez něj", selected: wakeOnly, onSelect: () => setWakeOnly(true) },
-                { id: "phones", label: "Mám sluchátka", hint: "Golem tě uslyší, i když zrovna mluví", selected: headphones, onSelect: () => setHeadphones(!headphones) },
-                ...voices.map((v) => ({ id: v.id, label: `Hlas ${v.id}`, hint: v.about, selected: v.id === (voice ?? info?.default_voice), onSelect: () => setVoice(v.id) })),
+                { id: "always", label: tr("Reagovat na všechno"), selected: !wakeOnly, onSelect: () => setWakeOnly(false) },
+                { id: "wake", label: tr("Jen po oslovení „Goleme“"), hint: tr("Po odpovědi jde chvíli navázat i bez něj"), selected: wakeOnly, onSelect: () => setWakeOnly(true) },
+                { id: "phones", label: tr("Mám sluchátka"), hint: tr("Golem tě uslyší, i když zrovna mluví"), selected: headphones, onSelect: () => setHeadphones(!headphones) },
+                ...voices.map((v) => ({ id: v.id, label: tr("Hlas {0}", v.id), hint: td(v.about), selected: v.id === (voice ?? info?.default_voice), onSelect: () => setVoice(v.id) })),
               ]}
             >
               <Icon name="more" size={18} />
@@ -126,7 +127,7 @@ export function VoiceStrip() {
             onClick={mode === "dictate" ? finish : stop}
             className="ml-1 rounded-lg bg-rock-700 px-2.5 py-1 text-[13px] hover:bg-rock-600"
           >
-            {mode === "dictate" ? "Hotovo" : "Ukončit"}
+            {mode === "dictate" ? tr("Hotovo") : tr("Ukončit")}
           </button>
         )}
       </div>
@@ -146,8 +147,8 @@ export function VoiceButtons({ disabled }: { disabled: boolean }) {
         disabled={disabled}
         aria-pressed={mode === "dictate"}
         onClick={() => (mode === "dictate" ? finish() : void start("dictate"))}
-        title="Diktovat do zprávy"
-        aria-label="Diktovat do zprávy"
+        title={tr("Diktovat do zprávy")}
+        aria-label={tr("Diktovat do zprávy")}
         className={btn}
       >
         <Icon name="mic" size={19} />
@@ -157,8 +158,8 @@ export function VoiceButtons({ disabled }: { disabled: boolean }) {
         disabled={disabled}
         aria-pressed={mode === "talk"}
         onClick={() => (mode === "talk" ? stop() : void start("talk"))}
-        title={`Mluvit s Golemem${info.push_to_talk ? ` (podržet ${info.push_to_talk})` : ""}`}
-        aria-label="Mluvit s Golemem"
+        title={tr("Mluvit s Golemem{0}", info.push_to_talk ? tr(" (podržet {0})", info.push_to_talk) : "")}
+        aria-label={tr("Mluvit s Golemem")}
         className={btn}
       >
         <Icon name="wave" size={19} />
@@ -174,7 +175,7 @@ async function checkHotkey() {
   hotkeyChecked = true;
   const { invoke } = await import("@tauri-apps/api/core");
   const busy = await invoke<string | null>("busy_hotkey");
-  if (busy) notify("warn", `Zkratku ${busy} už používá jiný program`, "Mluvit můžeš tlačítkem mikrofonu. Jinou zkratku nastavíš v config/golem.toml, [voice] push_to_talk.");
+  if (busy) notify("warn", tr("Zkratku {0} už používá jiný program", busy), tr("Mluvit můžeš tlačítkem mikrofonu. Jinou zkratku zvolíš v Nastavení, Klávesa pro mluvení."));
 }
 
 /** Zkratka „podržet a mluvit“; v aplikaci ji hlásí systém i mimo okno. */
@@ -220,7 +221,7 @@ export function ReadAloud({ text }: { text: string }) {
   const on = useVoice((s) => s.info?.state === "on");
   if (!on) return null;
   return (
-    <button type="button" onClick={() => useVoice.getState().read(text)} title="Přečíst nahlas" aria-label="Přečíst nahlas" className="rounded p-1 text-rock-400 hover:bg-rock-800 hover:text-chalk">
+    <button type="button" onClick={() => useVoice.getState().read(text)} title={tr("Přečíst nahlas")} aria-label={tr("Přečíst nahlas")} className="rounded p-1 text-rock-400 hover:bg-rock-800 hover:text-chalk">
       <Icon name="speaker" size={16} />
     </button>
   );

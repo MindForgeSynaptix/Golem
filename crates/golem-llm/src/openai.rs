@@ -46,7 +46,7 @@ fn role_str(role: Role) -> &'static str {
     }
 }
 
-fn part_to_text(part: &ContentPart) -> Option<String> {
+pub(crate) fn part_to_text(part: &ContentPart) -> Option<String> {
     match part {
         ContentPart::Text { text } => Some(text.clone()),
         ContentPart::BlobRef { blob, preview } => Some(format!("[{blob}] {preview}")),
@@ -88,7 +88,7 @@ fn content_value(content: &[ContentPart]) -> Result<Value, LlmError> {
 }
 
 /// Obrázky `b3:…` z úložiště blobů → data URL. Smazaný blob nahradí poznámka, historie jde dál.
-fn inline_images(messages: &mut [Message], root: &std::path::Path) {
+pub(crate) fn inline_images(messages: &mut [Message], root: &std::path::Path) {
     use base64::Engine;
     for part in messages.iter_mut().flat_map(|m| m.content.iter_mut()) {
         let ContentPart::Image { blob, mime } = part else {

@@ -78,6 +78,13 @@ fn secs(cfg: &Value, key: &str, default: u64) -> Duration {
     )
 }
 
+/// `missing` = proč hlavní model nejde spustit (nejsou stažené soubory).
+fn missing_json(reason: &str) -> serde_json::Value {
+    let mut s = status_json(&ProcState::Stopped, true);
+    s["llm"] = serde_json::json!({"state": "missing", "reason": reason});
+    s
+}
+
 fn status_json(llm: &ProcState, llm_enabled: bool) -> serde_json::Value {
     serde_json::json!({
         "daemon": {"version": env!("CARGO_PKG_VERSION"), "pid": std::process::id()},
@@ -124,12 +131,15 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Proměnná, podle které nový démon pozná, že má počkat na konec předchozího.
+const RESTARTED: &str = "GOLEM_RESTARTED";
+
 async fn run() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter("info").init();
     let args = Args::parse();
     let root = golem_root()?;
     let cfg_path = root.join("config/golem.toml");
-    let cfg: Value = toml::from_str(&std::fs::read_to_string(&cfg_path)?)?;
+    let (_, cfg) = golem_app::setup::read_config(&root, &cfg_path)?;
 
     // příkaz llama-serveru
     let backend = cfg
@@ -155,6 +165,15 @@ async fn run() -> anyhow::Result<()> {
                 .unwrap_or(true),
         ..Default::default()
     };
+    let preset = cfg.get("llm").and_then(|l| l.get("main")).and_then(|m| m.get("model")).and_then(Value::as_str);
+    let dir = cfg.get("paths").and_then(|p| p.get("llamacpp_dir")).and_then(Value::as_str);
+    let missing: Vec<&str> = [preset, dir].into_iter().flatten().filter(|p| !root.join(p).exists()).collect();
+    // bez staženého modelu Golem naběhne také: jde ho stáhnout v Nastavení nebo použít cloudový
+    let missing = (llm_enabled && !args.dry_run && !missing.is_empty()).then(|| missing.join(", "));
+    if let Some(m) = &missing {
+        tracing::warn!("lokální model není stažený, chybí {m}");
+    }
+    let llm_enabled = llm_enabled && missing.is_none();
     let command = if llm_enabled || args.dry_run {
         let program_help = llama::build(&cfg, &root, &overrides, None)
             .map_err(anyhow::Error::msg)?
@@ -169,7 +188,7 @@ async fn run() -> anyhow::Result<()> {
         let c = llama::build(&cfg, &root, &overrides, Some(&help)).map_err(anyhow::Error::msg)?;
         if !c.program.exists() {
             anyhow::bail!(
-                "llama-server nenalezen: {} (stáhni: python scripts/fetch_models.py main, nebo uprav [paths] llamacpp_dir)",
+                "llama-server nenalezen: {} (stáhneš ho v Nastavení, Lokální modely, nebo `golem models install llama`)",
                 c.program.display()
             );
         }
@@ -253,11 +272,49 @@ async fn run() -> anyhow::Result<()> {
         });
     }
 
+    // port hned na začátku: druhý démon by jinak vedle prvního spustil druhý hlavní model
+    let server = cfg.get("server");
+    let addr = format!(
+        "{}:{}",
+        server
+            .and_then(|s| s.get("host"))
+            .and_then(Value::as_str)
+            .unwrap_or("127.0.0.1"),
+        server
+            .and_then(|s| s.get("port"))
+            .and_then(Value::as_integer)
+            .unwrap_or(7700)
+    );
+    // po restartu z UI ještě chvíli dobíhá předchozí démon
+    let deadline = std::time::Instant::now() + Duration::from_secs(if std::env::var_os(RESTARTED).is_some() { 60 } else { 0 });
+    let listener = loop {
+        match tokio::net::TcpListener::bind(&addr).await {
+            Err(_) if std::time::Instant::now() < deadline => tokio::time::sleep(Duration::from_millis(200)).await,
+            r => break r,
+        }
+    };
+    let listener = listener
+        .map_err(|e| anyhow::anyhow!("{addr} nejde otevřít, nejspíš už GOLEM démon běží ({e})"))?;
+
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-    let (status_tx, status_rx) = watch::channel(status_json(&ProcState::Stopped, llm_enabled));
+    let (status_tx, status_rx) = watch::channel(match &missing {
+        Some(m) => missing_json(m),
+        None => status_json(&ProcState::Stopped, llm_enabled),
+    });
 
     // embedding server NCM ([llm.embed], docs/06): vlastní supervisor, bez notifikací. Startuje
     // před hlavním modelem – ten si přes `--fit` bere volnou VRAM a musí už vidět, co je obsazené.
+    //
+    // Půjčená GPU z minulého běhu: úloha (trénink, `golem gpu run`) může běžet dál, modely odložené
+    // kvůli ní proto počkají, až ji vrátí.
+    let lease_file = data_dir.join("gpu-lease.json");
+    let held = golem_app::gpu::SavedLease::load(&lease_file);
+    let hold = |control: &supervisor::ProcControl, name: &str| {
+        if let Some(l) = held.as_ref().filter(|l| l.evicted.iter().any(|n| n == name)) {
+            tracing::info!("{name} zatím nestartuje: {}", l.reason());
+            control.pause(&l.reason());
+        }
+    };
     let start_aux = |section: &str, vram_mib: u32, without: &str| {
         if args.no_llm {
             return None;
@@ -280,6 +337,7 @@ async fn run() -> anyhow::Result<()> {
                 };
                 let event_store: Arc<dyn EventStore> = store.clone();
                 let (sup, state) = Supervisor::new(spec, policy, Some(event_store));
+                hold(&sup.control(), &format!("llama-{section}"));
                 let resident: Arc<dyn golem_app::gpu::Resident> = Arc::new(gpu::ProcResident::new(
                     &format!("llama-{section}"),
                     vram_mib,
@@ -355,6 +413,7 @@ async fn run() -> anyhow::Result<()> {
                 .is_none_or(|a| a.iter().any(|s| s.as_str() == Some("kv_save_sleep"))),
             idle_wait: gpu_wait,
         };
+        hold(&sup.control(), "llama-main");
         let main_mib = golem_app::gpu::LeaseKind::LlmMain.vram_mib();
         residents.push(Arc::new(gpu::ProcResident::new(
             "llama-main", main_mib, format!("http://{}:{}", c.host, c.port), sup.control(), Some(kv), start_timeout,
@@ -406,18 +465,6 @@ async fn run() -> anyhow::Result<()> {
         None
     };
 
-    let server = cfg.get("server");
-    let addr = format!(
-        "{}:{}",
-        server
-            .and_then(|s| s.get("host"))
-            .and_then(Value::as_str)
-            .unwrap_or("127.0.0.1"),
-        server
-            .and_then(|s| s.get("port"))
-            .and_then(Value::as_integer)
-            .unwrap_or(7700)
-    );
     // plánovač úloh (`golem cron`); výsledky běhů jdou i konektorům (Telegram)
     let (task_tx, _) = tokio::sync::broadcast::channel::<serde_json::Value>(16);
     let sched = cfg.get("scheduler");
@@ -489,13 +536,14 @@ async fn run() -> anyhow::Result<()> {
             }
         });
         h.set_status(status_rx.clone());
-        h.set_gpu(golem_app::gpu::GpuArbiter::new(
+        h.set_gpu(golem_app::gpu::GpuArbiter::persistent(
             residents,
             Arc::new(golem_app::gpu::NvidiaSmi),
             gpu_cfg("reserve_mib").and_then(Value::as_integer).unwrap_or(512).max(0) as u32,
             Some(Arc::new(move |kind: &str, payload| {
                 let _ = gpu_tx.send(Event::draft(kind, payload));
             })),
+            lease_file.clone(),
         ));
     }
 
@@ -689,13 +737,22 @@ async fn run() -> anyhow::Result<()> {
     let evolve_task = hub
         .as_ref()
         .map(|(h, _)| tokio::spawn(h.clone().evolve_nightly(shutdown_rx.clone())));
+    let quit = hub.as_ref().map(|(h, _)| h.clone());
+    let restart = quit.clone();
     let srv = tokio::spawn({
-        let addr = addr.clone();
         let rx = shutdown_rx.clone();
-        async move { golem_server::serve_with_status(&addr, status_rx, hub, rx).await }
+        async move { golem_server::serve_with_status(listener, status_rx, hub, rx).await }
     });
 
-    let why = shutdown_signal().await;
+    let why = tokio::select! {
+        w = shutdown_signal() => w,
+        _ = async {
+            match &quit {
+                Some(h) => h.shutdown_requested().await,
+                None => std::future::pending().await,
+            }
+        } => "golem stop",
+    };
     tracing::info!("ukončuji ({why})…");
     let _ = shutdown_tx.send(true);
     if let Some(t) = evolve_task {
@@ -733,5 +790,12 @@ async fn run() -> anyhow::Result<()> {
             serde_json::json!({"process": "golem-daemon", "pid": std::process::id()}),
         ))
         .await?;
+    if restart.is_some_and(|h| h.restart_requested()) {
+        std::process::Command::new(std::env::current_exe()?)
+            .args(std::env::args_os().skip(1))
+            .env(RESTARTED, "1")
+            .spawn()?;
+        tracing::info!("spouštím se znovu");
+    }
     Ok(())
 }

@@ -400,7 +400,8 @@ impl KbTool {
                     "type": "object",
                     "properties": {
                         "op": {"enum": ["search", "read", "list"]},
-                        "query": {"type": "string", "description": "search: co hledat (otázka nebo klíčová slova)"},
+                        "query": {"type": "string", "description": "search: celá otázka větou, jak ji položil uživatel; nezkracuj ji na hesla. Ptá-li se na víc věcí, jen ta první"},
+                        "also": {"type": "array", "items": {"type": "string"}, "maxItems": 3, "description": "search: ptá-li se uživatel na víc věcí, každá další zvlášť celou větou. U jedné otázky vynech"},
                         "k": {"type": "integer", "description": "search: počet úseků (výchozí 5, max 12)"},
                         "id": {"type": "string", "description": "read: id úseku (kb:xxxxxx)"},
                         "around": {"type": "integer", "description": "read: kolik sousedních úseků na každou stranu (výchozí 1, max 3)"}
@@ -424,6 +425,8 @@ struct KbArgs {
     op: String,
     #[serde(default)]
     query: Option<String>,
+    #[serde(default)]
+    also: Vec<String>,
     #[serde(default)]
     k: Option<usize>,
     #[serde(default)]
@@ -455,8 +458,9 @@ impl Tool for KbTool {
                 if q.trim().is_empty() {
                     return Err(ToolError::InvalidArgs("search potřebuje query".into()));
                 }
+                let queries: Vec<String> = std::iter::once(q).chain(a.also).collect();
                 let r = kb
-                    .search(&q, &scopes, a.k.unwrap_or(0).min(12))
+                    .search_many(&queries, &scopes, a.k.unwrap_or(0).min(12))
                     .await
                     .map_err(failed)?;
                 if r.hits.is_empty() {

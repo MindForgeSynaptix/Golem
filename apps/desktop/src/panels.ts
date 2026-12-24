@@ -1,6 +1,7 @@
 // Dotazy panelů na démona (`panel` na /ws) a jejich typy.
 import { useEffect, useRef, useState } from "react";
 import { useGolem, wsSend } from "./store";
+import { td, tr } from "./i18n";
 
 type Waiting = { ok: (v: unknown) => void; fail: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 const waiting = new Map<number, Waiting>();
@@ -12,7 +13,7 @@ export function panel<T>(request: { op: string; [k: string]: unknown }): Promise
     const req = ++seq;
     const timer = setTimeout(() => {
       waiting.delete(req);
-      reject(new Error("démon neodpověděl"));
+      reject(new Error(tr("démon neodpověděl")));
     }, 20000);
     waiting.set(req, { ok: resolve as (v: unknown) => void, fail: reject, timer });
     wsSend({ type: "panel", req, request });
@@ -24,7 +25,7 @@ export function settlePanel(req: number, result: { error?: string }) {
   if (!w) return;
   waiting.delete(req);
   clearTimeout(w.timer);
-  if (result && typeof result.error === "string") w.fail(new Error(result.error));
+  if (result && typeof result.error === "string") w.fail(new Error(td(result.error)));
   else w.ok(result);
 }
 
@@ -78,6 +79,22 @@ export interface Processes {
     evicted: string[];
     restoring: boolean;
   } | null;
+}
+export interface FileChange {
+  path: string;
+  state: "added" | "modified" | "deleted";
+  note?: string;
+  added?: number;
+  removed?: number;
+  lines?: [string, string][];
+  cut?: boolean;
+}
+export interface SubagentInfo {
+  session: string;
+  agent: string;
+  started: string;
+  finished: string | null;
+  stop: string | null;
 }
 export interface ContextInfo {
   busy?: boolean;
@@ -241,4 +258,57 @@ export interface MediaItem {
   seed: number;
   elapsed_s: number;
   created_at: string;
+}
+export interface SettingField {
+  path: string;
+  kind: "bool" | "int" | "float" | "text" | "list";
+  value: boolean | number | string | (string | number)[];
+  default: boolean | number | string | (string | number)[];
+  help: string;
+}
+export interface SettingsState {
+  fields: SettingField[];
+  restart: boolean;
+}
+export interface CloudModel {
+  id: string;
+  name: string;
+  provider: string;
+  context: number;
+  input_usd: number | null;
+  output_usd: number | null;
+}
+interface Spending {
+  today: number;
+  month: number;
+  limit: number | null;
+}
+export interface CloudState {
+  providers: { id: string; name: string; connected: boolean; models: number }[];
+  models: CloudModel[];
+  chat: Spending;
+  advisor: Spending;
+}
+export interface ModelItem {
+  id: string;
+  name: string;
+  about: string;
+  model: boolean;
+  ram_gb: number;
+  required: boolean;
+  recommended: boolean;
+  bytes: number;
+  missing_bytes: number;
+  installed: boolean;
+  licenses: string[];
+}
+export interface ModelsState {
+  items: ModelItem[];
+  ram_gb: number | null;
+  recommended: string | null;
+  selected: string | null;
+  running: string | null;
+  disk_free: number | null;
+  download: { state: "running" | "done" | "error" | "canceled"; item: string; file: string; step: string; done: number; total: number; bytes_per_s: number; error: string | null } | null;
+  cloud: CloudModel[];
 }

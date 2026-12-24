@@ -51,6 +51,9 @@ pub enum KbAction {
         /// Kolik kandidátů reranker přečte (výchozí podle [kb] rerank_candidates)
         #[arg(long)]
         candidates: Option<usize>,
+        /// Nechá hlavní model napsat dotazy, jako když nástroj `kb` volá agent, a změří i je
+        #[arg(long)]
+        model: bool,
     },
 }
 
@@ -82,11 +85,12 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
     if let Some(KbAction::Bench {
         questions,
         candidates,
+        model,
     }) = action
     {
         let settings = KbSettings::from_env(&env)
             .ok_or_else(|| anyhow::anyhow!("knowledge base je vypnutá ([kb] enabled = false)"))?;
-        return crate::kbbench::cmd(&env, &settings, questions.as_ref(), *candidates).await;
+        return crate::kbbench::cmd(&env, &settings, questions.as_ref(), *candidates, *model).await;
     }
     let (settings, kb) = open(&env).await?;
     match action.unwrap_or(&KbAction::Stats) {

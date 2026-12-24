@@ -15,7 +15,7 @@ if (demo > 0) {
     useGolem.setState({
       link: "open",
       project: "C:/demo",
-      session: { id: "demo", project: "C:/demo", persona: null, title: `Výkonový test – ${demo} zpráv`, parent_id: null, mode: "ask", running: false, context_tokens: 0, ctx_size: 65536, messages: [] },
+      session: { id: "demo", project: "C:/demo", persona: null, title: `Výkonový test – ${demo} zpráv`, parent_id: null, mode: "ask", running: false, context_tokens: 0, ctx_size: 65536, model: null, messages: [] },
       items: demoItems(demo),
     });
     (window as unknown as { golemPerf: () => unknown }).golemPerf = () => {

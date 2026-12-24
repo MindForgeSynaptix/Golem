@@ -1,4 +1,5 @@
 import { useGolem, type Toast } from "../store";
+import { tr } from "../i18n";
 
 const accent: Record<Toast["level"], string> = {
   info: "border-l-glow",
@@ -21,7 +22,7 @@ export function Toasts() {
             <button
               onClick={() => openToast(t)}
               className={`min-w-0 flex-1 text-left ${t.session_id ? "cursor-pointer" : "cursor-default"}`}
-              title={t.session_id ? "Otevřít relaci" : undefined}
+              title={t.session_id ? tr("Otevřít relaci") : undefined}
             >
               <p className="text-[14px] font-medium text-chalk">{t.title}</p>
               {t.body && <p className="mt-0.5 line-clamp-3 text-[13px] text-chalk-dim">{t.body}</p>}
@@ -40,7 +41,7 @@ export function Toasts() {
             <button
               onClick={() => dismissToast(t.id)}
               className="-mr-1 rounded px-1.5 text-[16px] leading-none text-rock-400 hover:bg-rock-800 hover:text-chalk"
-              aria-label="Zavřít upozornění"
+              aria-label={tr("Zavřít upozornění")}
             >
               ×
             </button>

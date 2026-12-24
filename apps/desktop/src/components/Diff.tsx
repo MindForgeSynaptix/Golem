@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 /** Co se v souboru mění: u úpravy staré a nové řádky, u zápisu celý nový obsah. */
 export function Diff({ args }: { args: Record<string, unknown> }) {
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -16,16 +17,19 @@ export function Diff({ args }: { args: Record<string, unknown> }) {
     ...b.slice(head, b.length - tail).map((l): [string, string] => ["+", l]),
     ...b.slice(b.length - tail).map((l): [string, string] => [" ", l]),
   ];
-  const shown = rows.slice(0, 400);
+  return <DiffLines rows={rows.slice(0, 400)} more={rows.length - 400} />;
+}
+
+export function DiffLines({ rows, more = 0 }: { rows: [string, string][]; more?: number }) {
   return (
     <pre className="min-w-max py-2 leading-[1.5]">
-      {shown.map(([k, l], i) => (
+      {rows.map(([k, l], i) => (
         <div key={i} className={`px-3 ${k === "+" ? "bg-moss/15 text-chalk" : k === "-" ? "bg-cinnabar/15 text-chalk-dim" : "text-rock-400"}`}>
           <span className="mr-2 inline-block w-2 select-none">{k}</span>
           {l || " "}
         </div>
       ))}
-      {rows.length > shown.length && <div className="px-3 text-rock-400">… a dalších {rows.length - shown.length} řádků</div>}
+      {more > 0 && <div className="px-3 text-rock-400">{tr("… a dalších")} {more} {tr("řádků")}</div>}
     </pre>
   );
 }

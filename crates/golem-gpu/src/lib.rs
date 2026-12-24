@@ -4,10 +4,16 @@
 pub mod arbiter;
 pub mod telemetry;
 
+/// RAM počítače zaokrouhlená na celé GB (16GB počítač hlásí o kousek méně).
+pub fn ram_gb() -> Option<u64> {
+    telemetry::ram_total_mib().map(|m| (m + 512) / 1024)
+}
+
 use serde::{Deserialize, Serialize};
 
 pub use arbiter::{
-    GpuArbiter, GpuError, Lease, LeaseRequest, NvidiaSmi, Priority, Resident, VramProbe,
+    GpuArbiter, GpuError, Lease, LeaseRequest, NvidiaSmi, Priority, Resident, SavedLease,
+    VramProbe,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

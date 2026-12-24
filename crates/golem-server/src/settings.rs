@@ -1,0 +1,204 @@
+//! Nastavení v UI: volby z configu, cloudové účty, lokální modely a restart démona.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, bail};
+use golem_app::{catalog, cloud, settings};
+use golem_llm::cloud::Provider;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::Hub;
+
+/// Klíč z UI. V logu ani v ladicím výpisu se neobjeví.
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[skryto]")
+    }
+}
+
+/// Stahování modelů; běží nejvýš jedno.
+#[derive(Default)]
+pub struct Downloads {
+    progress: Mutex<Option<catalog::Progress>>,
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Něco se stáhlo; servery modelů se spouštějí jen při startu démona.
+    fresh: AtomicBool,
+}
+
+fn provider(id: &str) -> anyhow::Result<Provider> {
+    Provider::parse(id).with_context(|| format!("neznámý poskytovatel {id}"))
+}
+
+impl Hub {
+    /// Jazyk rozhraní; mění se za běhu.
+    pub fn language(&self) -> String {
+        self.env().language()
+    }
+
+    pub(crate) fn settings(&self) -> anyhow::Result<Value> {
+        let mut v = settings::view(&self.env().root, &self.env().config)?;
+        if self.downloads.fresh.load(Ordering::Relaxed) {
+            v["restart"] = true.into();
+        }
+        Ok(v)
+    }
+
+    pub(crate) async fn setting_set(&self, path: &str, value: Value) -> anyhow::Result<Value> {
+        settings::set(&self.env().root, path, value.clone())?;
+        self.audit("settings.changed", json!({"path": path, "value": value})).await;
+        if path.starts_with("cloud.") || path.starts_with("advisor.") {
+            self.reset_cloud().await;
+        }
+        self.settings()
+    }
+
+    pub(crate) fn cloud(&self) -> Value {
+        cloud::status(self.env())
+    }
+
+    pub(crate) async fn cloud_connect(&self, id: &str, key: &Secret) -> anyhow::Result<Value> {
+        let p = provider(id)?;
+        cloud::connect(self.env(), p, &key.0).await?;
+        self.audit("cloud.connected", json!({"provider": id})).await;
+        self.reset_cloud().await;
+        Ok(self.cloud())
+    }
+
+    pub(crate) async fn cloud_refresh(&self, id: &str) -> anyhow::Result<Value> {
+        cloud::refresh(self.env(), provider(id)?).await?;
+        self.reset_cloud().await;
+        Ok(self.cloud())
+    }
+
+    pub(crate) async fn cloud_disconnect(&self, id: &str) -> anyhow::Result<Value> {
+        cloud::disconnect(self.env(), provider(id)?)?;
+        self.audit("cloud.disconnected", json!({"provider": id})).await;
+        self.reset_cloud().await;
+        Ok(self.cloud())
+    }
+
+    /// Lokální modely a doplňky, průběh stahování a cloudové modely pro výběr v chatu.
+    pub(crate) fn models(&self) -> anyhow::Result<Value> {
+        let env = self.env();
+        let all = catalog::load(&env.root)?;
+        let live = env.live();
+        let preset = |c: &toml::Value| {
+            c.get("llm").and_then(|l| l.get("main")).and_then(|m| m.get("preset")).and_then(|p| p.as_str()).map(String::from)
+        };
+        let items: Vec<Value> = all
+            .iter()
+            .filter(|(_, g)| !g.hidden)
+            .map(|(id, g)| {
+                let mut licenses: Vec<&str> = g.files().map(|f| f.license.as_str()).collect();
+                licenses.dedup();
+                json!({
+                    "id": id, "name": g.name, "about": g.about, "model": g.is_model(), "ram_gb": g.ram_gb,
+                    "required": g.required, "recommended": g.recommended, "bytes": g.size(),
+                    "installed": g.installed(&env.root),
+                    "missing_bytes": catalog::to_download(&env.root, &all, std::slice::from_ref(id)),
+                    "licenses": licenses,
+                })
+            })
+            .collect();
+        let ram = golem_app::gpu::ram_gb();
+        let progress = self.downloads.progress.lock().ok().and_then(|p| p.clone());
+        Ok(json!({
+            "items": items,
+            "ram_gb": ram,
+            "recommended": ram.map(catalog::recommended_model),
+            // zvolený v nastavení a ten, se kterým démon opravdu běží
+            "selected": preset(&live),
+            "running": preset(&env.config),
+            "disk_free": golem_app::gpu::telemetry::disk_free(&env.root),
+            "download": progress,
+            "cloud": cloud::models(env).iter().map(cloud::summary).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub(crate) fn models_install(&self, ids: Vec<String>) -> anyhow::Result<Value> {
+        let root = self.env().root.clone();
+        let all = catalog::load(&root)?;
+        let ids = catalog::with_required(&all, ids);
+        let cancel = {
+            let mut c = self.downloads.cancel.lock().unwrap_or_else(|e| e.into_inner());
+            if c.is_some() {
+                bail!("stahování už běží");
+            }
+            c.insert(Arc::new(AtomicBool::new(false))).clone()
+        };
+        if let Ok(mut p) = self.downloads.progress.lock() {
+            *p = Some(catalog::Progress { state: "running".into(), ..Default::default() });
+        }
+        let hub = self.me();
+        tokio::spawn(async move {
+            let report = |p: &catalog::Progress| {
+                if let Some(h) = hub.upgrade()
+                    && let Ok(mut s) = h.downloads.progress.lock()
+                {
+                    *s = Some(p.clone());
+                }
+            };
+            let result = catalog::install(&root, &ids, &cancel, &report).await;
+            let Some(h) = hub.upgrade() else { return };
+            if let Err(e) = &result
+                && let Ok(mut p) = h.downloads.progress.lock()
+                && let Some(p) = p.as_mut()
+            {
+                let stopped = cancel.load(Ordering::Relaxed);
+                p.state = if stopped { "canceled" } else { "error" }.into();
+                p.error = (!stopped).then(|| format!("{e:#}"));
+            }
+            if let Ok(mut c) = h.downloads.cancel.lock() {
+                *c = None;
+            }
+            let ok = result.is_ok();
+            if ok {
+                h.downloads.fresh.store(true, Ordering::Relaxed);
+            }
+            h.audit("models.installed", json!({"items": ids, "ok": ok})).await;
+        });
+        self.models()
+    }
+
+    pub(crate) fn models_stop(&self) -> anyhow::Result<Value> {
+        if let Ok(c) = self.downloads.cancel.lock()
+            && let Some(c) = c.as_ref()
+        {
+            c.store(true, Ordering::Relaxed);
+        }
+        self.models()
+    }
+
+    pub(crate) async fn model_remove(&self, id: &str) -> anyhow::Result<Value> {
+        let m = self.models()?;
+        if m["selected"] == json!(id) || m["running"] == json!(id) {
+            bail!("tenhle model Golem používá; nejdřív zvol jiný a restartuj Golema");
+        }
+        let freed = catalog::remove(&self.env().root, id)?;
+        self.audit("models.removed", json!({"item": id, "bytes": freed})).await;
+        self.models()
+    }
+
+    /// Restart démona i s modelem. Když agent pracuje, odmítne.
+    pub(crate) async fn restart(&self) -> anyhow::Result<Value> {
+        if self.running_session().await.is_some() {
+            bail!("Golem právě pracuje; restartuj ho, až skončí");
+        }
+        if self.downloads.cancel.lock().is_ok_and(|c| c.is_some()) {
+            bail!("ještě se stahuje model; počkej, nebo stahování zastav");
+        }
+        self.restart.store(true, Ordering::SeqCst);
+        self.request_shutdown();
+        Ok(json!({"restarting": true}))
+    }
+
+    pub fn restart_requested(&self) -> bool {
+        self.restart.load(Ordering::SeqCst)
+    }
+}

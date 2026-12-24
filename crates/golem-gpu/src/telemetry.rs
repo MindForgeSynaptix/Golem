@@ -131,6 +131,28 @@ impl SystemMeter {
     }
 }
 
+/// Volné místo na disku se složkou `path` v bajtech.
+#[cfg(windows)]
+pub fn disk_free(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0u64;
+    // SAFETY: cesta končí nulou, zapisuje se jen do `free`.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn disk_free(_: &std::path::Path) -> Option<u64> {
+    None
+}
+
+/// Velikost RAM v MB.
+pub fn ram_total_mib() -> Option<u64> {
+    ram_mib().map(|(_, total)| total)
+}
+
 #[cfg(windows)]
 fn ram_mib() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

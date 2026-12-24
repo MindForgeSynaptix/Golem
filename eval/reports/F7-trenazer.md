@@ -37,8 +37,8 @@ VRAM: odhad 4 215 MiB, skutečnost 4 048 MiB. Hlavní model se po dobu tréninku
 
 ## Omezení
 
-- **Třídič zatím nic neřídí.** Je natrénovaný a změřený, do agenta zapojený není. Hlavní model je přesnější,
-  specialista je 5× rychlejší a nezabírá ho.
+- **Třídič nic neřídí a do agenta se nezapojí.** Hlavní model je přesnější a úspora by byla malá
+  ([F3-blok11](F3-blok11.md)).
 - Data psal i kontroloval hlavní model, na jeho systematické chyby se tak nepřijde. Měřicí sadu psal Claude, ne uživatel.
 - DPO je vyzkoušené jen technicky na miniaturním modelu. GRPO, Optuna, multi-LoRA, drafter a REAP hotové nejsou.
 - **Qwen4 na cloudu se nedělal**, potřebuje pronajatou GPU a účet uživatele. Tahle část akceptace F7 zůstává otevřená.

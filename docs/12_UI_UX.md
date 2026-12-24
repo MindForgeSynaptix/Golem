@@ -42,11 +42,11 @@
 
 | Obrazovka | Obsah |
 |---|---|
-| Chat / relace | streamovaný Markdown, sbalitelné přemýšlení, karty nástrojů (vstup, výstup, čas, stav), inline diffy, přílohy (obrázky, audio přehrávač), větve, editace, regenerace, citace vzpomínek `[m:id]` (klik = detail) |
+| Chat / relace | streamovaný Markdown, sbalitelné přemýšlení, karty nástrojů (vstup, výstup, čas, stav), inline diffy, přílohy (obrázky, audio přehrávač), větve, editace, regenerace, citace vzpomínek `[m:id]` (klik = detail) – ✅ u zprávy „Upravit“ a „Zkusit znovu“ (nová větev, původní chat zůstane; volitelně se vrátí i soubory), u odpovědi „Pokračovat odsud“, panel „Změny“ se soubory upravenými v chatu |
 | Schvalovací dialog | co, kde, proč, riziko, diff/příkaz; „povolit jednou / v této relaci / vždy (pravidlo)“ |
 | Projekty | seznam, instrukce `GOLEM.md`, backlog, relace, paměť projektu, index |
 | Dokumenty | ✅ knowledge base: přidání souborů, složek a stránek, hledání stejné jako u agenta, odebrání |
-| Agenti | běžící subagenti, jejich kontext, stav, zrušení; definice agentů (editor) |
+| Agenti | běžící subagenti, jejich kontext, stav, zrušení; definice agentů (editor) – ✅ subagenti chatu v panelu „Procesy“ a v odpovědi, po kliknutí celý průběh; editor zatím ne |
 | Úlohy | background a plánované úlohy, workflow, cron, historie běhů |
 | Paměť | graf asociací, časová osa, filtry, editace, metriky paměti – ✅ F3 blok 4 (graf zatím sousedé jedné vzpomínky; docs/06 kap. 9) |
 | Skilly | knihovna, metriky (A/B delta, použití), Ctx2Skill běhy, schvalování návrhů – ✅ „Dovednosti“: učení z podkladů, přínos s intervalem, schválení, mezery ve znalostech |
@@ -54,7 +54,7 @@
 | Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač – ✅ „Zlepšování“: varianty s výsledkem a diffem, spuštění kola, nasazení, zkouška na části chatů, vrácení |
 | Média | galerie obrázků, audio/hudba knihovna, generování s parametry |
 | Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty). F2 ✅ panel Monitoring (dlaždice s průběhem, měřáky, tabulky Agent a Nástroje), VRAM/teplota ve stavovém řádku, `golem monitor` – [F2-monitoring](../eval/reports/F2-monitoring.md) |
-| Nastavení | modely a profily, oprávnění, hlas, persony, MCP servery, pluginy, zálohy (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
+| Nastavení | ✅ Obecné (jazyk a běžné vypínače), Lokální modely (stažení, volba, smazání), Cloud a poradce (účty, limity, útrata), Pokročilé (všechny volby z `config/golem.toml`, hledání, návrat k výchozí); co potřebuje restart, to řekne. Persony, MCP a pluginy zatím v souborech (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
 
 ## 4. Interakční principy
 
@@ -70,6 +70,7 @@
   aktualizace…; klik otevře relaci; schválení má vlastní dialog, otevřená relace s fokusem se
   nehlásí). Okno hlásí démonu fokus (`ui_focus`); bez fokusu přijde systémová notifikace
   Windows – [F2-notifikace](../eval/reports/F2-notifikace.md).
+- **Ikona u hodin**: aplikace si démona spustí sama. Křížek okno jen schová, klik na ikonu ho vrátí. „Ukončit Golema“ v nabídce ikony vypne okno, démona i modely; když agent pracuje, nejdřív se zeptá. Na jednu složku Golema běží jen jedna aplikace, další spuštění ukáže okno té první.
 
 ## 5. Typově bezpečné propojení
 

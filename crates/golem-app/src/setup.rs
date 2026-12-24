@@ -115,14 +115,89 @@ pub struct McpFileStatus {
     pub servers: Vec<(String, golem_mcp::McpServerConfig)>,
 }
 
+/// Přepíše v `base` jen hodnoty, které `over` uvádí; tabulky se slučují, pole nahrazují celá.
+fn overlay(base: &mut toml::Value, over: toml::Value) {
+    match (base, over) {
+        (toml::Value::Table(b), toml::Value::Table(o)) => {
+            for (k, v) in o {
+                match b.get_mut(&k) {
+                    Some(x) => overlay(x, v),
+                    None => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+        (b, o) => *b = o,
+    }
+}
+
+/// Nabídnout nástroj modelu? Jen když ho výchozí politika povoluje bez ptaní; pravidlo projektu
+/// „ptát se“ ho nechá v nabídce (zeptá se až volání), „zakázat“ ho skryje.
+fn offers(
+    policy: &golem_policy::PolicyEngine<golem_policy::PolicyMatcher>,
+    tool: &str,
+    args: &serde_json::Value,
+) -> bool {
+    use golem_types::Decision;
+    let call = golem_policy::CallContext {
+        tool,
+        args,
+        mode: golem_types::PermissionMode::Ask,
+        tainted: false,
+    };
+    policy.evaluate_core(&call) == Decision::Allow
+        && !matches!(policy.evaluate(&call), Decision::Deny { .. })
+}
+
+/// Konfigurace `file` s místním nastavením z `<root>/config/local.toml` navrch (nepovinné, git ho
+/// nesleduje): text pro profily a rozebraná hodnota.
+pub fn read_config(root: &Path, file: &Path) -> anyhow::Result<(String, toml::Value)> {
+    let text = std::fs::read_to_string(file).with_context(|| file.display().to_string())?;
+    let mut config: toml::Value = toml::from_str(&text)?;
+    let local = root.join("config/local.toml");
+    let over: Option<toml::Value> = match local.is_file() {
+        true => Some(
+            toml::from_str(&std::fs::read_to_string(&local)?)
+                .with_context(|| format!("místní nastavení {}", local.display()))?,
+        ),
+        false => None,
+    };
+    // zvolený model z katalogu přináší svoje volby [llm.main]; ruční nastavení má přednost
+    let preset = [over.as_ref(), Some(&config)]
+        .into_iter()
+        .flatten()
+        .find_map(|c| c.get("llm")?.get("main")?.get("preset")?.as_str().map(String::from));
+    let model = preset.and_then(|p| crate::catalog::model(root, &p));
+    if over.is_none() && model.is_none() {
+        return Ok((text, config));
+    }
+    let (launch, efforts) = model.map(|m| (m.launch, m.efforts)).unwrap_or_default();
+    if let Some(main) = config.get_mut("llm").and_then(|l| l.get_mut("main")) {
+        overlay(main, toml::Value::Table(launch));
+    }
+    if let Some(over) = over {
+        overlay(&mut config, over);
+    }
+    // stupeň, který šablona modelu nezná, by skončil chybou při každém dotazu
+    let profiles = config.get_mut("llm").and_then(|l| l.get_mut("profiles")?.as_table_mut());
+    for (_, p) in profiles.into_iter().flatten() {
+        if let Some(e) = p.get_mut("chat_template_kwargs").and_then(|k| k.get_mut("reasoning_effort"))
+            && let Some(known) = e.as_str().and_then(|e| efforts.get(e))
+        {
+            *e = toml::Value::String(known.clone());
+        }
+    }
+    Ok((toml::to_string(&config)?, config))
+}
+
 impl GolemEnv {
     pub fn load() -> anyhow::Result<Self> {
         Self::load_from(golem_root()?)
     }
 
     pub fn load_from(root: PathBuf) -> anyhow::Result<Self> {
-        let config_text = std::fs::read_to_string(root.join("config/golem.toml"))?;
-        let config: toml::Value = toml::from_str(&config_text)?;
+        let (config_text, config) = read_config(&root, &root.join("config/golem.toml"))?;
         Ok(Self {
             root,
             config_text,
@@ -142,8 +217,7 @@ impl GolemEnv {
         let mut env = self.clone();
         let config = dir.join("config/golem.toml");
         if config.is_file() {
-            env.config_text = std::fs::read_to_string(&config)?;
-            env.config = toml::from_str(&env.config_text)?;
+            (env.config_text, env.config) = read_config(&self.root, &config)?;
         }
         env.layer = Some(Arc::new(dir.to_path_buf()));
         Ok(env)
@@ -213,6 +287,23 @@ impl GolemEnv {
         path.iter().try_fold(&self.config, |v, k| v.get(k))
     }
 
+    /// Nastavení přečtené znovu z disku: volby, které platí hned bez restartu (limity, poradce).
+    pub fn live(&self) -> toml::Value {
+        read_config(&self.root, &self.layered("config/golem.toml"))
+            .map(|(_, c)| c)
+            .unwrap_or_else(|_| self.config.clone())
+    }
+
+    /// Jazyk rozhraní, odpovědí a hlasu (`[app] language`); mění se za běhu.
+    pub fn language(&self) -> String {
+        self.live()
+            .get("app")
+            .and_then(|a| a.get("language"))
+            .and_then(|l| l.as_str())
+            .unwrap_or("cs")
+            .to_string()
+    }
+
     pub fn data_dir(&self) -> PathBuf {
         let d = self
             .get(&["app", "data_dir"])
@@ -240,7 +331,7 @@ impl GolemEnv {
     pub async fn llm(&self, url: &str, profiles_needed: &[&str]) -> anyhow::Result<OpenAiClient> {
         let llm = self.llm_client(url, profiles_needed)?;
         if !llm.health().await.unwrap_or(false) && !llm.wait_ready().await? {
-            bail!("model na {url} neběží – spusť: python scripts/start_llm.py --detach");
+            bail!("model na {url} neběží – spusť Golema (golem-desktop nebo golem-daemon)");
         }
         Ok(llm)
     }
@@ -319,7 +410,11 @@ impl GolemEnv {
                 persona_rules: persona
                     .filter(|_| role.is_none())
                     .and_then(|p| p.rules.clone()),
-                language: persona.map(|p| crate::persona::language_word(&p.language)),
+                language: persona
+                    .and_then(|p| p.language.as_deref())
+                    .map(String::from)
+                    .or_else(|| Some(self.language()))
+                    .map(|l| crate::persona::language_word(&l)),
                 // subagent vzpomínky nedostává (vybavuje se jen v hlavním běhu)
                 memory: role.is_none() && self.memory_active(),
             },
@@ -425,6 +520,20 @@ impl GolemEnv {
 
     pub async fn context_limits(&self, llm: &OpenAiClient) -> ContextLimits {
         let (n_ctx, slots) = llm.slot_info().await.unwrap_or((None, None));
+        self.limits(n_ctx, slots)
+    }
+
+    /// Meze cloudového modelu: okno se drží menší, dlouhá historie se platí v každém kroku.
+    pub fn cloud_limits(&self, model: &golem_llm::cloud::CloudModel) -> ContextLimits {
+        let cap = crate::cloud::num_at(&self.live(), &["cloud", "context_tokens"])
+            .filter(|n| *n >= 16_000.0)
+            .unwrap_or(200_000.0) as u32;
+        let mut l = self.limits(Some(model.context.min(cap)), Some(4));
+        l.summary_slot = None;
+        l
+    }
+
+    fn limits(&self, n_ctx: Option<u32>, slots: Option<u32>) -> ContextLimits {
         let ctx_size = n_ctx.or_else(|| {
             self.get(&["llm", "main", "ctx_size"])
                 .and_then(|v| v.as_integer())
@@ -682,43 +791,19 @@ impl GolemEnv {
         let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
         let mut tools =
             ToolRegistry::core_with_isolation(self.sandbox_limits(), self.sandbox_isolation());
-        let todo_allowed = matches!(
-            policy.evaluate(&golem_policy::CallContext {
-                tool: "todo",
-                args: &serde_json::json!({"items": []}),
-                mode: golem_types::PermissionMode::Ask,
-                tainted: false,
-            }),
-            golem_types::Decision::Allow
-        );
+        let todo_allowed = offers(&policy, "todo", &serde_json::json!({"items": []}));
         if todo_allowed {
             tools.add(Arc::new(golem_tools::todo::TodoTool::new()));
         }
         // `skill` jen když ho policy povolí bez ptaní (jinak by každé načtení postupu
         // čekalo na schválení) a když nějaké skilly existují.
-        let skill_allowed = matches!(
-            policy.evaluate(&golem_policy::CallContext {
-                tool: "skill",
-                args: &serde_json::json!({"name": "x"}),
-                mode: golem_types::PermissionMode::Ask,
-                tainted: false,
-            }),
-            golem_types::Decision::Allow
-        );
+        let skill_allowed = offers(&policy, "skill", &serde_json::json!({"name": "x"}));
         let skills = self.skills(project);
         if skill_allowed && !skills.skills.is_empty() {
             tools.add(Arc::new(golem_tools::skill::SkillTool::new(skills)));
         }
         // `web` jen když je zapnutý a policy ho povolí bez ptaní (pravidlo `web-read`).
-        let web_allowed = matches!(
-            policy.evaluate(&golem_policy::CallContext {
-                tool: "web",
-                args: &serde_json::json!({"action": "search", "query": "x"}),
-                mode: golem_types::PermissionMode::Ask,
-                tainted: false,
-            }),
-            golem_types::Decision::Allow
-        );
+        let web_allowed = offers(&policy, "web", &serde_json::json!({"action": "search", "query": "x"}));
         if web_allowed && let Some(cfg) = self.web_config() {
             let t = golem_tools::web::WebTool::new(cfg)
                 .map_err(|e| anyhow::anyhow!("nástroj web: {e}"))?;
@@ -726,15 +811,7 @@ impl GolemEnv {
         }
         // `kb` jen když je knowledge base zapnutá a policy dovolí hledání bez ptaní (pravidlo
         // `kb-read`); dokumenty přidává uživatel (`golem kb add`), agent je jen čte.
-        let kb_allowed = matches!(
-            policy.evaluate(&golem_policy::CallContext {
-                tool: "kb",
-                args: &serde_json::json!({"op": "search", "query": "x"}),
-                mode: golem_types::PermissionMode::Ask,
-                tainted: false,
-            }),
-            golem_types::Decision::Allow
-        );
+        let kb_allowed = offers(&policy, "kb", &serde_json::json!({"op": "search", "query": "x"}));
         if kb_allowed && let Some(k) = crate::kb::KbSettings::from_env(self) {
             tools.add(Arc::new(crate::kb::KbTool::new(k)));
         }
@@ -798,15 +875,7 @@ impl GolemEnv {
     /// Smí se `task` (subagenti) používat bez ptaní? Bez pravidla policy se nástroj neregistruje.
     pub fn task_allowed(&self, project: &Path) -> anyhow::Result<bool> {
         let policy = load_policy(&self.root, project).map_err(anyhow::Error::msg)?;
-        Ok(matches!(
-            policy.evaluate(&golem_policy::CallContext {
-                tool: "task",
-                args: &serde_json::json!({"agent": "x", "prompt": "x"}),
-                mode: golem_types::PermissionMode::Ask,
-                tainted: false,
-            }),
-            golem_types::Decision::Allow
-        ))
+        Ok(offers(&policy, "task", &serde_json::json!({"agent": "x", "prompt": "x"})))
     }
 
     /// Definice agentů: projekt `.golem/agents/` > GOLEM `config/agents/`.
@@ -918,9 +987,11 @@ impl GolemEnv {
         )
     }
 
-    /// Soubory s MCP servery: GOLEM `config/mcp.json`, projekt `.golem/mcp.json`.
+    /// Soubory s MCP servery: GOLEM `config/mcp.json` a místní `config/mcp.local.json` (git ho
+    /// nesleduje – patří tam servery s cestami tohohle počítače), projekt `.golem/mcp.json`.
     pub fn mcp_files(&self, project: &Path) -> Vec<PathBuf> {
-        let mut files = vec![self.root.join("config").join("mcp.json")];
+        let config = self.root.join("config");
+        let mut files = vec![config.join("mcp.json"), config.join("mcp.local.json")];
         let proj = project.join(".golem").join("mcp.json");
         if !files.contains(&proj) {
             files.push(proj);
@@ -1087,14 +1158,7 @@ impl GolemEnv {
                 limits: limits.clone(),
                 slots: golem_agent::subagent::SlotPool::new(limits.subagent_slots.clone()),
                 worktrees_dir: Some(self.data_dir().join("worktrees")),
-                policy_for: Some({
-                    let root = self.root.clone();
-                    Arc::new(move |p: &Path| {
-                        load_policy(&root, p)
-                            .map(Arc::new)
-                            .map_err(|e| e.to_string())
-                    })
-                }),
+                policy_for: Some(self.worktree_policy(project)),
                 hooks: hooks.clone(),
                 background: background.clone(),
                 guards: self.guards(),
@@ -1127,6 +1191,13 @@ impl GolemEnv {
         {
             tools.add(Arc::new(crate::memory::MemoryTool::new(m.clone())));
         }
+        if llm.is_local()
+            && !self.public_persona()
+            && self.persona_allows(crate::advisor::TOOL)
+            && let Some(a) = crate::advisor::AdvisorTool::new(self)
+        {
+            tools.add(Arc::new(a));
+        }
         Ok(AgentRuntime {
             llm,
             tools,
@@ -1140,6 +1211,14 @@ impl GolemEnv {
             policy_profile,
             guards: self.guards(),
             memory: memory.map(|m| m as Arc<dyn golem_agent::MemoryHooks>),
+        })
+    }
+
+    /// Policy pracovní kopie subagenta s pravidly původního projektu.
+    fn worktree_policy(&self, project: &Path) -> golem_agent::subagent::PolicyFactory {
+        let (root, source) = (self.root.clone(), project.to_path_buf());
+        Arc::new(move |copy: &Path| {
+            golem_policy::load_policy_from(&root, copy, &source).map(Arc::new)
         })
     }
 
@@ -1166,13 +1245,8 @@ impl GolemEnv {
             mode: golem_types::PermissionMode::Ask,
             tainted: false,
         };
-        Ok(matches!(
-            golem_agent::runner::stricter(
-                policy.evaluate(&call),
-                profile.as_ref().map(|p| p.evaluate(&call))
-            ),
-            golem_types::Decision::Allow
-        ))
+        Ok(offers(&policy, call.tool, call.args)
+            && profile.is_none_or(|p| p.evaluate(&call) == golem_types::Decision::Allow))
     }
 
     /// Je paměť pro tuto relaci zapnutá (`[memory] enabled` a persona ji nevypíná)?
@@ -1255,6 +1329,8 @@ impl GolemEnv {
                     i.insert("enabled".into(), toml::Value::Boolean(false));
                 }
             }
+            // ani ptát se silnějšího modelu
+            t.insert("advisor".into(), toml::Value::Table([("enabled".to_string(), toml::Value::Boolean(false))].into_iter().collect()));
             if let Some(v) = t.get_mut("voice").and_then(|v| v.as_table_mut()) {
                 v.insert("enabled".into(), toml::Value::Boolean(false));
             }
@@ -1267,6 +1343,55 @@ impl GolemEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_level_unknown_to_the_model_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("golem-stupen-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let main = dir.join("config/golem.toml");
+        let write = |f: &str, t: &str| std::fs::write(dir.join("config").join(f), t).unwrap();
+        write(
+            "golem.toml",
+            "[llm.main]\npreset='a'\nmodel='z'\n[llm.profiles.think.chat_template_kwargs]\nreasoning_effort='high'\n\
+             [llm.profiles.fast.chat_template_kwargs]\nreasoning_effort='off'\n",
+        );
+        write(
+            "downloads.toml",
+            "[a]\nkind='model'\nlaunch={model='a'}\nefforts={high='medium'}\n[b]\nkind='model'\nlaunch={model='b'}\n",
+        );
+        let level = |p: &str| {
+            let (_, c) = read_config(&dir, &main).unwrap();
+            c["llm"]["profiles"][p]["chat_template_kwargs"]["reasoning_effort"].as_str().unwrap().to_string()
+        };
+        assert_eq!((level("think").as_str(), level("fast").as_str()), ("medium", "off"));
+        write("local.toml", "[llm.main]\npreset='b'\n");
+        assert_eq!(level("think"), "high");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn local_settings_override_only_what_they_name() {
+        let root = std::env::temp_dir().join(format!("golem-local-{}", golem_types::JobId::new()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let main = root.join("config/golem.toml");
+        std::fs::write(&main, "[evolve]\nenabled = false\nmax_hours = 6\n[llm.main]\nport = 1\n").unwrap();
+        let (text, _) = read_config(&root, &main).unwrap();
+        assert!(text.contains("max_hours = 6"), "bez místního souboru beze změny");
+        std::fs::write(
+            root.join("config/local.toml"),
+            "[evolve]\nenabled = true\n[moje]\nx = [1]\n",
+        )
+        .unwrap();
+        let (text, c) = read_config(&root, &main).unwrap();
+        assert_eq!(c["evolve"]["enabled"].as_bool(), Some(true));
+        assert_eq!(c["evolve"]["max_hours"].as_integer(), Some(6));
+        assert_eq!(c["llm"]["main"]["port"].as_integer(), Some(1));
+        assert_eq!(toml::from_str::<toml::Value>(&text).unwrap(), c);
+        std::fs::write(root.join("config/local.toml"), "rozbité =").unwrap();
+        let e = format!("{:#}", read_config(&root, &main).unwrap_err());
+        assert!(e.contains("local.toml"), "{e}");
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     /// Persona mění prompt (jméno, pravidla, jazyk) a nástroje; veřejná persona nemá soubory,
     /// shell ani subagenty a nevidí instrukce projektu.
@@ -1396,6 +1521,42 @@ mod tests {
             mode: golem_types::PermissionMode::Ask,
             tainted: false,
         })
+    }
+
+    /// Pravidla projektu: zakázaný nástroj model nedostane, „ptát se“ ho nechá v nabídce;
+    /// pracovní kopie subagenta je bere z původního projektu a chyba v souboru běh nepustí.
+    #[test]
+    fn project_policy_shapes_tools_and_worktrees() {
+        let env = GolemEnv::load().unwrap();
+        let base = std::env::temp_dir().join(format!("golem-projpol-{}", std::process::id()));
+        let project = base.join("projekt");
+        std::fs::create_dir_all(project.join(".golem")).unwrap();
+        let write = |rules: &str| {
+            let text = format!("version = 1\n{rules}");
+            std::fs::write(project.join(".golem/policy.toml"), text).unwrap();
+        };
+        let names = || env.tool_registry(&project).map(|t| t.names());
+        write("[[rule]]\nid = \"a\"\ntool = \"skill|task\"\naction = \"ask\"\n");
+        assert!(names().unwrap().contains(&"skill".to_string()));
+        assert!(env.task_allowed(&project).unwrap());
+        write("[[rule]]\nid = \"a\"\ntool = \"skill|task|write\"\naction = \"deny\"\n");
+        assert!(!names().unwrap().contains(&"skill".to_string()));
+        assert!(!env.task_allowed(&project).unwrap());
+
+        let copy = base.join("kopie");
+        let decision = env.worktree_policy(&project)(&copy).unwrap().evaluate(
+            &golem_policy::CallContext {
+                tool: "write",
+                args: &serde_json::json!({"path": "a.txt"}),
+                mode: golem_types::PermissionMode::Auto,
+                tainted: false,
+            },
+        );
+        assert!(matches!(decision, golem_types::Decision::Deny { .. }));
+
+        write("[[rule]]\nid = \"a\"\naction = \"allow\"\n");
+        assert!(names().is_err() && env.worktree_policy(&project)(&copy).is_err());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// Pravidlo `session-internal` (schváleno 14. 12. 2026) povoluje `todo` bez ptaní →

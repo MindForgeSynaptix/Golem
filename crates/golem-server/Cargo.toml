@@ -38,3 +38,4 @@ reqwest.workspace = true
 bytes.workspace = true
 ulid.workspace = true
 regex.workspace = true
+similar.workspace = true

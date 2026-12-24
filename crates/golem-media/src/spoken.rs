@@ -301,14 +301,20 @@ pub fn command(text: &str) -> Option<Command> {
         // vícejazyčný přepis slyší krátká slova i jako jiný slovanský jazyk
         "stop" | "стоп" | "stoj" | "zastav" | "zastaw" | "zastav se" | "zastaw se" | "ticho"
         | "tijo" | "tiho" | "dost" | "prestan" | "przestan" | "staci" | "to staci"
-        | "dost to staci" | "stacilo" | "zmlkni" | "pockej" | "esto" | "estol" => Command::Stop,
+        | "dost to staci" | "stacilo" | "zmlkni" | "pockej" | "esto" | "estol" | "stop it"
+        | "be quiet" | "quiet" | "silence" => Command::Stop,
         "ano" | "jo" | "ano povol" | "povol" | "povol to" | "povoluji" | "ano povoluji"
         | "povoluju" | "ano povoluju" | "povoluje" | "souhlasim" | "ano souhlasim"
-        | "ano muzes" | "ano udelej to" => Command::Yes,
+        | "ano muzes" | "ano udelej to" | "yes" | "allow" | "yes allow" | "allow it"
+        | "yes allow it" | "i allow it" | "approve" | "yes approve" | "approved" => Command::Yes,
         "ne" | "neh" | "nee" | "zamitam" | "ne zamitam" | "nepovoluji" | "ne nepovoluji"
         | "nepovoluju" | "ne nepovoluju" | "nepovoluj" | "ne nepovoluj" | "zamitni"
-        | "zamitnout" | "nesouhlasim" | "ne nesouhlasim" | "ne dekuji" => Command::No,
-        "novy chat" | "nova relace" | "novy rozhovor" | "zacni novy chat" | "otevri novy chat" => {
+        // samotné anglické „no“ zní jako české „no“ (= ano), proto se nepočítá
+        | "zamitnout" | "nesouhlasim" | "ne nesouhlasim" | "ne dekuji" | "deny" | "no deny"
+        | "deny it" | "i deny it" | "do not allow" | "do not allow it" | "don t allow"
+        | "don t allow it" | "reject" => Command::No,
+        "novy chat" | "nova relace" | "novy rozhovor" | "zacni novy chat" | "otevri novy chat"
+        | "new chat" | "start a new chat" | "open a new chat" => {
             Command::NewChat
         }
         "precti posledni odpoved"
@@ -316,13 +322,17 @@ pub fn command(text: &str) -> Option<Command> {
         | "precti to"
         | "zopakuj to"
         | "rekni to znovu"
-        | "zopakuj odpoved" => Command::ReadLast,
+        | "zopakuj odpoved"
+        | "read the last answer"
+        | "read it"
+        | "say it again"
+        | "repeat that" => Command::ReadLast,
         "konec poslechu" | "prestan poslouchat" | "vypni mikrofon" | "jdi spat"
-        | "neposlouchej" => Command::Sleep,
-        "otevri pamet" | "ukaz pamet" => Command::Open { view: "memory" },
-        "otevri rutiny" | "ukaz rutiny" => Command::Open { view: "routines" },
-        "otevri monitoring" | "ukaz monitoring" => Command::Open { view: "monitor" },
-        "otevri chat" | "zpet na chat" | "zpet do chatu" => Command::Open { view: "chat" },
+        | "neposlouchej" | "stop listening" | "go to sleep" => Command::Sleep,
+        "otevri pamet" | "ukaz pamet" | "open memory" | "show memory" => Command::Open { view: "memory" },
+        "otevri rutiny" | "ukaz rutiny" | "open routines" | "show routines" => Command::Open { view: "routines" },
+        "otevri monitoring" | "ukaz monitoring" | "open monitoring" | "show monitoring" => Command::Open { view: "monitor" },
+        "otevri chat" | "zpet na chat" | "zpet do chatu" | "open chat" | "back to chat" => Command::Open { view: "chat" },
         "zapni planovani" | "rezim planovani" | "prepni na planovani" => {
             Command::Mode { mode: "plan" }
         }
@@ -446,6 +456,9 @@ mod tests {
         assert_eq!(command("Ne, nepovoluji."), Some(Command::No));
         // „ah no“ je česky ano, anglicky ne → nic se nepovolí
         assert_eq!(command("Ah no."), None);
+        assert_eq!(command("No."), None);
+        assert_eq!(command("Yes, allow it."), Some(Command::Yes));
+        assert_eq!(command("Don't allow it."), Some(Command::No));
         assert_eq!(command("Ano, ale nejdřív spusť testy"), None);
         assert_eq!(command("Stop tomu, co dělá ten skript"), None);
         assert_eq!(

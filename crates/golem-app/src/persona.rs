@@ -33,8 +33,9 @@ pub struct Persona {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    #[serde(default = "default_language")]
-    pub language: String,
+    /// Bez něj platí `[app] language`.
+    #[serde(default)]
+    pub language: Option<String>,
     /// Profil vzorkování modelu (`think`, `fast`…).
     #[serde(default)]
     pub profile: Option<String>,
@@ -52,10 +53,6 @@ pub struct Persona {
     /// Nejvýš tahů na jednu zprávu (veřejné persony výchozí 8).
     #[serde(default)]
     pub max_turns: Option<u32>,
-}
-
-fn default_language() -> String {
-    "cs".into()
 }
 
 /// Jazyk pro šablonu promptu („Odpovídáš česky“).
@@ -177,6 +174,7 @@ pub fn load_profile_policy(
         .unwrap_or_default();
     Ok(golem_policy::PolicyEngine {
         policy,
+        project: None,
         matcher: golem_policy::PolicyMatcher::new(project, root, &home),
     })
 }
@@ -222,7 +220,7 @@ mod tests {
         assert!(load_file(&f).is_err());
         std::fs::write(&f, "name = \"X\"\n").unwrap();
         let p = load_file(&f).unwrap();
-        assert_eq!((p.id.as_str(), p.language.as_str(), p.tools.clone()), ("x", "cs", ToolSet::default()));
+        assert_eq!((p.id.as_str(), p.language.as_deref(), p.tools.clone()), ("x", None, ToolSet::default()));
     }
 
     #[test]

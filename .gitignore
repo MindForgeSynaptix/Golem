@@ -21,6 +21,9 @@ node_modules/
 *.key
 # testovací fixtures golem-bench (falešné hodnoty, bezpečnostní úlohy)
 !eval/fixtures/**/.env
+# místní nastavení GOLEMu (navrch ke golem.toml a mcp.json)
+/config/local.toml
+/config/mcp.local.json
 # místní nastavení Claude Code (oprávnění, cesty)
 /.claude/settings.local.json
 # osobní zadání autora (jen místně)

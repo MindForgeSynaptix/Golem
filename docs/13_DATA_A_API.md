@@ -62,9 +62,10 @@ ukládají sloučené (šetří zápisy).
 | Endpoint | Popis |
 |---|---|
 | `GET /health`, `GET /metrics` | zdraví, Prometheus metriky (F2 ✅: `golem_gpu_*`, `golem_ram_*`, `golem_cpu_percent`, `golem_llm_*` z llama-serveru, `golem_agent_*{window="1h"\|"24h"}`; bez tokenu jako `/health`, jen čísla; `[server] metrics = false` vypne) |
+| `POST /api/shutdown` | ukončí démona i s modely (token jen v hlavičce); když agent pracuje, vrátí 409, pokud není `?force=true` – `golem stop`, `Vypnout Golem.cmd` |
 | `GET /api/monitor` | snímek monitoringu jako JSON (token): `system`, `gpus`, `gpu_processes`, `gpu_lease` (stav arbitra), `llm`, `agent.1h/24h`, `backup`, `kv_slots`, `daemon` – `golem monitor`, desktop (také WS `monitor`) |
 | `GET /api/gpu`, `POST /api/gpu/leases`, `POST /api/gpu/leases/{id}/renew`, `DELETE /api/gpu/leases/{id}` | GPU arbiter (F4 ✅, token): stav; půjčení (`kind`, `owner`, `vram_mib`, `priority` interactive\|background, `ttl_s`, `wait_s`) čeká na GPU a vrátí `id`; 409 = není místo, 504 = nedočkalo se |
-| `WS /ws?token=…` | obousměrný kanál UI (F2 ✅, `golem-server/src/hub.rs`): příkazy `list_projects`, `list_personas`, `monitor`, `backup_now`, `memory` (`req` + `request` s `op`: `overview` {scope, days}, `browse` {filter: text, scope, kind, status active\|archived\|superseded\|all, pinned, before, limit}, `show`/`forget`/`restore` {id}, `pin` {id, pinned}, `revise` {id, content}, `records` {scope, text, before}, `forget_record` {id}; `show` vrátí `node`, u záznamu rozhovoru `record`; F3 ✅), `memory_consolidate` (`dry_run`), `ui_focus` (`focused`), `list_sessions`, `open_session` (volitelně `persona`), `send_message`, `set_mode`, `cancel`, `approve`, `approve_plan`; démon posílá `hello` (+ čekající schválení), `projects`, `personas`, `monitor`, `backup_started`/`backup_finished`, `memory` (`req`, `result`; při chybě `result.error`), `memory_consolidated` (`ok`, `dry_run`, `report`), `notification` (`kind`, `level`, `title`, `body`, `session_id`), `sessions`, `session` (u běžící relace i `live_events` od začátku běhu), `event`, `approval_request`/`approval_resolved`, `run_started`/`run_finished`, `error`. Jeden běh agenta naráz (jedno GPU, slot 0) |
+| `WS /ws?token=…` | obousměrný kanál UI (F2 ✅, `golem-server/src/hub.rs`): příkazy `list_projects`, `list_personas`, `monitor`, `backup_now`, `memory` (`req` + `request` s `op`: `overview` {scope, days}, `browse` {filter: text, scope, kind, status active\|archived\|superseded\|all, pinned, before, limit}, `show`/`forget`/`restore` {id}, `pin` {id, pinned}, `revise` {id, content}, `records` {scope, text, before}, `forget_record` {id}; `show` vrátí `node`, u záznamu rozhovoru `record`; F3 ✅), `memory_consolidate` (`dry_run`), `ui_focus` (`focused`), `list_sessions`, `open_session` (volitelně `persona`, `model`), `panel` (`req` + `request` s `op`; pro chat mimo jiné `branch_session` {session_id, at, files}, `changes` {session_id}, `subagents` {session_id}, `subagent` {session}, `set_model` {session_id, model}, `settings`, `setting_set` {path, value}, `models`, `models_install` {ids}, `cloud`, `cloud_connect` {provider, key}, `restart`), `send_message`, `set_mode`, `cancel`, `approve`, `approve_plan`; démon posílá `hello` (+ čekající schválení), `projects`, `personas`, `monitor`, `backup_started`/`backup_finished`, `memory` (`req`, `result`; při chybě `result.error`), `memory_consolidated` (`ok`, `dry_run`, `report`), `notification` (`kind`, `level`, `title`, `body`, `session_id`), `sessions`, `session` (u běžící relace i `live_events` od začátku běhu), `event`, `approval_request`/`approval_resolved`, `run_started`/`run_finished`, `error`. Jeden běh agenta naráz (jedno GPU, slot 0) |
 | `POST /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions/:id/messages` | relace (REST alternativa k WS) |
 | `GET /api/sessions/:id/events?after=seq` (SSE) | stream eventů od daného seq (obnova po výpadku) |
 | `/api/projects`, `/api/memory`, `/api/skills`, `/api/models`, `/api/train`, `/api/evolve`, `/api/tasks` | správa modulů |
@@ -86,10 +87,11 @@ a TLS (self-signed) nebo přes reverse proxy.
 | Soubor | Formát | Schéma |
 |---|---|---|
 | `config/golem.toml` | TOML | sekce v souboru, validace při startu |
+| `config/local.toml` | TOML | nepovinné místní nastavení, git ho nesleduje; přepíše jen hodnoty, které uvádí |
 | `config/policy/*.toml` | TOML | `[[rule]]` – viz [11](11_BEZPECNOST.md) |
 | `config/agents/*.md` | Markdown + YAML frontmatter | `schemas/agent.schema.json` |
 | `config/personas/*.toml` | TOML | |
-| `config/mcp.json` | JSON (Cursor/Claude kompatibilní `mcpServers`) | |
+| `config/mcp.json`, `config/mcp.local.json` | JSON (Cursor/Claude kompatibilní `mcpServers`); servery s cestami konkrétního počítače patří do `mcp.local.json`, git ho nesleduje | |
 | `skills/**/SKILL.md` | Markdown + YAML frontmatter | `schemas/skill.schema.json` |
 | definice nástroje | JSON | `schemas/tool.schema.json` |
 | paměť export | JSONL | `schemas/memory.schema.json` |
@@ -121,5 +123,5 @@ Schopnosti zná router jako `BackendCaps` (`crates/golem-llm`) a podle nich smě
 
 ## 6. Konfigurační priority
 
-`výchozí v kódu` < `config/golem.toml` < `%APPDATA%/golem/user.toml` < `<projekt>/.golem/config.toml`
+`výchozí v kódu` < `config/golem.toml` < `launch` zvoleného modelu (`config/downloads.toml`) < `config/local.toml` (zapisuje ho Nastavení) < `<projekt>/.golem/config.toml`
 < proměnné prostředí `GOLEM_*` < argumenty CLI. Policy výjimka: projekt smí jen zpřísnit.

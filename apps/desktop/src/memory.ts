@@ -2,6 +2,7 @@
 // a `memory_consolidate`). Odpovědi se párují přes `req`; zastaralé výpisy se zahodí.
 import { create } from "zustand";
 import { useGolem, wsSend } from "./store";
+import { LOCALE, lang, tr } from "./i18n";
 
 export interface MemoryItem {
   rid: number;
@@ -296,7 +297,7 @@ export const useMemory = create<MemoryState>((set, get) => ({
         }
         const node: MemoryNode | null = r.node;
         if (!node) {
-          set({ detail: null, error: "Vzpomínka nenalezena." });
+          set({ detail: null, error: tr("Vzpomínka nenalezena.") });
           break;
         }
         set({ detail: node, record: null, selected: node.id, error: null });
@@ -320,87 +321,87 @@ export function openMemory(id?: string) {
 // ——— popisky ———
 
 export const KIND_LABEL: Record<string, string> = {
-  episodic: "epizoda",
-  semantic: "fakt",
-  procedural: "postup",
-  preference: "preference",
-  entity: "entita",
-  reflection: "reflexe",
-  working: "pracovní",
+  episodic: tr("epizoda"),
+  semantic: tr("fakt"),
+  procedural: tr("postup"),
+  preference: tr("preference"),
+  entity: tr("entita"),
+  reflection: tr("reflexe"),
+  working: tr("pracovní"),
 };
 
 /** České tvary podle počtu: 1 / 2–4 / 0 a 5+. */
 export function plural(n: number, forms: [string, string, string]) {
-  const w = n === 1 ? forms[0] : n >= 2 && n <= 4 ? forms[1] : forms[2];
-  return `${n.toLocaleString("cs-CZ")} ${w}`;
+  const w = n === 1 ? forms[0] : lang === "cs" && n >= 2 && n <= 4 ? forms[1] : forms[2];
+  return `${n.toLocaleString(LOCALE)} ${w}`;
 }
 
 export const KIND_FORMS: Record<string, [string, string, string]> = {
-  episodic: ["epizoda", "epizody", "epizod"],
-  semantic: ["fakt", "fakty", "faktů"],
-  procedural: ["postup", "postupy", "postupů"],
-  preference: ["preference", "preference", "preferencí"],
-  entity: ["entita", "entity", "entit"],
-  reflection: ["reflexe", "reflexe", "reflexí"],
-  working: ["pracovní", "pracovní", "pracovních"],
+  episodic: [tr("epizoda"), tr("epizody"), tr("epizod")],
+  semantic: [tr("fakt"), tr("fakty"), tr("faktů")],
+  procedural: [tr("postup"), tr("postupy"), tr("postupů")],
+  preference: [tr("preference"), tr("preference"), tr("preferencí")],
+  entity: [tr("entita"), tr("entity"), tr("entit")],
+  reflection: [tr("reflexe"), tr("reflexe"), tr("reflexí")],
+  working: [tr("pracovní"), tr("pracovní"), tr("pracovních")],
 };
 
 export const KIND_PLURAL: Record<string, string> = {
-  episodic: "epizody",
-  semantic: "fakty",
-  procedural: "postupy",
-  preference: "preference",
-  entity: "entity",
-  reflection: "reflexe",
-  working: "pracovní",
+  episodic: tr("epizody"),
+  semantic: tr("fakty"),
+  procedural: tr("postupy"),
+  preference: lang === "en" ? "preferences" : "preference",
+  entity: tr("entity"),
+  reflection: lang === "en" ? "reflections" : "reflexe",
+  working: tr("pracovní"),
 };
 
 export const EDGE_LABEL: Record<string, [string, string]> = {
   // [směr ven, směr dovnitř]
-  temporal_next: ["následuje po ní", "předchází jí"],
-  causal: ["způsobila", "příčina"],
-  semantic: ["souvisí", "souvisí"],
-  coactivation: ["použity spolu", "použity spolu"],
-  derived_from: ["zobecňuje", "zobecněno v"],
-  contradicts: ["v rozporu", "v rozporu"],
-  supersedes: ["nahrazuje", "nahrazena touto"],
-  part_of: ["součást", "obsahuje"],
-  about: ["týká se", "zmíněno v"],
-  solved_by: ["vyřešeno", "řeší"],
-  caused_error: ["způsobila chybu", "chyba z"],
+  temporal_next: [tr("následuje po ní"), tr("předchází jí")],
+  causal: [tr("způsobila"), tr("příčina")],
+  semantic: [tr("souvisí"), tr("souvisí")],
+  coactivation: [tr("použity spolu"), tr("použity spolu")],
+  derived_from: [tr("zobecňuje"), tr("zobecněno v")],
+  contradicts: [tr("v rozporu"), tr("v rozporu")],
+  supersedes: [tr("nahrazuje"), tr("nahrazena touto")],
+  part_of: [tr("součást"), tr("obsahuje")],
+  about: [tr("týká se"), tr("zmíněno v")],
+  solved_by: [tr("vyřešeno"), tr("řeší")],
+  caused_error: [tr("způsobila chybu"), tr("chyba z")],
 };
 
 /** Název druhu vazby bez směru (legenda grafu). */
 export const EDGE_KIND_NAME: Record<string, string> = {
-  temporal_next: "časová posloupnost",
-  causal: "příčina",
-  semantic: "souvislost",
-  coactivation: "použity spolu",
-  derived_from: "zobecnění",
-  contradicts: "rozpor",
-  supersedes: "nahrazení",
-  part_of: "součást",
-  about: "entita",
-  solved_by: "řešení",
-  caused_error: "chyba",
+  temporal_next: tr("časová posloupnost"),
+  causal: tr("příčina"),
+  semantic: tr("souvislost"),
+  coactivation: tr("použity spolu"),
+  derived_from: tr("zobecnění"),
+  contradicts: tr("rozpor"),
+  supersedes: tr("nahrazení"),
+  part_of: tr("součást"),
+  about: tr("entita"),
+  solved_by: tr("řešení"),
+  caused_error: tr("chyba"),
 };
 
-export const STATUS_LABEL: Record<string, string> = { active: "aktivní", archived: "archiv", superseded: "nahrazená" };
+export const STATUS_LABEL: Record<string, string> = { active: tr("aktivní"), archived: tr("archiv"), superseded: tr("nahrazená") };
 
 export const ACCESS_LABEL: Record<string, string> = {
-  written: "zapsáno",
-  retrieved: "vybaveno",
-  used: "citováno",
-  reinforced: "posíleno",
+  written: tr("zapsáno"),
+  retrieved: tr("vybaveno"),
+  used: tr("citováno"),
+  reinforced: tr("posíleno"),
 };
 
 export function scopeLabel(scope: string) {
-  if (scope === "global") return "obecné";
-  if (scope === "user") return "o uživateli";
+  if (scope === "global") return tr("obecné");
+  if (scope === "user") return tr("o uživateli");
   const [k, ...rest] = scope.split(":");
   const v = rest.join(":");
-  if (k === "project") return `projekt ${v.split(/[\\/]/).filter(Boolean).pop() ?? v}`;
-  if (k === "persona") return `persona ${v}`;
-  if (k === "agent") return `agent ${v}`;
+  if (k === "project") return tr("projekt {0}", v.split(/[\\/]/).filter(Boolean).pop() ?? v);
+  if (k === "persona") return tr("persona {0}", v);
+  if (k === "agent") return tr("agent {0}", v);
   return scope;
 }

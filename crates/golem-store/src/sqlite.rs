@@ -270,6 +270,23 @@ macro_rules! select_events {
     };
 }
 
+impl SqliteStore {
+    /// Poslední event daného druhu v relaci.
+    pub async fn last_event(&self, session: &str, kind: &str) -> Result<Option<Event>, StoreError> {
+        sqlx::query(select_events!(
+            "WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1"
+        ))
+        .bind(session)
+        .bind(kind)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(backend)?
+        .as_ref()
+        .map(row_to_event)
+        .transpose()
+    }
+}
+
 #[async_trait]
 impl EventStore for SqliteStore {
     async fn append(&self, mut event: Event) -> Result<Event, StoreError> {

@@ -1,6 +1,5 @@
 name = "Vypravěč"
 description = "Tvůrce příběhů s hlasem, obrázky a hudbou."
-language = "cs"
 profile = "fast"
 voice = "klidny"
 memory_scope = "persona"

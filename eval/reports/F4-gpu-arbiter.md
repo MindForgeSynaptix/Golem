@@ -46,9 +46,10 @@ měla v auditu i `released` a arbiter čekal až 10 s na paměť, která už nep
 
 ## Omezení
 
-- Program v testu grafiku sám nezatížil, jen změřil volnou VRAM. První skutečná zátěž přijde s generováním obrázků.
+- Program v testu grafiku sám nezatížil, jen změřil volnou VRAM. Skutečnou zátěž ověřily až obrázky
+  ([F4-obrazky](F4-obrazky.md)) a trénink ([F7-trenazer](F7-trenazer.md)).
 - Mezi poslední kontrolou slotů a zastavením procesu je krátké okno, ve kterém může požadavek začít a přerušit se.
   Agent ho zopakuje, cizí klient přes `/v1` dostane chybu spojení.
-- Půjčka je jen v paměti démona. Když se démon restartuje, spustí model i vedle běžící úlohy.
+- ~~Půjčka je jen v paměti démona.~~ Od 23. 12. 2026 je na disku a restart démona přežije.
 - Elastická VRAM (Strata) a čtečka obrázků na CPU za běhu hotové nejsou.
 - `golem gpu run` potřebuje běžícího démona.

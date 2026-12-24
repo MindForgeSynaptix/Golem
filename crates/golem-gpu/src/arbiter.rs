@@ -7,11 +7,15 @@
 //! Cizí procesy (spuštěné mimo GOLEM) arbiter nikdy neukončuje: když kvůli nim není místo, lease
 //! odmítne a residenty vrátí. Lease bez obnovy (`renew`) po `ttl` propadne, takže spadlý worker
 //! GPU nezablokuje.
+//!
+//! Lease s `ttl` (drží ho jiný proces) se zapisuje do souboru ([`SavedLease`]): když se démon
+//! restartuje uprostřed úlohy, převezme ho a modely nenastartuje vedle ní.
 
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -120,6 +124,45 @@ pub struct LeaseInfo {
     since: Instant,
     #[serde(skip)]
     expires: Option<Instant>,
+    #[serde(skip)]
+    ttl: Option<Duration>,
+}
+
+fn unix_s() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Po téhle době už lease z minulého běhu nikdo neobnoví.
+const SAVED_MAX_AGE_S: u64 = 12 * 3600;
+
+/// Běžící lease na disku, aby přežil restart démona.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedLease {
+    id: u64,
+    kind: LeaseKind,
+    vram_mib: u32,
+    priority: Priority,
+    owner: String,
+    ttl_s: u64,
+    /// Poslední obnova (unixový čas).
+    renewed_at: u64,
+    /// Modely, které kvůli němu neběží.
+    pub evicted: Vec<String>,
+}
+
+impl SavedLease {
+    /// Lease z minulého běhu; poškozený nebo dávný záznam se ignoruje.
+    pub fn load(file: &Path) -> Option<Self> {
+        let s: Self = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        (unix_s().saturating_sub(s.renewed_at) < SAVED_MAX_AGE_S).then_some(s)
+    }
+
+    /// Důvod zastavení modelu pro stav a UI.
+    pub fn reason(&self) -> String {
+        format!("GPU má {}", self.kind.label())
+    }
 }
 
 struct Waiting {
@@ -154,6 +197,8 @@ struct Inner {
     next_id: AtomicU64,
     on_event: Option<OnEvent>,
     runtime: tokio::runtime::Handle,
+    /// Kam se zapisuje běžící lease ([`SavedLease`]).
+    file: Option<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -206,21 +251,106 @@ impl GpuArbiter {
         reserve_mib: u32,
         on_event: Option<OnEvent>,
     ) -> Self {
-        Self::with_settle(
-            residents,
-            probe,
-            reserve_mib,
-            on_event,
-            Duration::from_secs(2),
-        )
+        let settle = Duration::from_secs(2);
+        Self::build(residents, probe, reserve_mib, on_event, settle, None)
     }
 
-    fn with_settle(
+    /// Jako `new`, ale běžící lease přežije restart: zapisuje se do `file` a ten z minulého běhu
+    /// se převezme. Jeho držitel má `ttl` na to, aby se ozval; jinak se modely vrátí. Volající musí
+    /// zařídit, aby modely ze [`SavedLease::evicted`] mezitím nenastartovaly.
+    pub fn persistent(
+        residents: Vec<Arc<dyn Resident>>,
+        probe: Arc<dyn VramProbe>,
+        reserve_mib: u32,
+        on_event: Option<OnEvent>,
+        file: PathBuf,
+    ) -> Self {
+        let settle = Duration::from_secs(2);
+        let me = Self::build(residents, probe, reserve_mib, on_event, settle, Some(file));
+        me.adopt();
+        me
+    }
+
+    fn adopt(&self) {
+        let Some(s) = self.0.file.as_deref().and_then(SavedLease::load) else {
+            self.save();
+            return;
+        };
+        let ttl = Duration::from_secs(s.ttl_s);
+        {
+            let mut st = self.lock();
+            st.evicted = (0..self.0.residents.len())
+                .filter(|i| s.evicted.iter().any(|n| n == self.0.residents[*i].name()))
+                .collect();
+            st.active = Some(LeaseInfo {
+                id: s.id,
+                kind: s.kind,
+                vram_mib: s.vram_mib,
+                priority: s.priority,
+                owner: s.owner.clone(),
+                ready: true,
+                since: Instant::now(),
+                expires: Some(Instant::now() + ttl),
+                ttl: Some(ttl),
+            });
+        }
+        self.0.next_id.fetch_max(s.id + 1, Ordering::Relaxed);
+        self.event(
+            "gpu.lease.adopted",
+            json!({"id": s.id, "lease": s.kind, "owner": s.owner, "evicted": s.evicted}),
+        );
+        self.watch_expiry(s.id);
+    }
+
+    /// Zapíše běžící lease, nebo soubor smaže. Chyba zápisu lease neruší.
+    fn save(&self) {
+        let Some(file) = &self.0.file else { return };
+        let saved = {
+            let st = self.lock();
+            st.active
+                .as_ref()
+                .filter(|a| a.ready)
+                .and_then(|a| Some((a, a.ttl?)))
+                .map(|(a, ttl)| SavedLease {
+                    id: a.id,
+                    kind: a.kind,
+                    vram_mib: a.vram_mib,
+                    priority: a.priority,
+                    owner: a.owner.clone(),
+                    ttl_s: ttl.as_secs().max(1),
+                    renewed_at: unix_s(),
+                    evicted: st
+                        .evicted
+                        .iter()
+                        .map(|i| self.0.residents[*i].name().to_string())
+                        .collect(),
+                })
+        };
+        let done = match saved {
+            Some(s) => {
+                let tmp = file.with_extension("tmp");
+                serde_json::to_vec(&s)
+                    .map_err(std::io::Error::other)
+                    .and_then(|v| std::fs::write(&tmp, v))
+                    .and_then(|()| std::fs::rename(&tmp, file))
+            }
+            None => match std::fs::remove_file(file) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        if let Err(e) = done {
+            tracing::warn!("gpu: lease se nezapsal do {}: {e}", file.display());
+        }
+    }
+
+    fn build(
         residents: Vec<Arc<dyn Resident>>,
         probe: Arc<dyn VramProbe>,
         reserve_mib: u32,
         on_event: Option<OnEvent>,
         settle: Duration,
+        file: Option<PathBuf>,
     ) -> Self {
         Self(Arc::new(Inner {
             state: Mutex::default(),
@@ -230,7 +360,9 @@ impl GpuArbiter {
             probe,
             reserve_mib,
             settle,
-            next_id: AtomicU64::new(1),
+            // čísla se po restartu neopakují: starý držitel by jinak obnovoval cizí lease
+            next_id: AtomicU64::new(unix_s() * 1000),
+            file,
             on_event,
             runtime: tokio::runtime::Handle::current(),
         }))
@@ -280,6 +412,7 @@ impl GpuArbiter {
                 if let Some(a) = st.active.as_mut().filter(|a| a.id == id) {
                     a.ready = true;
                     a.expires = req.ttl.map(|t| Instant::now() + t);
+                    a.ttl = req.ttl;
                 }
             }
             r.map(|evicted| (lease, evicted))
@@ -289,6 +422,7 @@ impl GpuArbiter {
         match made {
             Ok((lease, evicted)) => {
                 if req.ttl.is_some() {
+                    self.save();
                     self.watch_expiry(id);
                 }
                 self.event(
@@ -345,6 +479,7 @@ impl GpuArbiter {
                         ready: false,
                         since: Instant::now(),
                         expires: None,
+                        ttl: None,
                     });
                     drop(st);
                     drop(ticket);
@@ -487,6 +622,7 @@ impl GpuArbiter {
             }
             st.active.take()
         };
+        self.save();
         // nepřidělený lease (nebylo místo) hlásí `denied`
         if let Some(a) = info.filter(|a| a.ready) {
             self.event(
@@ -502,14 +638,16 @@ impl GpuArbiter {
 
     /// Prodlouží lease o `ttl`; `false` = už propadl.
     pub fn renew(&self, id: u64, ttl: Duration) -> bool {
-        let mut st = self.lock();
-        match st.active.as_mut().filter(|a| a.id == id) {
-            Some(a) => {
-                a.expires = Some(Instant::now() + ttl);
-                true
-            }
-            None => false,
+        {
+            let mut st = self.lock();
+            let Some(a) = st.active.as_mut().filter(|a| a.id == id) else {
+                return false;
+            };
+            a.expires = Some(Instant::now() + ttl);
+            a.ttl = Some(ttl);
         }
+        self.save();
+        true
     }
 
     fn watch_expiry(&self, id: u64) {
@@ -703,7 +841,7 @@ mod tests {
             .map(|i| Arc::new(OnCard(card.clone(), i)) as Arc<dyn Resident>)
             .collect();
         let settle = Duration::from_millis(50);
-        let gpu = GpuArbiter::with_settle(residents, card.clone(), 500, None, settle);
+        let gpu = GpuArbiter::build(residents, card.clone(), 500, None, settle, None);
         (gpu, card)
     }
 
@@ -909,6 +1047,66 @@ mod tests {
             gpu.status()["lease"].is_null() && card.log() == "-main +main"
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn lease_survives_daemon_restart() {
+        let file = std::env::temp_dir().join(format!("golem-lease-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let start = |card: &Arc<Card>| {
+            let residents = (0..3)
+                .map(|i| Arc::new(OnCard(card.clone(), i)) as Arc<dyn Resident>)
+                .collect();
+            GpuArbiter::persistent(residents, card.clone(), 500, None, file.clone())
+        };
+        let (_, card) = setup(0, model("main", 6000, false));
+        let gpu = start(&card);
+        let ttl = Duration::from_secs(1);
+        let id = gpu
+            .acquire(LeaseRequest {
+                ttl: Some(ttl),
+                ..req(LeaseKind::TrainLocal, 5000)
+            })
+            .await
+            .unwrap()
+            .detach();
+        assert_eq!(SavedLease::load(&file).unwrap().evicted, ["main"]);
+
+        // nový démon: úloha běží dál, model se nevrací vedle ní a držitel lease dál obnovuje
+        let (_, card) = setup(0, model("main", 6000, false));
+        card.models[2].up.store(false, Ordering::SeqCst);
+        let gpu = start(&card);
+        let st = gpu.status();
+        assert_eq!(st["lease"]["id"], id);
+        assert_eq!(st["evicted"], json!(["main"]));
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(gpu.renew(id, ttl));
+        }
+        assert!(!card.all_up());
+        assert!(gpu.release(id));
+        until("návrat", || card.all_up()).await;
+        assert!(!file.exists(), "vrácený lease nezůstává na disku");
+
+        // držitel mezitím zmizel → po `ttl` se model vrátí; číslo leasu se neopakuje
+        let next = gpu
+            .acquire(LeaseRequest {
+                ttl: Some(ttl),
+                ..req(LeaseKind::TrainLocal, 5000)
+            })
+            .await
+            .unwrap()
+            .detach();
+        assert!(next > id);
+        let (_, card) = setup(0, model("main", 6000, false));
+        card.models[2].up.store(false, Ordering::SeqCst);
+        let gpu = start(&card);
+        until("vypršení a návrat", || card.all_up()).await;
+        assert!(gpu.status()["lease"].is_null() && !file.exists());
+        std::fs::write(&file, "rozbité").unwrap();
+        assert!(SavedLease::load(&file).is_none());
+        assert!(start(&card).status()["lease"].is_null());
+        assert!(!file.exists());
     }
 
     #[tokio::test]

@@ -5,6 +5,7 @@
 
 pub mod gpu;
 pub mod hub;
+mod branches;
 mod media;
 mod voice;
 pub mod openai;
@@ -13,6 +14,7 @@ mod childjob;
 mod evolve;
 mod kb;
 mod train;
+mod settings;
 mod skills;
 pub mod telegram;
 
@@ -53,12 +55,11 @@ pub async fn serve(addr: &str) -> std::io::Result<()> {
 
 /// Spustí server se `/status` (a s hubem relací, je-li); skončí, když `shutdown` přejde na `true`.
 pub async fn serve_with_status(
-    addr: &str,
+    listener: tokio::net::TcpListener,
     status: watch::Receiver<serde_json::Value>,
     hub: Option<(Arc<Hub>, String)>,
     mut shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
-    let listener = tokio::net::TcpListener::bind(addr).await?;
     let mut app = router_with_status(status);
     if let Some((hub, token)) = hub {
         app = app.merge(api_router(hub, token));
@@ -129,6 +130,7 @@ pub fn api_router(hub: Arc<Hub>, token: String) -> Router {
         .route("/api/sessions", get(api_sessions))
         .route("/api/monitor", get(api_monitor))
         .route("/metrics", get(metrics))
+        .route("/api/shutdown", axum::routing::post(api_shutdown))
         .with_state(state.clone())
         .merge(media::router(state.clone()))
         .merge(voice::router(state))
@@ -179,6 +181,29 @@ async fn api_monitor(State(st): State<ApiState>, headers: HeaderMap, Query(q): Q
     Json(st.hub.monitor().await).into_response()
 }
 
+#[derive(Deserialize)]
+struct ShutdownQuery {
+    #[serde(default)]
+    force: bool,
+}
+
+/// Ukončí démona i s modely. Když agent pracuje, odmítne (409), pokud není `?force=true`.
+/// Token jen v hlavičce.
+async fn api_shutdown(
+    State(st): State<ApiState>,
+    headers: HeaderMap,
+    Query(q): Query<ShutdownQuery>,
+) -> Response {
+    if !st.authorized(&headers, None) {
+        return unauthorized();
+    }
+    if !q.force && st.hub.running_session().await.is_some() {
+        return (StatusCode::CONFLICT, "Golem právě pracuje").into_response();
+    }
+    st.hub.request_shutdown();
+    Json(serde_json::json!({"pid": std::process::id()})).into_response()
+}
+
 /// Prometheus metriky. Bez tokenu (jako `/health` a `/status`): jen čísla, žádný obsah relací,
 /// démon poslouchá na 127.0.0.1; `[server] metrics = false` je vypne.
 async fn metrics(State(st): State<ApiState>) -> Response {
@@ -224,6 +249,7 @@ async fn client(socket: WebSocket, hub: Arc<Hub>) {
         .send(ServerMsg::Hello {
             version: env!("CARGO_PKG_VERSION").into(),
             running: hub.running_session().await,
+            language: hub.language(),
         })
         .await;
     for m in hub.pending_approvals() {

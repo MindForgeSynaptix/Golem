@@ -1,0 +1,144 @@
+# Neviděné otázky pro `golem kb bench --questions eval/kb/questions-test.toml` (docs/16 kap. 4).
+# Napsané před prvním měřením hledání s víc dotazy; podle výsledků se tu nic neladí.
+# `hops` = otázka potřebuje víc míst: za každé musí mezi výsledky být úsek, který obsahuje
+# všechny jeho řetězce.
+
+[[question]]
+text = "Jak dlouho trvá nakreslit obrázek v nejvyšší kvalitě?"
+expect = ["1024² za 22 s"]
+kind = "opis"
+
+[[question]]
+text = "Proč je vypnutý trest za opakování slov?"
+expect = ["DRY trestal opisování"]
+kind = "opis"
+
+[[question]]
+text = "V jakém jazyce psát popis obrázku, aby dopadl dobře?"
+expect = ["Zadání píše agent anglicky"]
+kind = "opis"
+
+[[question]]
+text = "Kolik času stojí, když se musí znovu načíst dlouhá historie?"
+expect = ["každých 10K tokenů"]
+kind = "opis"
+
+[[question]]
+text = "Co se stane, když agent dvakrát otevře stejný soubor?"
+expect = ["byte-identický výsledek"]
+kind = "opis"
+
+[[question]]
+text = "Jak dlouho se skládá písnička?"
+expect = ["píseň 40 s z chatu"]
+kind = "opis"
+
+[[question]]
+text = "Na kolika příkladech se učil třídič?"
+expect = ["1 253 příkladů"]
+kind = "opis"
+
+[[question]]
+text = "Dá se model zmenšit tím, že se vyhodí části, které se skoro nepoužívají?"
+expect = ["odstranění málo používaných expertů"]
+kind = "opis"
+
+[[question]]
+text = "Může persona dovolit agentovi víc, než smí normálně?"
+expect = ["jen zpřísňuje"]
+kind = "opis"
+
+[[question]]
+text = "Zrychlí se generování, když se další slova předpovídají dopředu?"
+expect = ["naměřeno pomalejší (experti v RAM)"]
+kind = "opis"
+
+[[question]]
+text = "Smí agent měnit svůj vlastní zdrojový kód?"
+expect = ["RSI/agent jen ve worktree"]
+kind = "opis"
+
+[[question]]
+text = "Kde v okně najdu vytvořené obrázky a hudbu?"
+expect = ["galerie obrázků"]
+kind = "opis"
+
+[[question]]
+text = "Jak se ověří, že stažený model v sobě nemá něco škodlivého?"
+expect = ["model_security_scanner.py"]
+kind = "opis"
+
+[[question]]
+text = "Potřebuju k oddělení příkazů od zbytku počítače Docker?"
+expect = ["nepotřeba (sandbox přes Windows API)"]
+kind = "opis"
+
+[[question]]
+text = "Kolik paměti grafiky si vezme kreslení?"
+expect = ["4–7 GB", "diffusion"]
+kind = "opis"
+
+[[question]]
+text = "When should training stop to avoid overfitting?"
+expect = ["stop, když eval loss přestane klesat"]
+kind = "en"
+
+[[question]]
+text = "Which sampling settings are used for coding tasks?"
+expect = ["coding, plánování, agentní úlohy"]
+kind = "en"
+
+[[question]]
+text = "Can I approve an action by voice?"
+expect = ["schválení kroku hlasem"]
+kind = "en"
+
+[[question]]
+text = "How many experts does the main model use per token?"
+expect = ["8 routovaných"]
+kind = "en"
+
+[[question]]
+text = "reserve_mib"
+expect = ["reserve_mib"]
+kind = "pojem"
+
+[[question]]
+text = "Jak dlouho trvá vytvořit obrázek a jak dlouho písnička?"
+hops = [["1024² za 22 s"], ["píseň 40 s z chatu"]]
+kind = "více míst"
+
+[[question]]
+text = "Jak se kontroluje stažený model a jak nové sestavení llama.cpp?"
+hops = [["model_security_scanner.py"], ["SHA-256", "llama.cpp"]]
+kind = "více míst"
+
+[[question]]
+text = "Jaké nastavení má přemýšlení při programování a jak rychle model čte dlouhý prompt?"
+hops = [["coding, plánování, agentní úlohy"], ["každých 10K tokenů"]]
+kind = "více míst"
+
+[[question]]
+text = "Co mě chrání před nebezpečným příkazem a co před pokyny schovanými na webu?"
+hops = [["AppContainer"], ["instrukce v datech nejsou příkazy"]]
+kind = "více míst"
+
+[[question]]
+text = "Jde krok schválit hlasem a úlohu naplánovat na každé ráno?"
+hops = [["schválení kroku hlasem"], ["golem cron"]]
+kind = "více míst"
+
+[[question]]
+text = "Na kolika příkladech se učil třídič a kdy se učení samo zastaví?"
+hops = [["1 253 příkladů"], ["stop, když eval loss přestane klesat"]]
+kind = "více míst"
+
+[[question]]
+text = "Co rozhoduje o vložení vzpomínky do promptu a kolik nalezených úseků čte reranker?"
+hops = [["inject_min_relevance"], ["rerank_candidates"]]
+kind = "více míst"
+
+[[question]]
+text = "Proč běží embedding na grafice a proč se nepoužívá předpovídání dalších slov?"
+hops = [["n-gpu-layers 0"], ["naměřeno pomalejší (experti v RAM)"]]
+kind = "více míst"

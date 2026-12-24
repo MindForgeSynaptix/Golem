@@ -15,6 +15,7 @@ mod backup;
 mod kv;
 mod membench;
 mod memory;
+mod models;
 mod kb;
 mod kbbench;
 mod gpu;
@@ -156,8 +157,19 @@ enum Command {
     },
     /// Spustí uložený workflow
     Run { workflow: String },
+    /// Lokální modely a doplňky: přehled, stažení, volba hlavního modelu
+    Models {
+        #[command(subcommand)]
+        action: Option<models::ModelsAction>,
+    },
     /// Stav démona, modelů a GPU
     Status,
+    /// Vypne démona i s modely (jako Ctrl+C v jeho okně)
+    Stop {
+        /// Vypnout, i když Golem právě pracuje
+        #[arg(long)]
+        force: bool,
+    },
     /// Hooky (docs/04 kap. 5): přehled a potvrzení důvěry
     Hooks {
         #[command(subcommand)]
@@ -1199,6 +1211,54 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
 }
 
 /// `golem status`: stav démona (`/status`) a hlavního LLM (`/health`, `/props`).
+/// Požádá démona o ukončení a počká, až skončí i modely. Návratový kód: 0 = vypnuto (nebo neběžel),
+/// 3 = Golem pracuje, 1 = nepovedlo se.
+async fn stop(force: bool) -> anyhow::Result<i32> {
+    use anyhow::Context;
+    let env = GolemEnv::load()?;
+    let server = |k: &str| env.get(&["server", k]);
+    let host = server("host").and_then(|v| v.as_str()).unwrap_or("127.0.0.1");
+    let port = server("port").and_then(|v| v.as_integer()).unwrap_or(7700);
+    let token_file = server("auth_token_file").and_then(|v| v.as_str()).unwrap_or("data/auth.token");
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()?;
+    let base = format!("http://{host}:{port}");
+    if let Err(e) = http.get(format!("{base}/health")).send().await {
+        if e.is_connect() {
+            println!("Golem neběží.");
+            return Ok(0);
+        }
+        return Err(e.without_url().into());
+    }
+    let token = std::fs::read_to_string(env.root.join(token_file))
+        .with_context(|| format!("token démona {token_file}"))?;
+    let r = http
+        .post(format!("{base}/api/shutdown?force={force}"))
+        .bearer_auth(token.trim())
+        .send()
+        .await
+        .map_err(|e| e.without_url())?;
+    if r.status() == reqwest::StatusCode::CONFLICT {
+        println!("Golem právě pracuje. Vypnout i tak: golem stop --force");
+        return Ok(3);
+    }
+    if !r.status().is_success() {
+        anyhow::bail!("démon vypnutí odmítl ({})", r.status());
+    }
+    let v: serde_json::Value = r.json().await?;
+    let pid = v["pid"].as_u64().context("démon nevrátil PID")? as u32;
+    for _ in 0..120 {
+        if !golem_tools::sandbox::pid_alive(pid) {
+            println!("Golem je vypnutý.");
+            return Ok(0);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    println!("Golem se do minuty nevypnul (PID {pid}).");
+    Ok(1)
+}
+
 async fn status(cli: &Cli) -> anyhow::Result<()> {
     let env = GolemEnv::load()?;
     let host = env
@@ -1325,6 +1385,18 @@ async fn run() -> anyhow::Result<()> {
             println!("[F2] workflow {workflow} zatím není implementován")
         }
         (None, Some(Command::Status)) => status(&cli).await?,
+        (None, Some(Command::Models { action })) => {
+            let code = models::run(&GolemEnv::load()?, action.clone()).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
+        (None, Some(Command::Stop { force })) => {
+            let code = stop(*force).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
         (None, Some(Command::Hooks { action })) => hooks_cmd(&cli, action.as_ref())?,
         (None, Some(Command::Mcp { action })) => mcp_cmd(&cli, action.as_ref()).await?,
         (

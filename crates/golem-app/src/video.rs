@@ -52,6 +52,15 @@ fn program(dir: &Path, name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Stažený ffmpeg (`golem models install video`): archiv má uvnitř složku s číslem verze.
+fn bundled_ffmpeg(root: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(root.join("model/bin/ffmpeg"))
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join("bin"))
+        .find(|d| d.join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX)).is_file())
+}
+
 /// Písmo titulků: z konfigurace, jinak obvyklé systémové.
 fn font(env: &GolemEnv, set: &str) -> Option<PathBuf> {
     if !set.is_empty() {
@@ -81,7 +90,7 @@ pub fn from_env(env: &GolemEnv) -> Option<VideoEngine> {
         return None;
     }
     let dir = match s.ffmpeg_dir.is_empty() {
-        true => PathBuf::new(),
+        true => bundled_ffmpeg(&env.root).unwrap_or_default(),
         false => env.root.join(&s.ffmpeg_dir),
     };
     Some(VideoEngine {

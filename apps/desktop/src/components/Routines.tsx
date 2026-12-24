@@ -4,9 +4,10 @@ import { useGolem } from "../store";
 import { MODES } from "./Composer";
 import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
+import { LOCALE, tr } from "../i18n";
 
-const DAYS = ["Po", "Út", "St", "Čt", "Pá", "So", "Ne"];
-const DAY_NAMES = ["pondělí", "úterý", "středu", "čtvrtek", "pátek", "sobotu", "neděli"];
+const DAYS = [tr("Po"), tr("Út"), tr("St"), tr("Čt"), tr("Pá"), tr("So"), tr("Ne")];
+const DAY_NAMES = [tr("pondělí"), tr("úterý"), tr("středu"), tr("čtvrtek"), tr("pátek"), tr("sobotu"), tr("neděli")];
 type Every = "day" | "week" | "hour" | "cron";
 interface When {
   every: Every;
@@ -43,25 +44,25 @@ export function fromCron(cron: string): When {
 }
 export function describe(cron: string): string {
   const w = fromCron(cron);
-  if (w.every === "hour") return `každou hodinu v :${w.time.slice(3)}`;
+  if (w.every === "hour") return tr("každou hodinu v :{0}", w.time.slice(3));
   const t = w.time.replace(/^0/, "");
-  if (w.every === "day") return `každý den v ${t}`;
+  if (w.every === "day") return tr("každý den v {0}", t);
   if (w.every === "week") {
-    if (w.days.join() === "0,1,2,3,4") return `v pracovní dny v ${t}`;
-    if (w.days.join() === "5,6") return `o víkendu v ${t}`;
-    return `každé ${w.days.map((d) => DAY_NAMES[d]).join(", ")} v ${t}`;
+    if (w.days.join() === "0,1,2,3,4") return tr("v pracovní dny v {0}", t);
+    if (w.days.join() === "5,6") return tr("o víkendu v {0}", t);
+    return tr("každé {0} v {1}", w.days.map((d) => DAY_NAMES[d]).join(", "), t);
   }
-  return `podle výrazu ${cron}`;
+  return tr("podle výrazu {0}", cron);
 }
 
 const at = (iso: string) =>
-  new Date(iso).toLocaleString("cs-CZ", { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleString(LOCALE, { weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const RESULT: Record<string, [string, string]> = {
-  ok: ["proběhla v pořádku", "text-moss"],
-  incomplete: ["nedokončila úkol", "text-brass"],
-  failed: ["selhala", "text-cinnabar"],
-  timeout: ["nestihla časový limit", "text-cinnabar"],
+  ok: [tr("proběhla v pořádku"), "text-moss"],
+  incomplete: [tr("nedokončila úkol"), "text-brass"],
+  failed: [tr("selhala"), "text-cinnabar"],
+  timeout: [tr("nestihla časový limit"), "text-cinnabar"],
 };
 
 const field = "w-full rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5 placeholder:text-rock-500";
@@ -104,24 +105,24 @@ function Editor({ routine, onDone, onCancel }: { routine: Routine | null; onDone
       }}
     >
       <label className="block">
-        <span className="mb-1 block text-chalk-dim">Co má Golem udělat</span>
+        <span className="mb-1 block text-chalk-dim">{tr("Co má Golem udělat")}</span>
         <textarea
           autoFocus
           required
           rows={3}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Projdi změny za včerejšek a napiš krátký souhrn"
+          placeholder={tr("Projdi změny za včerejšek a napiš krátký souhrn")}
           className={`${field} resize-y`}
         />
       </label>
       <div className="grid gap-4 min-[620px]:grid-cols-2">
         <label className="block">
-          <span className="mb-1 block text-chalk-dim">Název</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Ranní souhrn" maxLength={80} className={field} />
+          <span className="mb-1 block text-chalk-dim">{tr("Název")}</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("Ranní souhrn")} maxLength={80} className={field} />
         </label>
         <label className="block">
-          <span className="mb-1 block text-chalk-dim">Projekt</span>
+          <span className="mb-1 block text-chalk-dim">{tr("Projekt")}</span>
           <select value={where} onChange={(e) => setWhere(e.target.value)} required className={field}>
             {!projects.some((p) => p.path === where) && where && <option value={where}>{where}</option>}
             {projects.map((p) => (
@@ -133,15 +134,15 @@ function Editor({ routine, onDone, onCancel }: { routine: Routine | null; onDone
         </label>
       </div>
       <fieldset>
-        <legend className="mb-1 text-chalk-dim">Kdy</legend>
+        <legend className="mb-1 text-chalk-dim">{tr("Kdy")}</legend>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-lg border border-rock-600 p-0.5">
             {(
               [
-                ["day", "Denně"],
-                ["week", "Ve vybrané dny"],
-                ["hour", "Každou hodinu"],
-                ["cron", "Vlastní"],
+                ["day", tr("Denně")],
+                ["week", tr("Ve vybrané dny")],
+                ["hour", tr("Každou hodinu")],
+                ["cron", tr("Vlastní")],
               ] as [Every, string][]
             ).map(([id, label]) => (
               <button
@@ -156,10 +157,10 @@ function Editor({ routine, onDone, onCancel }: { routine: Routine | null; onDone
             ))}
           </div>
           {(when.every === "day" || when.every === "week") && (
-            <input type="time" required value={when.time} onChange={(e) => setWhen({ ...when, time: e.target.value })} aria-label="Čas spuštění" className="rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1" />
+            <input type="time" required value={when.time} onChange={(e) => setWhen({ ...when, time: e.target.value })} aria-label={tr("Čas spuštění")} className="rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1" />
           )}
           {when.every === "cron" && (
-            <input value={when.cron} onChange={(e) => setWhen({ ...when, cron: e.target.value })} aria-label="Cron výraz" placeholder="30 8 * * 1-5" className="w-44 rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1 font-mono text-[13px]" />
+            <input value={when.cron} onChange={(e) => setWhen({ ...when, cron: e.target.value })} aria-label={tr("Cron výraz")} placeholder="30 8 * * 1-5" className="w-44 rounded-lg border border-rock-600 bg-rock-900 px-2.5 py-1 font-mono text-[13px]" />
           )}
           {when.every === "week" && (
             <div className="flex gap-1">
@@ -182,19 +183,19 @@ function Editor({ routine, onDone, onCancel }: { routine: Routine | null; onDone
           )}
         </div>
         <p className={`mt-2 text-[13px] ${next?.invalid ? "text-cinnabar" : "text-rock-400"}`}>
-          {next?.invalid ? "Tomuhle výrazu Golem nerozumí." : next?.next?.length ? `Nejbližší spuštění: ${next.next.map(at).join(", ")}` : "\u00a0"}
+          {next?.invalid ? tr("Tomuhle výrazu Golem nerozumí.") : next?.next?.length ? tr("Nejbližší spuštění: {0}", next.next.map(at).join(", ")) : "\u00a0"}
         </p>
       </fieldset>
       <label className="block">
-        <span className="mb-1 block text-chalk-dim">Co smí bez dozoru</span>
+        <span className="mb-1 block text-chalk-dim">{tr("Co smí bez dozoru")}</span>
         <select value={mode} onChange={(e) => setMode(e.target.value)} className={field}>
           {MODES.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.id === "ask" ? "Jen to, co nepotřebuje souhlas" : m.id === "accept-edits" ? "Navíc měnit soubory projektu" : m.id === "plan" ? "Nic neměnit, jen navrhnout" : "Vše, co pravidla výslovně nezakazují"}
+              {m.id === "ask" ? tr("Jen to, co nepotřebuje souhlas") : m.id === "accept-edits" ? tr("Navíc měnit soubory projektu") : m.id === "plan" ? tr("Nic neměnit, jen navrhnout") : tr("Vše, co pravidla výslovně nezakazují")}
             </option>
           ))}
         </select>
-        <span className="mt-1 block text-[13px] text-rock-400">U rutiny není, kdo by souhlasil, takže akce, na které by se Golem ptal, se zamítnou.</span>
+        <span className="mt-1 block text-[13px] text-rock-400">{tr("U rutiny není, kdo by souhlasil, takže akce, na které by se Golem ptal, se zamítnou.")}</span>
       </label>
       {error && (
         <p role="alert" className="text-cinnabar">
@@ -203,10 +204,10 @@ function Editor({ routine, onDone, onCancel }: { routine: Routine | null; onDone
       )}
       <div className="flex gap-2">
         <button type="submit" disabled={saving || !prompt.trim() || !where || !!next?.invalid} className="rounded-lg bg-glow px-4 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-40">
-          {routine ? "Uložit změny" : "Vytvořit rutinu"}
+          {routine ? tr("Uložit změny") : tr("Vytvořit rutinu")}
         </button>
         <button type="button" onClick={onCancel} className="rounded-lg px-4 py-1.5 text-chalk-dim hover:bg-rock-800">
-          Zrušit
+          {tr("Zrušit")}
         </button>
       </div>
     </form>
@@ -234,8 +235,8 @@ function Row({ r, onEdit, onList }: { r: Routine; onEdit: () => void; onList: (l
           type="button"
           role="switch"
           aria-checked={r.active}
-          aria-label={r.active ? "Pozastavit rutinu" : "Zapnout rutinu"}
-          title={r.active ? "Pozastavit" : "Zapnout"}
+          aria-label={r.active ? tr("Pozastavit rutinu") : tr("Zapnout rutinu")}
+          title={r.active ? tr("Pozastavit") : tr("Zapnout")}
           onClick={() => act({ op: "routine_state", id: r.id, active: !r.active })}
           className={`mt-1 h-[22px] w-[38px] shrink-0 rounded-full p-[3px] transition-colors ${r.active ? "bg-glow" : "bg-rock-600"}`}
         >
@@ -244,21 +245,21 @@ function Row({ r, onEdit, onList }: { r: Routine; onEdit: () => void; onList: (l
         <div className="min-w-0 flex-1">
           <h3 className={`font-medium ${r.active ? "" : "text-chalk-dim"}`}>{r.name || r.prompt.split("\n")[0]}</h3>
           <p className="text-[13.5px] text-chalk-dim">
-            {describe(r.schedule)}, projekt {projectName}
+            {describe(r.schedule)}{tr(", projekt")} {projectName}
           </p>
           {r.name && <p className="mt-1 line-clamp-2 text-[13.5px] text-rock-400">{r.prompt}</p>}
           <p className="mt-1 text-[13px] text-rock-400">
-            {now ? <span className="text-glow">Právě je na řadě. </span> : r.active && r.next_run ? `Příště ${at(r.next_run)}. ` : "Pozastavená. "}
+            {now ? <span className="text-glow">{tr("Právě je na řadě.")} </span> : r.active && r.next_run ? tr("Příště {0}. ", at(r.next_run)) : tr("Pozastavená. ")}
             {r.last_run && last && (
               <>
-                Naposledy {at(r.last_run)} <span className={last[1]}>{last[0]}</span>.
+                {tr("Naposledy")} {at(r.last_run)} <span className={last[1]}>{last[0]}</span>.
               </>
             )}
           </p>
           {note && <p className="mt-1 text-[13px] text-glow">{note}</p>}
           <div className="mt-2 flex flex-wrap gap-1 text-[13.5px] text-chalk-dim *:rounded-md *:px-2 *:py-0.5">
-            <button type="button" disabled={!r.active} onClick={() => act({ op: "routine_run", id: r.id }, "Spustí se do půl minuty, výsledek přijde jako upozornění.")} className="-ml-2 hover:bg-rock-800 hover:text-chalk disabled:opacity-40">
-              Spustit teď
+            <button type="button" disabled={!r.active} onClick={() => act({ op: "routine_run", id: r.id }, tr("Spustí se do půl minuty, výsledek přijde jako upozornění."))} className="-ml-2 hover:bg-rock-800 hover:text-chalk disabled:opacity-40">
+              {tr("Spustit teď")}
             </button>
             {r.last_run && (
               <button
@@ -273,18 +274,18 @@ function Row({ r, onEdit, onList }: { r: Routine; onEdit: () => void; onList: (l
                 }
                 className="hover:bg-rock-800 hover:text-chalk"
               >
-                {result !== undefined ? "Skrýt výsledek" : "Poslední výsledek"}
+                {result !== undefined ? tr("Skrýt výsledek") : tr("Poslední výsledek")}
               </button>
             )}
             <button type="button" onClick={onEdit} className="hover:bg-rock-800 hover:text-chalk">
-              Upravit
+              {tr("Upravit")}
             </button>
             <button type="button" onClick={() => (sure ? act({ op: "routine_delete", id: r.id }) : setSure(true))} onBlur={() => setSure(false)} className={`hover:bg-rock-800 ${sure ? "text-cinnabar" : "hover:text-cinnabar"}`}>
-              {sure ? "Opravdu smazat?" : "Smazat"}
+              {sure ? tr("Opravdu smazat?") : tr("Smazat")}
             </button>
           </div>
           {result !== undefined && (
-            <div className="unfold mt-2 max-h-96 overflow-y-auto rounded-xl border border-rock-700 bg-rock-850 p-4">{result ? <Markdown text={result} /> : <p className="text-rock-400">Výsledek se nedochoval.</p>}</div>
+            <div className="unfold mt-2 max-h-96 overflow-y-auto rounded-xl border border-rock-700 bg-rock-850 p-4">{result ? <Markdown text={result} /> : <p className="text-rock-400">{tr("Výsledek se nedochoval.")}</p>}</div>
           )}
         </div>
       </div>
@@ -303,17 +304,17 @@ export function Routines() {
       <div className="mx-auto max-w-[760px] px-4 pt-6 pb-12 min-[760px]:px-6">
         <div className="mb-5 flex items-end gap-4">
           <div className="min-w-0 flex-1">
-            <h1 className="font-display text-2xl font-semibold">Rutiny</h1>
-            <p className="mt-1 text-chalk-dim">Úkoly, které Golem dělá sám v daný čas. Musí přitom běžet démon.</p>
+            <h1 className="font-display text-2xl font-semibold">{tr("Rutiny")}</h1>
+            <p className="mt-1 text-chalk-dim">{tr("Úkoly, které Golem dělá sám v daný čas. Musí přitom běžet démon.")}</p>
           </div>
           {!showForm && (
             <button type="button" onClick={() => setEditing("new")} className="flex items-center gap-1.5 rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110">
-              <Icon name="plus" size={17} /> Nová rutina
+              <Icon name="plus" size={17} /> {tr("Nová rutina")}
             </button>
           )}
         </div>
         {error && <p className="mb-4 text-cinnabar">{error}</p>}
-        {data && !data.scheduler && <p className="mb-4 text-brass">Plánovač je vypnutý ([scheduler] v config/golem.toml), rutiny se samy nespustí.</p>}
+        {data && !data.scheduler && <p className="mb-4 text-brass">{tr("Rutiny jsou v Nastavení vypnuté, samy se nespustí.")}</p>}
         {showForm && (
           <Editor
             key={editing && editing !== "new" ? editing.id : "new"}

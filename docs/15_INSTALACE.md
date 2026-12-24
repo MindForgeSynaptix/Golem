@@ -32,6 +32,7 @@ Neběží-li současně Hermes s načteným modelem (16 GB RAM nestačí na dva 
 **Po sestavení Rustu (F1):** model spustí a hlídá démon – `cargo build --release`, pak
 `target\release\golem-daemon.exe` (volby `--ctx 32768 --no-mmproj` pro menší RAM; Ctrl+C ukončí
 démona i model). Stav: `golem status`. Agent: `golem` (TUI) nebo `golem -p "úloha"`.
+I s oknem aplikace na dvojklik: `Spustit Golem.cmd` a `Vypnout Golem.cmd`; výpis démona je pak v `data/logs/golem-daemon.log`.
 
 ## 1a. Strata – druhý inferenční backend (F0, A/B benchmark)
 
@@ -60,6 +61,19 @@ winget install --id UnslothAI.Unsloth -e
 ```
 
 Je to nepovinná samostatná aplikace (AGPL-3.0). Trenažér GOLEMa ji nepotřebuje, stačí mu `python/` (kap. 4).
+
+## 1b2. Instalátor
+
+`Golem-Setup-<verze>.exe` sestaví `python scripts/build_installer.py` (NSIS 3, předpis `installer/golem.nsi`). Obsahuje
+jen programy a nastavení, asi 40 MB. Modely, llama.cpp a další programy stáhne při instalaci `golem models install`
+podle `config/downloads.toml`, s kontrolou SHA-256 a navázáním po přerušení.
+
+- Instaluje se bez práv správce, výchozí složka je `%LOCALAPPDATA%\Programs\Golem`. Modely jsou v podsložce `model`,
+  chaty a paměť v `data`, změněné nastavení v `config/local.toml`.
+- Nová verze se instaluje do stejné složky přes starou; modely, data a nastavení zůstanou.
+- Odinstalace se zeptá zvlášť na modely a zvlášť na chaty a paměť. Obojí ve výchozím stavu nechává.
+- Bez obrazovky: `Golem-Setup.exe /S /LANG=cs /GROUPS="qwen4-q2 memory" /D=D:\Golem` (`/GROUPS=none` nestahuje nic).
+- Dvě kopie Golema naráz (třeba nainstalovaná a z repozitáře) neběží, dělí se o port 7700.
 
 ## 1c. Na jiném počítači (po `git clone`)
 

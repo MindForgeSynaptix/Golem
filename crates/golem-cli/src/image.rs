@@ -37,7 +37,7 @@ pub struct ImageArgs {
 pub async fn cmd(a: &ImageArgs) -> anyhow::Result<()> {
     let env = GolemEnv::load()?;
     let images = Images::from_env(&env)
-        .context("obrázky jsou vypnuté nebo nenastavené ([media.image] v config/golem.toml)")?;
+        .context("obrázky jsou vypnuté nebo nenastavené (Nastavení, Kreslení obrázků)")?;
     if a.models {
         for (name, m) in &images.engine.models {
             let state = match images.engine.missing(name).len() {

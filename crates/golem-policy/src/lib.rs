@@ -2,11 +2,13 @@
 //!
 //! Vyhodnocení: ze všech shodných pravidel vyhrává nejpřísnější (deny > ask > allow),
 //! bez shody platí `default`. Taint (nedůvěryhodný obsah v kontextu) zvedá rizikové akce na ask.
+//! `project`: pravidla projektu `.golem/policy.toml`, která smí jen zpřísňovat.
 //! `matcher`: glob/regex matcher pravidel s proměnnými ${project}/${golem}/${home} (F1).
 
 pub mod matcher;
+pub mod project;
 
-pub use matcher::{PolicyMatcher, load_policy, normalize_path};
+pub use matcher::{PolicyMatcher, load_policy, load_policy_from, normalize_path};
 
 use golem_types::{Decision, PermissionMode, Risk};
 use serde::Deserialize;
@@ -68,13 +70,54 @@ pub trait RuleMatcher {
 
 pub struct PolicyEngine<M: RuleMatcher> {
     pub policy: PolicyFile,
+    /// Pravidla projektu; smí jen zpřísnit (viz [`project`]).
+    pub project: Option<PolicyFile>,
     pub matcher: M,
 }
 
 impl<M: RuleMatcher> PolicyEngine<M> {
+    /// Výchozí politika zpřísněná pravidly projektu.
     pub fn evaluate(&self, call: &CallContext<'_>) -> Decision {
+        let core = self.evaluate_core(call);
+        let Some(project) = &self.project else {
+            return core;
+        };
+        let verdict = self.verdict(&project.rules, call);
+        let project = match verdict {
+            Some((Action::Allow, _)) => return core,
+            None if project.default == Action::Deny
+                && self.verdict(&self.policy.rules, call).is_none() =>
+            {
+                Decision::Deny {
+                    reason: format!("{}ostatní akce jsou zakázané", project::REASON_PREFIX),
+                }
+            }
+            None => return core,
+            some => decision(some, project.default),
+        };
+        match (core, project) {
+            (Decision::Deny { reason }, _) => Decision::Deny { reason },
+            // Důvod dá projekt: je výslovný, kdežto výchozí dotaz smí nahradit trvalý souhlas.
+            (Decision::Ask { risk: a, .. }, Decision::Ask { reason, risk: b }) => Decision::Ask {
+                reason,
+                risk: a.max(b),
+            },
+            (_, project) => project,
+        }
+    }
+
+    /// Jen výchozí politika, bez pravidel projektu.
+    pub fn evaluate_core(&self, call: &CallContext<'_>) -> Decision {
+        decision(
+            self.verdict(&self.policy.rules, call),
+            self.policy.default,
+        )
+    }
+
+    /// Nejpřísnější shodné pravidlo; `None` = žádné se neshoduje.
+    fn verdict<'r>(&self, rules: &'r [Rule], call: &CallContext<'_>) -> Option<(Action, &'r Rule)> {
         let mut verdict: Option<(Action, &Rule)> = None;
-        for rule in &self.policy.rules {
+        for rule in rules {
             if rule.when_tainted && !call.tainted {
                 continue;
             }
@@ -94,26 +137,30 @@ impl<M: RuleMatcher> PolicyEngine<M> {
                 verdict = Some((action, rule));
             }
         }
-        match verdict {
-            Some((Action::Deny, r)) => Decision::Deny {
-                reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
+        verdict
+    }
+}
+
+fn decision(verdict: Option<(Action, &Rule)>, default: Action) -> Decision {
+    match verdict {
+        Some((Action::Deny, r)) => Decision::Deny {
+            reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
+        },
+        Some((Action::Ask, r)) => Decision::Ask {
+            reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
+            risk: parse_risk(r.risk.as_deref()),
+        },
+        Some((Action::Allow, _)) => Decision::Allow,
+        None => match default {
+            Action::Allow => Decision::Allow,
+            Action::Ask => Decision::Ask {
+                reason: "výchozí pravidlo".into(),
+                risk: Risk::Medium,
             },
-            Some((Action::Ask, r)) => Decision::Ask {
-                reason: r.reason.clone().unwrap_or_else(|| r.id.clone()),
-                risk: parse_risk(r.risk.as_deref()),
+            Action::Deny => Decision::Deny {
+                reason: "výchozí pravidlo".into(),
             },
-            Some((Action::Allow, _)) => Decision::Allow,
-            None => match self.policy.default {
-                Action::Allow => Decision::Allow,
-                Action::Ask => Decision::Ask {
-                    reason: "výchozí pravidlo".into(),
-                    risk: Risk::Medium,
-                },
-                Action::Deny => Decision::Deny {
-                    reason: "výchozí pravidlo".into(),
-                },
-            },
-        }
+        },
     }
 }
 
@@ -162,6 +209,7 @@ mod tests {
         let policy: PolicyFile = toml::from_str(&src).unwrap();
         let engine = PolicyEngine {
             policy,
+            project: None,
             matcher: NameMatcher,
         };
         let args = serde_json::json!({});

@@ -149,6 +149,16 @@ pub fn stricter(a: Decision, b: Option<Decision>) -> Decision {
     }
 }
 
+/// Rozhodnutí bez výslovného pravidla „ptát se“ nebo „zakázat“: jen tady smí platit trvalý souhlas
+/// z nastavení. Důvod „výchozí pravidlo“ píše golem-policy, když se žádné pravidlo neshoduje.
+fn no_ask_rule(d: &Decision) -> bool {
+    match d {
+        Decision::Allow => true,
+        Decision::Ask { reason, .. } => reason == "výchozí pravidlo",
+        Decision::Deny { .. } => false,
+    }
+}
+
 /// Kolik checkpointů tahů relace drží (starší se zahodí; bloby zůstanou).
 pub const MAX_CHECKPOINTS: usize = 100;
 
@@ -456,6 +466,12 @@ struct ModelTurn {
     elapsed_ms: u64,
 }
 
+/// Nástroj, kterým se lokální model ptá silnějšího (golem-app `advisor`).
+const ADVISOR: &str = "advisor";
+const ADVISOR_NOTE: &str = "[runtime] Točíš se v kruhu. Teď zavolej nástroj `advisor` (reason \
+\"stuck\") a popiš, co nefunguje a co už jsi zkusil. Když poradce není k dispozici, zkus úplně jiný \
+postup, nebo skonči a řekni uživateli, co ti chybí.";
+
 const TRUNCATED_NOTE: &str = "[runtime] Tvoje odpověď byla useknuta limitem délky odpovědi. \
 Pokračuj přesně tam, kde jsi skončil. Pokud jsi zapisoval soubor, dopiš zbytek nástrojem write \
 s mode=\"append\" (nepiš soubor znovu od začátku).";
@@ -669,6 +685,8 @@ impl AgentRuntime {
         let mut unverified: Option<String> = None;
         // agent v tomto běhu pracoval (zápis, úprava, todo) → kontrolovat otevřené úkoly
         let mut worked = false;
+        // ve smyčce smí jednou dostat šanci zeptat se poradce, než se zastaví
+        let mut advised = self.tools.get(ADVISOR).is_none();
         let tools = self.tools.openai_schemas();
         'turns: while out.turns < max_turns {
             out.turns += 1;
@@ -911,6 +929,17 @@ impl AgentRuntime {
                         unverified = None;
                     }
                     let verdict = loops.observe(&self.guards, call, (!ok).then_some(text.as_str()));
+                    if call.name == ADVISOR {
+                        advised = true;
+                    }
+                    let mut verdict = verdict;
+                    if let LoopVerdict::Stop(reason) = &verdict
+                        && !advised
+                    {
+                        advised = true;
+                        loops = LoopGuard::default();
+                        verdict = LoopVerdict::Warn(format!("{reason}\n{ADVISOR_NOTE}"));
+                    }
                     if let LoopVerdict::Warn(w) = &verdict {
                         self.emit(
                             session,
@@ -1008,6 +1037,10 @@ impl AgentRuntime {
 
     /// Regexy shell příkazů, které policy v daném režimu povolí bez dotazu (nápověda modelu).
     fn allowed_shell_patterns(&self, mode: PermissionMode) -> Vec<String> {
+        // pravidla projektu můžou povolené příkazy zúžit, nápověda by pak lhala
+        if self.policy.project.is_some() {
+            return vec![];
+        }
         let mode_name = golem_policy::mode_name(mode);
         self.policy
             .policy
@@ -1381,6 +1414,10 @@ impl AgentRuntime {
             .await;
             return Prepared::Done(false, msg);
         };
+        session.tool_ctx.history = tool.wants_history().then(|| {
+            let start = session.messages.iter().take_while(|m| m.role == Role::System).count();
+            golem_context::transcript_text(&session.messages[start..], 40_000)
+        });
         self.emit(
             session,
             "tool.call.requested",
@@ -1487,12 +1524,22 @@ impl AgentRuntime {
             mode: cfg.mode,
             tainted: session.tainted,
         };
-        let decision = stricter(
-            self.policy.evaluate(&ctx),
-            self.policy_profile.as_ref().map(|p| p.evaluate(&ctx)),
-        );
-        match decision {
+        let main = self.policy.evaluate(&ctx);
+        let profile = self.policy_profile.as_ref().map(|p| p.evaluate(&ctx));
+        let standing = (no_ask_rule(&main) && profile.as_ref().is_none_or(no_ask_rule))
+            .then(|| tool.standing_approval(&args))
+            .flatten();
+        match stricter(main, profile) {
             Decision::Allow => {}
+            Decision::Ask { .. } if standing.is_some() => {
+                self.emit(
+                    session,
+                    "tool.call.approved",
+                    json!({"id": call.id, "reason": standing, "by": "settings"}),
+                    true,
+                )
+                .await;
+            }
             Decision::Ask { reason, risk } => {
                 let (text, scope) = tool
                     .explain(&args)
@@ -2675,6 +2722,136 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Schválí všechno.
+    struct AllowAll;
+    #[async_trait]
+    impl Approver for AllowAll {
+        async fn approve(&self, _req: &ApprovalRequest) -> bool {
+            true
+        }
+    }
+
+    /// Trvalý souhlas z nastavení nahradí jen výchozí dotaz; pravidlo „ptát se“ i „zakázat“ platí dál.
+    #[tokio::test]
+    async fn standing_approval_replaces_only_the_default_question() {
+        struct Porada(golem_tools::ToolSpec);
+        #[async_trait]
+        impl golem_tools::Tool for Porada {
+            fn spec(&self) -> &golem_tools::ToolSpec {
+                &self.0
+            }
+            fn standing_approval(&self, args: &Value) -> Option<String> {
+                (args["ok"] == true).then(|| "nastavení".into())
+            }
+            async fn run(
+                &self,
+                _: Value,
+                _: &mut ToolContext,
+            ) -> Result<golem_tools::ToolOutput, golem_tools::ToolError> {
+                Ok(golem_tools::ToolOutput::text(true, "rada zní"))
+            }
+        }
+        // (pravidlo, platí v pravidlech persony, souhlas z nastavení, proběhne)
+        for (rule, persona, ok, runs) in [
+            ("", false, true, true),
+            ("", false, false, false),
+            ("ask", false, true, false),
+            ("deny", false, true, false),
+            ("ask", true, true, false),
+            ("deny", true, true, false),
+        ] {
+            let dir = temp(&format!("standing-{rule}{persona}{ok}"));
+            let turns = vec![
+                vec![call("a", "porada", json!({"ok": ok})), Ok(Delta::Done)],
+                vec![Ok(Delta::Text("Hotovo.".into())), Ok(Delta::Done)],
+            ];
+            let (mut rt, _, _) = runtime(turns, &dir).await;
+            if !rule.is_empty() {
+                std::fs::create_dir_all(dir.join("config/policy")).unwrap();
+                let text = format!(
+                    "version = 1\ndefault = \"ask\"\n[[rule]]\nid = \"moje\"\ntool = \"porada\"\naction = \"{rule}\"\n"
+                );
+                std::fs::write(dir.join("config/policy/default.toml"), text).unwrap();
+                let rules = Arc::new(golem_policy::load_policy(&dir, &dir).unwrap());
+                if persona {
+                    rt.policy_profile = Some(rules);
+                } else {
+                    rt.policy = rules;
+                }
+            }
+            rt.tools.add(Arc::new(Porada(golem_tools::ToolSpec {
+                name: "porada".into(),
+                description: String::new(),
+                input_schema: json!({"type": "object"}),
+                risk: golem_types::Risk::Medium,
+                read_only: true,
+                taints_context: false,
+                core: true,
+                timeout_s: 10,
+                gpu_lease: None,
+            })));
+            let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+            rt.run(&mut s, "poraď se", &cfg(PermissionMode::Ask)).await;
+            let has = |p: &ContentPart| matches!(p, ContentPart::Text { text } if text.contains("rada zní"));
+            assert_eq!(s.messages.iter().any(|m| m.content.iter().any(has)), runs, "{rule} {persona} {ok}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// Než smyčka skončí, dostane model jednou pokyn zeptat se poradce; podruhé už se zastaví.
+    #[tokio::test]
+    async fn stuck_agent_is_sent_to_the_advisor_once() {
+        struct Advisor(golem_tools::ToolSpec);
+        #[async_trait]
+        impl golem_tools::Tool for Advisor {
+            fn spec(&self) -> &golem_tools::ToolSpec {
+                &self.0
+            }
+            fn wants_history(&self) -> bool {
+                true
+            }
+            async fn run(
+                &self,
+                _: Value,
+                ctx: &mut ToolContext,
+            ) -> Result<golem_tools::ToolOutput, golem_tools::ToolError> {
+                let seen = ctx.history.as_deref().unwrap_or("").contains("neni.txt");
+                Ok(golem_tools::ToolOutput::text(true, format!("rada, historie: {seen}")))
+            }
+        }
+        let dir = temp("advisor");
+        let failing = || vec![call("c", "read", json!({"path": "neni.txt"})), Ok(Delta::Done)];
+        let mut turns: Vec<_> = (0..4).map(|_| failing()).collect();
+        turns.push(vec![call("a", "advisor", json!({"reason": "stuck"})), Ok(Delta::Done)]);
+        turns.extend((0..4).map(|_| failing()));
+        turns.push(vec![Ok(Delta::Text("Nejde to.".into())), Ok(Delta::Done)]);
+        let (mut rt, _, _) = runtime(turns, &dir).await;
+        let spec = golem_tools::ToolSpec {
+            name: ADVISOR.into(),
+            description: String::new(),
+            input_schema: json!({"type": "object"}),
+            risk: golem_types::Risk::Medium,
+            read_only: true,
+            taints_context: false,
+            core: true,
+            timeout_s: 10,
+            gpu_lease: None,
+        };
+        rt.tools.add(Arc::new(Advisor(spec)));
+        rt.approver = Arc::new(AllowAll);
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "čti", &cfg(PermissionMode::Ask)).await;
+        let count = |needle: &str| {
+            let has = |p: &ContentPart| matches!(p, ContentPart::Text { text } if text.contains(needle));
+            s.messages.iter().filter(|m| m.content.iter().any(has)).count()
+        };
+        assert_eq!(count("Teď zavolej nástroj `advisor`"), 1);
+        assert_eq!(count("rada, historie: true"), 1);
+        assert!(matches!(out.stop, StopReason::Stuck(_)), "{:?}", out.stop);
+        assert_eq!(out.turns, 9);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// `task`: subagent dostane vlastní relaci, jen své nástroje a vrátí shrnutí; relace rodiče
     /// na ni odkazuje (`subagent.started`). Bez pravidla policy je `task` zamítnut.
     #[tokio::test]
@@ -2874,7 +3051,13 @@ mod tests {
                 self.sub_slots.lock().unwrap().push(req.slot);
                 let now = self.in_flight.fetch_add(1, SeqCst) + 1;
                 self.max_in_flight.fetch_max(now, SeqCst);
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                // počkat na všechny tři: worktree se na vytíženém počítači zakládá různě dlouho
+                for _ in 0..1000 {
+                    if self.max_in_flight.load(SeqCst) >= 3 {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
                 self.in_flight.fetch_sub(1, SeqCst);
                 if role == Role::Tool {
                     vec![Ok(Delta::Text("Zapsáno.".into())), Ok(Delta::Done)]

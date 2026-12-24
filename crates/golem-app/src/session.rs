@@ -409,8 +409,10 @@ pub fn title_from(text: &str) -> String {
 /// Nový stav relace; zkoušenou variantu sebezlepšování relace nezná, drží ji jen záznam.
 fn next_state(old: &serde_json::Value, s: &Session) -> serde_json::Value {
     let mut state = session_state(s);
-    if let Some(v) = old.get("variant") {
-        state["variant"] = v.clone();
+    for k in ["variant", "model"] {
+        if let Some(v) = old.get(k) {
+            state[k] = v.clone();
+        }
     }
     state
 }

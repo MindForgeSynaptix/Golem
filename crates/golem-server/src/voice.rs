@@ -69,7 +69,7 @@ async fn upgrade(
                 let mut s = s;
                 let _ = s
                     .send(text(
-                        json!({"event": "error", "error": "hlas je vypnutý v config/golem.toml"}),
+                        json!({"event": "error", "error": "hlas je vypnutý v Nastavení"}),
                     ))
                     .await;
             }

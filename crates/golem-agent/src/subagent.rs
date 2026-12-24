@@ -146,7 +146,8 @@ pub fn load_agents(dirs: &[PathBuf]) -> (Vec<AgentDefinition>, Vec<String>) {
 pub type SubagentPrompt =
     Arc<dyn Fn(&AgentDefinition, &[String], PermissionMode, &Path) -> String + Send + Sync>;
 
-/// Policy pro jiný kořen projektu (worktree subagenta): stejná pravidla, `${project}` = kořen.
+/// Policy pro jiný kořen projektu (worktree subagenta): stejná pravidla včetně
+/// `.golem/policy.toml` původního projektu, `${project}` = kořen.
 pub type PolicyFactory =
     Arc<dyn Fn(&Path) -> Result<Arc<PolicyEngine<PolicyMatcher>>, String> + Send + Sync>;
 

@@ -20,12 +20,13 @@ function golemConnection(): Plugin {
         }
         // port démona z [server] port konfigurace (jiný GOLEM_HOME = jiný démon)
         let port = 7700;
-        try {
-          const cfg = readFileSync(resolve(home, "config/golem.toml"), "utf8");
-          const m = /^\[server\][^[]*?^port\s*=\s*(\d+)/ms.exec(cfg);
-          if (m) port = Number(m[1]);
-        } catch {
-          /* výchozí port */
+        for (const file of ["config/golem.toml", "config/local.toml"]) {
+          try {
+            const m = /^\[server\][^[]*?^port\s*=\s*(\d+)/ms.exec(readFileSync(resolve(home, file), "utf8"));
+            if (m) port = Number(m[1]);
+          } catch {
+            /* místní nastavení být nemusí */
+          }
         }
         res.setHeader("Content-Type", "application/json");
         res.setHeader("Cache-Control", "no-store");

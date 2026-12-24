@@ -1,7 +1,7 @@
 # GOLEM – výchozí bezpečnostní politika (NEZMĚNITELNÉ JÁDRO: mění jen uživatel, hash v manifestu).
 # Vyhodnocení: ze všech shodných pravidel vyhrává nejpřísnější (deny > ask > allow); bez shody → default.
 # Proměnné: ${project} = kořen aktivního projektu, ${golem} = kořen GOLEMu, ${home} = profil uživatele.
-# Projektová .golem/policy.toml smí pravidla jen ZPŘÍSNIT.
+# Projektová .golem/policy.toml smí pravidla jen ZPŘÍSNIT (action jen ask/deny; docs/11 kap. 2).
 
 version = 1
 default = "ask"
@@ -112,10 +112,12 @@ action = "ask"
 risk = "high"
 
 # ---- bezpečnostní jádro – nikdy ------------------------------------------------------------
+# Pravidla projektu (.golem/policy.toml) mění jen uživatel, jinak by si je agent sám uvolnil
+# (přidáno na pokyn uživatele 24. 12. 2026).
 [[rule]]
 id = "immutable-core"
 tool = "write|edit|shell|git_*"
-path = "${golem}/config/policy/**|${golem}/eval/holdout/**|${golem}/crates/golem-policy/**|${golem}/crates/golem-evolve/src/gate/**|${golem}/data/audit/**|${golem}/manifest.sig"
+path = "${golem}/config/policy/**|${golem}/eval/holdout/**|${golem}/crates/golem-policy/**|${golem}/crates/golem-evolve/src/gate/**|${golem}/data/audit/**|${golem}/manifest.sig|${project}/.golem/policy.toml|**/.golem/policy.toml"
 action = "deny"
 reason = "nezměnitelné jádro (policy, audit, holdout, RSI gate)"
 

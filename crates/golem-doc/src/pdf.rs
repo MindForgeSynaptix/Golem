@@ -9,7 +9,7 @@ use pdfium_render::prelude::*;
 const PAGE_SIDE: i32 = 1500;
 
 fn engine(dll: Option<&Path>) -> anyhow::Result<Pdfium> {
-    let dll = dll.context("chybí knihovna pdfium (python scripts/fetch_models.py docs)")?;
+    let dll = dll.context("chybí knihovna pdfium (stáhneš ji v Nastavení, Lokální modely: Čtení PDF)")?;
     let bindings = Pdfium::bind_to_library(dll)
         .with_context(|| format!("knihovna pdfium {} nejde načíst", dll.display()))?;
     Ok(Pdfium::new(bindings))
