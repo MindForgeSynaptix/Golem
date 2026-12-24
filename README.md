@@ -7,6 +7,7 @@
 **Autonomní AI agent, který běží celý na vašem počítači.**
 
 [![CI](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml/badge.svg)](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml)
+[![Stáhnout](https://img.shields.io/github/v/release/MindForgeSynaptix/Golem?label=st%C3%A1hnout)](https://github.com/MindForgeSynaptix/Golem/releases/latest)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
 ![Platforma](https://img.shields.io/badge/platforma-Windows%2011-0078D6.svg)
 ![Rust](https://img.shields.io/badge/jádro-Rust-DEA584.svg)
@@ -56,9 +57,11 @@ a pro desktopovou aplikaci Node.js 22 nebo novější.
 
 ## Instalace
 
-Instalátor `Golem-Setup-<verze>.exe` nabídne jazyk, modely a složku a vybrané modely rovnou stáhne. Práva správce
-nejsou potřeba. Zatím se sestavuje ze zdrojového kódu, postup je níže. Všechno leží v jedné složce, odinstalace je v Nastavení Windows. Instalátor není podepsaný, takže Windows
-při prvním spuštění zobrazí varování SmartScreen.
+**[Stáhnout instalátor pro Windows](https://github.com/MindForgeSynaptix/Golem/releases/latest)** (soubor `Golem-Setup-<verze>.exe`, 35 MB)
+
+Instalátor nabídne jazyk, modely a složku a vybrané modely rovnou stáhne. Práva správce nejsou potřeba. Všechno leží
+v jedné složce, odinstalace je v Nastavení Windows. Instalátor není podepsaný, takže Windows při prvním spuštění zobrazí
+varování SmartScreen: *Další informace → Přesto spustit*.
 
 | Model | Ke stažení | Paměť RAM |
 |---|---|---|
