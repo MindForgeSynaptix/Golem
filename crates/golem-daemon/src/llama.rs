@@ -31,8 +31,8 @@ const VRAM_RESERVE_MIB: f64 = 400.0;
 const EMBED_MIB: f64 = 1060.0;
 /// Menší cache nestojí za vypnutí `--fit`.
 const MIN_CACHE_MIB: f64 = 500.0;
-/// S menší je rychlejší vynechat předvídání a dát jeho místo cache.
-const MIN_FAST_MIB: f64 = 700.0;
+/// S menší je rychlejší vynechat předvídání a dát jeho místo cache: 1 100 MiB o 8 % pomalejší, 1 700 o 15 % rychlejší.
+const MIN_FAST_MIB: f64 = 1400.0;
 /// Volná paměť karty, od které se embedding vejde vedle hlavního modelu i jeho cache.
 const EMBED_ON_CARD_MIB: u64 = 11_000;
 /// RAM navíc k souboru modelu, aby se experti nečetli z disku.
@@ -603,14 +603,18 @@ extra_args = ["--spec-type", "ngram-mod"]
         main.insert("moe_cache".into(), toml::from_str("base_mib = 3750\nper_1k_ctx_mib = 16.8").unwrap());
         main.insert("moe_fast".into(), toml::from_str("base_mib = 4220\nper_1k_ctx_mib = 20.8\nubatch_size = 2048\nmtp = 2").unwrap());
         let command = |cfg: &Value, ram_free_mib, help: Option<&str>| {
-            let hardware = Some(Hardware { vram_free_mib: 8188, ram_total_mib: 32_454, ram_free_mib });
+            let hardware = Some(Hardware { vram_free_mib: 8800, ram_total_mib: 32_454, ram_free_mib });
             build(cfg, Path::new("C:/golem"), &Overrides { hardware, ..Default::default() }, help).unwrap()
         };
         let args = |cfg: &Value, ram_free_mib, help: Option<&str>| command(cfg, ram_free_mib, help).args.join(" ");
         let a = args(&cfg, 24_000, None);
         assert!(a.contains("--ubatch-size 2048") && a.contains("--load-mode none"), "{a}");
-        assert!(a.contains("--moe-cache-mib 900 --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-n-ubatch 64"), "{a}");
-        assert_eq!(command(&cfg, 24_000, None).vram_mib, Some(7782));
+        assert!(a.contains("--moe-cache-mib 1500 --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-n-ubatch 64"), "{a}");
+        assert_eq!(command(&cfg, 24_000, None).vram_mib, Some(8382));
+        // o něco méně místa: předvídání by ubralo cache víc, než samo přidá
+        let hardware = Some(Hardware { vram_free_mib: 8188, ram_total_mib: 32_454, ram_free_mib: 24_000 });
+        let a = build(&cfg, Path::new("C:/golem"), &Overrides { hardware, ..Default::default() }, None).unwrap().args.join(" ");
+        assert!(a.contains("--moe-cache-mib 1800 --load-mode none") && a.contains("--ubatch-size 1024"), "{a}");
         // plná RAM: model se čte ze souboru
         assert!(args(&cfg, 3_000, None).contains("--load-mode mmap"));
 
@@ -618,17 +622,17 @@ extra_args = ["--spec-type", "ngram-mod"]
         let mut on_card = cfg.clone();
         on_card["llm"].as_table_mut().unwrap().insert("embed".into(), toml::from_str("enabled = true\ndevice = \"gpu\"").unwrap());
         let a = args(&on_card, 24_000, None);
-        assert!(a.contains("--moe-cache-mib 800 --load-mode none") && a.contains("--ubatch-size 1024"), "{a}");
+        assert!(a.contains("--moe-cache-mib 1400 --load-mode none") && a.contains("--ubatch-size 1024"), "{a}");
         // ruční velikost má přednost před předvídáním
         let mut by_hand = cfg.clone();
-        by_hand["llm"]["main"].as_table_mut().unwrap().insert("moe_cache_mib".into(), 1500.into());
+        by_hand["llm"]["main"].as_table_mut().unwrap().insert("moe_cache_mib".into(), 1600.into());
         let a = args(&by_hand, 24_000, None);
-        assert!(a.contains("--moe-cache-mib 1500 --load-mode none") && !a.contains("--spec-type"), "{a}");
+        assert!(a.contains("--moe-cache-mib 1600 --load-mode none") && !a.contains("--spec-type"), "{a}");
 
         // starší llama-server: cache ano, zbytek jako dřív
         let old = "--cpu-moe\n--n-gpu-layers N\n--moe-cache-mib N\n--ubatch-size N\n--load-mode MODE\n--spec-type T\n--spec-draft-n-max N";
         let a = args(&cfg, 24_000, Some(old));
-        assert!(a.contains("--moe-cache-mib 1800 --load-mode mmap") && a.contains("--ubatch-size 1024"), "{a}");
+        assert!(a.contains("--moe-cache-mib 2400 --load-mode mmap") && a.contains("--ubatch-size 1024"), "{a}");
         assert!(!a.contains("--spec-type"), "{a}");
 
         // vypnuto uživatelem

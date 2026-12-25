@@ -102,6 +102,9 @@ pub struct GolemEnv {
     /// Zvolená persona (`with_persona`): prompt, nástroje, policy profil. `None` = bez persony
     /// (eval – měří harness a model, ne osobnost).
     pub persona: Option<Arc<crate::persona::Persona>>,
+    /// Cloudový model chatu (`anthropic/claude-opus-5-6`); `None` = lokální. Podle něj se vybírá prompt,
+    /// pojistky, dovednosti a MCP servery.
+    pub model: Option<Arc<str>>,
     /// Vrstva souborů varianty RSI (`evolve`): co v ní je, má přednost před kořenem.
     pub layer: Option<Arc<PathBuf>>,
 }
@@ -208,6 +211,7 @@ impl GolemEnv {
             lsp: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             voice: Arc::default(),
             persona: None,
+            model: None,
             layer: None,
         })
     }
@@ -278,7 +282,7 @@ impl GolemEnv {
         clean_abs(&dir)
     }
 
-    fn persona_allows(&self, tool: &str) -> bool {
+    pub fn persona_allows(&self, tool: &str) -> bool {
         self.persona.as_ref().is_none_or(|p| p.allows_tool(tool))
     }
 
@@ -401,7 +405,8 @@ impl GolemEnv {
         tools: &[String],
         role: Option<(&str, &str)>,
     ) -> anyhow::Result<String> {
-        let template = std::fs::read_to_string(self.layered("prompts/system/golem.md"))?;
+        let file = if self.model.is_some() { "prompts/system/golem-cloud.md" } else { "prompts/system/golem.md" };
+        let template = std::fs::read_to_string(self.layered(file))?;
         // persona jen hlavnímu agentovi; subagent dostane její jazyk
         let persona = self.persona.as_deref();
         let mut system = render_system_prompt(
@@ -446,8 +451,9 @@ impl GolemEnv {
             ));
         }
         if tools.iter().any(|t| t == "skill") {
+            let section = if self.model.is_some() { "cloud" } else { "context" };
             let max_tokens = self
-                .get(&["context", "skills_index_max_tokens"])
+                .get(&[section, "skills_index_max_tokens"])
                 .and_then(|v| v.as_integer())
                 .unwrap_or(1000);
             let index = self.skills(project).index(max_tokens as usize * 4);
@@ -479,12 +485,13 @@ impl GolemEnv {
     /// Pojistky smyčky agenta (`[agent.guards]`); chybějící klíče = výchozí hodnoty.
     pub fn guards(&self) -> golem_agent::Guards {
         let mut g = golem_agent::Guards::default();
-        let int = |k: &str| {
-            self.get(&["agent", "guards", k])
-                .and_then(|v| v.as_integer())
-                .map(|n| n.max(0) as u32)
+        // silný cloudový model má v `[agent.guards.cloud]` vlastní hodnoty, zbytek platí společně
+        let value = |k: &str| {
+            let own = self.model.as_ref().and_then(|_| self.get(&["agent", "guards", "cloud", k]));
+            own.or_else(|| self.get(&["agent", "guards", k]))
         };
-        let flag = |k: &str| self.get(&["agent", "guards", k]).and_then(|v| v.as_bool());
+        let int = |k: &str| value(k).and_then(|v| v.as_integer()).map(|n| n.max(0) as u32);
+        let flag = |k: &str| value(k).and_then(|v| v.as_bool());
         if let Some(n) = int("stall_nudges") {
             g.stall_nudges = n;
         }
@@ -928,7 +935,37 @@ impl GolemEnv {
 
     /// Skilly v pořadí priority: projekt `.golem/skills/` > GOLEM `[skills] dirs` >
     /// `[skills] external_dirs` (relativní cesty od kořene GOLEMu). Filtr `agents:` = golem.
+    /// Jen ty, které jsou pro zvolený model.
     pub fn skills(&self, project: &Path) -> Arc<FsSkills> {
+        Arc::new(FsSkills::scan_for(&self.skill_sources(project), "golem", &self.model_tags()))
+    }
+
+    /// Dovednosti pro všechny modely (přehled v okně).
+    pub fn all_skills(&self, project: &Path) -> FsSkills {
+        FsSkills::scan(&self.skill_sources(project), "golem")
+    }
+
+    /// Prostředí pro chat s cloudovým modelem; `None` = lokální model.
+    pub fn with_model(&self, id: Option<&str>) -> Self {
+        Self { model: id.map(Arc::from), ..self.clone() }
+    }
+
+    /// Značky, podle kterých se vybírají dovednosti a MCP servery (`models:`).
+    pub fn model_tags(&self) -> Vec<String> {
+        match self.model.as_deref() {
+            None => {
+                let preset = self.get(&["llm", "main", "preset"]).and_then(|v| v.as_str()).unwrap_or("");
+                ["local", preset].iter().filter(|t| !t.is_empty()).map(|t| t.to_string()).collect()
+            }
+            Some(id) => {
+                let (provider, name) = id.split_once('/').unwrap_or(("", id));
+                let family = if provider == "anthropic" { "claude" } else { provider };
+                ["cloud", family, name].iter().filter(|t| !t.is_empty()).map(|t| t.to_string()).collect()
+            }
+        }
+    }
+
+    fn skill_sources(&self, project: &Path) -> Vec<(PathBuf, SkillSource)> {
         let list = |key: &str| -> Vec<PathBuf> {
             self.get(&["skills", key])
                 .and_then(|v| v.as_array())
@@ -955,7 +992,13 @@ impl GolemEnv {
                 .into_iter()
                 .map(|d| (d, SkillSource::External)),
         );
-        Arc::new(FsSkills::scan(&sources, "golem"))
+        // dovednosti, které si uživatel uložil pro Claude Code, zná Claude i v Golemovi
+        let claude = self.model.as_deref().is_some_and(|m| m.starts_with("anthropic/"))
+            && self.get(&["skills", "claude_code"]).and_then(|v| v.as_bool()) == Some(true);
+        if claude && let Some(home) = std::env::home_dir() {
+            sources.push((home.join(".claude/skills"), SkillSource::External));
+        }
+        sources
     }
 
     /// Soubory s hooky: GOLEM `config/hooks.toml`, projekt `.golem/hooks.toml`.
@@ -1047,7 +1090,11 @@ impl GolemEnv {
                 warnings.push(format!("{}: {e}", st.file.display()));
                 continue;
             }
-            let active: Vec<_> = st.servers.into_iter().filter(|(_, c)| c.enabled).collect();
+            let active: Vec<_> = st
+                .servers
+                .into_iter()
+                .filter(|(_, c)| c.enabled && golem_skills::fs::for_model(&c.models, &self.model_tags()))
+                .collect();
             if active.is_empty() {
                 continue;
             }
@@ -1346,6 +1393,22 @@ impl GolemEnv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_follows_its_model() {
+        let env = GolemEnv::load().unwrap();
+        let project = std::env::temp_dir();
+        let opus = env.with_model(Some("anthropic/claude-opus-5-6"));
+        assert_eq!(opus.model_tags(), ["cloud", "claude", "claude-opus-5-6"]);
+        assert_eq!(env.model_tags()[0], "local");
+        assert_eq!(env.with_model(Some("openai/astra")).model_tags(), ["cloud", "openai", "astra"]);
+        assert!(env.guards().plan_gate && !opus.guards().plan_gate);
+        assert_eq!(opus.guards().same_call_stop, env.guards().same_call_stop);
+        let (local, cloud) = (env.system_prompt(&project, "ask").unwrap(), opus.system_prompt(&project, "ask").unwrap());
+        assert!(local.contains("aspoň 3 položky") && !cloud.contains("aspoň 3 položky"));
+        // zpátky na lokální model dostane chat přesně stejný začátek jako předtím
+        assert_eq!(opus.with_model(None).system_prompt(&project, "ask").unwrap(), local);
+    }
 
     #[test]
     fn reasoning_level_unknown_to_the_model_is_replaced() {

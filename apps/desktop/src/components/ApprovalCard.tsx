@@ -33,7 +33,7 @@ export function ApprovalCard() {
   const other = approval.session_id && approval.session_id !== current ? approval.session_id : null;
   const place = other ? Object.entries(sessions).find(([, l]) => l.some((s) => s.id === other)) : null;
   // u ovládání počítače jsou v argumentech jen čísla oken a prvků; co se stane, říká důvod
-  const screen = approval.tool.startsWith("screen_");
+  const screen = approval.tool.startsWith("screen_") || approval.tool === "golem_setup";
   const plain = screen ? td(approval.reason) : typeof a.command === "string" ? a.command : typeof a.prompt === "string" ? a.prompt : JSON.stringify(a, null, 2);
   return (
     <div className="px-3 min-[760px]:px-6">

@@ -208,6 +208,23 @@ pub enum PanelRequest {
         #[serde(default)]
         model: Option<String>,
     },
+    /// Nastavení podle počítače: sestava, návrh a jestli se už použil.
+    Tune,
+    TuneApply,
+    TuneUndo,
+    /// Krátká zkouška rychlosti běžícího modelu.
+    TuneMeasure,
+    /// Připojení Telegramu: stav pro průvodce.
+    Telegram,
+    /// Token od BotFathera; stačí celá jeho zpráva.
+    TelegramConnect {
+        token: crate::settings::Secret,
+    },
+    TelegramPair,
+    TelegramUnpair {
+        id: i64,
+    },
+    TelegramDisconnect,
     Restart,
     /// Verze Golema a co je nového (z poslední kontroly).
     Update,
@@ -235,6 +252,15 @@ impl Hub {
             ModelQuants { repo } => serde_json::to_value(golem_app::hf::detail(golem_app::hf::HOST, &self.env().root, &repo).await?)?,
             ModelAdd { repo, quant } => self.model_add(&repo, &quant).await?,
             SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
+            Tune => self.tune().await?,
+            TuneApply => self.tune_apply().await?,
+            TuneUndo => self.tune_undo().await?,
+            TuneMeasure => self.tune_measure().await?,
+            Telegram => self.telegram_state().await,
+            TelegramConnect { token } => self.telegram_connect(&token).await?,
+            TelegramPair => self.telegram_pair().await?,
+            TelegramUnpair { id } => self.telegram_unpair(id).await?,
+            TelegramDisconnect => self.telegram_disconnect().await?,
             Restart => self.restart().await?,
             Update => self.update_state(),
             UpdateCheck => self.update_check(),
@@ -431,7 +457,7 @@ impl Hub {
         let mut add = |id: &str, name: &str, state: &str, detail: String| {
             items.push(json!({"id": id, "name": name, "state": state, "detail": detail}));
         };
-        let tg = flag(&["connectors", "telegram", "enabled"], false);
+        let tg = self.telegram_state().await["running"] == true;
         add(
             "telegram",
             "Telegram",

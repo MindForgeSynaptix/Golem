@@ -83,6 +83,12 @@ Když nová verze Golema chce i novější llama.cpp (poprvé 1.3.0, asi 0,4 GB)
 stahování. Bez internetu nebo po jeho zavření běží Golem dál se starou llama.cpp a tu novou nabídne Nastavení, Lokální
 modely. Vlastní llama.cpp, kterou si do `model/bin/llamacpp` dal uživatel sám, Golem nepřepisuje.
 
+**Nastavení podle počítače.** `golem tune` (také Nastavení, Lokální modely, a chat přes nástroj `golem_setup`) zjistí karty
+NVIDIA, RAM a fyzická jádra a podle pevných pravidel z měření zvolí model (`auto` v `config/downloads.toml`), délku kontextu
+a počet vláken. Ruční hodnoty, které by bránily automatice při startu (cache expertů, předvídání, umístění pomocných
+modelů), vrátí na „automaticky“. Zapisuje do `config/local.toml`, původní hodnoty drží v `data/tune.json` pro návrat.
+Karty AMD a Intel zatím nevyužije, llama.cpp se stahuje v sestavení pro CUDA.
+
 ## 1b3. Podpis instalátoru
 
 **Problém.** Windows u souboru staženého z internetu kontrolují podpis a pověst. Nepodepsaný program nemá vydavatele,

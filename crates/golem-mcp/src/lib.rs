@@ -26,6 +26,10 @@ pub struct McpServerConfig {
     /// Timeout jednoho volání nástroje v sekundách (výchozí 120).
     #[serde(default)]
     pub timeout_s: Option<u64>,
+    /// Pro které modely jsou nástroje serveru (`local`, `cloud`, `claude`, `openai`, začátek názvu);
+    /// prázdné = pro všechny. Malému modelu desítky nástrojů navíc berou kontext i přesnost.
+    #[serde(default)]
+    pub models: Vec<String>,
 }
 
 fn enabled_default() -> bool {

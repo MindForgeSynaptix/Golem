@@ -19,6 +19,7 @@ name: llama-cpp-tuning
 description: Use when tuning llama-server flags for speed on low VRAM. CZ: zrychli llama.cpp.
 version: 3
 agents: [all]                 # nebo [coder, trainer]
+models: [local]               # nepovinné: jen pro některé modely (viz níže)
 origin: ctx2skill             # human | ctx2skill | trace2skill | rsi | import
 provenance: {source: "docs/llama-server.md@blake3:…", run: "c2s-2026-12-20-01"}
 metrics: {ab_delta: +0.12, trigger_precision: 0.81, uses: 37}
@@ -39,6 +40,13 @@ Odkazované soubory (`references/`) se čtou až podle potřeby.
 1. projekt `.golem/skills/`, 2. GOLEM `skills/`, 3. externí `ProjectHermes/shared_skills`
    (`[skills] external_dirs`), 4. vygenerované (`data/skills-generated/`, po schválení se
    přesunou do 2.).
+
+**Podle modelu** (25. 12. 2026): `models:` omezí dovednost na některé modely. Platí značky `local`, `cloud`, `claude`,
+`openai`, předvolba lokálního modelu (`qwen4-q2`) nebo název cloudového; stačí začátek po pomlčku (`claude-opus`). Bez
+`models:` je dovednost pro všechny. Když má jeden zdroj dvě dovednosti stejného jména, vyhraje ta psaná pro aktuální model.
+Stejné pole mají servery v `config/mcp.json` (`"models": ["cloud"]`). Přehled v okně ukazuje všechny dovednosti i s omezením.
+Claude navíc dostane dovednosti uložené pro Claude Code (`~/.claude/skills`, vypíná `[skills] claude_code`). Formát
+SKILL.md je společný; vestavěné dovednosti a nástroje samotné aplikace Claude Code se přes API nepřenášejí.
 
 **Pravidla** (převzato ze shared_skills README): `description` ≤ 160 znaků, začíná
 „Use when …“, končí `CZ: …`; bez názvů nástrojů konkrétního agenta; cizí skilly jen

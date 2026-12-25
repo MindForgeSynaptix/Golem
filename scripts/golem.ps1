@@ -48,7 +48,7 @@ function Stop-Golem {
         }
         if ($LASTEXITCODE -ne 0) { Stop-WithMessage (Get-Text 'Golem se nepodařilo vypnout.' 'Golem could not be stopped.') }
     }
-    # křížek okno jen schovává, ukončit ho musí aplikace sama
+    # okno může být schované u hodin, ukončit ho musí aplikace sama
     foreach ($w in Get-Own $window) {
         Start-Process $window -ArgumentList '--quit'
         if (-not $w.WaitForExit(60000)) { Stop-Process -Id $w.Id -Force }

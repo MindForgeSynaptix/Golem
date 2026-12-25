@@ -399,6 +399,8 @@ pub struct SkillInfo {
     pub usage: Usage,
     /// Velikost těla ve znacích.
     pub chars: usize,
+    /// Jen pro tyhle modely (`models:`); prázdné = pro všechny.
+    pub models: Vec<String>,
     #[serde(skip)]
     pub dir: PathBuf,
 }
@@ -427,6 +429,7 @@ pub async fn list(env: &GolemEnv, project: &Path, store: Option<&SqliteStore>) -
             },
             name: m.name,
             description: m.description,
+            models: m.models,
             version: m.version.unwrap_or(1),
             origin,
             state,
@@ -454,7 +457,7 @@ pub async fn list(env: &GolemEnv, project: &Path, store: Option<&SqliteStore>) -
             }
         }
     }
-    for s in &env.skills(project).skills {
+    for s in &env.all_skills(project).skills {
         let dir = s.meta.path.parent().unwrap_or(Path::new(".")).to_path_buf();
         if let Some((m, body)) = meta(&dir) {
             let state = if s.source == SkillSource::External {

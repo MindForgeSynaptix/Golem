@@ -27,8 +27,10 @@ pub mod secrets;
 pub mod session;
 pub mod settings;
 pub mod setup;
+pub mod setup_tool;
 pub mod skills;
 pub mod train;
+pub mod tune;
 
 pub use golem_gpu as gpu;
 pub use setup::GolemEnv;

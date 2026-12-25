@@ -130,7 +130,7 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
     if moe_mib > 0:         # ruční velikost: rychlejší sestava, jen když se vedle ní vejde
         tuned = tuned if tuned and auto_moe_cache(cfg, tuned, ctx, model, moe_mib) else {}
     elif moe_mib < 0:
-        moe_mib = auto_moe_cache(cfg, tuned, ctx, model, 700) if tuned else 0
+        moe_mib = auto_moe_cache(cfg, tuned, ctx, model, 1400) if tuned else 0
         if not moe_mib:
             tuned, moe_mib = {}, auto_moe_cache(cfg, plain, ctx, model, 500)
     if moe_mib > 0 and help_text and not supports(help_text, "--moe-cache-mib"):

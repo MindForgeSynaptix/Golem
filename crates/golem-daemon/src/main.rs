@@ -563,20 +563,10 @@ async fn run() -> anyhow::Result<()> {
     }
 
     // konektor Telegram ([connectors.telegram]; token ve Windows Credential Manageru)
-    let tg_task = match &hub {
-        Some((h, _)) => match golem_server::telegram::TelegramConfig::from_config(h, &data_dir) {
-            Ok(Some(c)) => {
-                let bot = golem_server::telegram::TelegramBot::new(c, h.clone());
-                Some(tokio::spawn(bot.run(shutdown_rx.clone(), Some(task_tx.subscribe()))))
-            }
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!("Telegram vypnut: {e}");
-                None
-            }
-        },
-        None => None,
-    };
+    if let Some((h, _)) = &hub {
+        h.telegram_tasks(task_tx.clone());
+        h.telegram_start().await;
+    }
 
     // zálohy data/ ([backup]): kontrola 2 min po startu a pak každých 10 min; zmeškaný termín
     // (počítač byl vypnutý) se dožene
@@ -782,8 +772,8 @@ async fn run() -> anyhow::Result<()> {
     for t in [embed_task, rerank_task].into_iter().flatten() {
         let _ = t.await;
     }
-    if let Some(t) = tg_task {
-        let _ = t.await;
+    if let Some(h) = &restart {
+        h.telegram_stop().await;
     }
     // rozběhnutou zálohu přerušit (zámek se uvolní, rozdělaná se smaže při příští)
     if let Some(t) = backup_task {

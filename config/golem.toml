@@ -7,6 +7,7 @@
 [app]
 name = "GOLEM"
 language = "cs"            # jazyk UI, hlasu a výchozích odpovědí
+close_to_tray = false      # křížek okna: false = Golema ukončí, true = nechá ho běžet u hodin (Telegram, rutiny, noční zlepšování)
 data_dir = "data"
 
 [paths]
@@ -206,6 +207,7 @@ args = ["--rerank", "--n-gpu-layers", "99", "--ctx-size", "4096", "--batch-size"
 daily_limit_usd = 5.0                  # denní útrata za chaty s cloudovým modelem; 0 = bez limitu
 effort = "medium"                      # jak důkladně přemýšlí: low | medium | high | xhigh | max
 context_tokens = 200000                # po naplnění ze tří čtvrtin se historie zhustí; delší = dražší
+skills_index_max_tokens = 4000         # kolik místa má seznam dovedností u cloudového modelu; lokální má [context]
 
 # Poradce: lokální model se zeptá silnějšího cloudového, když navrhuje postup nebo neví jak dál
 [advisor]
@@ -269,6 +271,11 @@ same_error_warn = 2                    # stejná chyba nástroje (neúspěšný 
 same_error_stop = 4
 model_retries   = 5                    # přerušené spojení / stream / načítání modelu: kolikrát tah zopakovat
 model_retry_delay_ms = 2000            # první prodleva, dál dvojnásobná, strop 30 s (2+4+8+16+30 s ≈ 1 min)
+
+# Silný cloudový model tyhle berličky nepotřebuje a jen by ho zdržovaly; co tu není, platí z [agent.guards]
+[agent.guards.cloud]
+stall_nudges = 1
+plan_gate = false
 
 [permissions]
 default_mode = "ask"                   # ask | accept-edits | plan | auto | sandbox-yolo
@@ -400,6 +407,7 @@ dirs = ["skills"]
 external_dirs = ["../ProjectHermes/shared_skills"]   # další složky se skilly; chybějící se přeskočí
 generated_dir = "data/skills-generated"
 auto_approve_generated = false
+claude_code = true                     # Claude v chatu dostane i dovednosti uložené pro Claude Code (~/.claude/skills)
 
 [ctx2skill]                            # docs/08 kap. 2 – `golem skill learn`
 iterations = 4
@@ -560,7 +568,7 @@ args = ["--backend", "cuda", "--session-option", "stable_audio.mem_saver=true"]
 enabled = false
 token_account = "golem-telegram"
 allowed_user_ids = []
-# project = 'C:\cesta\k\projektu'    # výchozí projekt (jinak /projekt v chatu)
+project = ""                           # složka, ve které bot pracuje, dokud nezvolíš jinou přes /projekt; prázdné = vybere se poslední používaná
 mode = "ask"                           # výchozí režim; /rezim přepne jen mezi `modes`
 modes = ["ask", "plan", "accept-edits"]
 approvals = true                       # žádosti o schválení (i z desktopu/API) chodí i sem

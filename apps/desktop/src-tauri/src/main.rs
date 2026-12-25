@@ -1,5 +1,6 @@
 // GOLEM Desktop: okno s UI a ikona u hodin; vše ostatní dělá démon (ws://127.0.0.1:7700/ws).
-// Aplikace démona spustí, když neběží. Křížek okno jen schová, „Ukončit“ u ikony vypne i démona.
+// Aplikace démona spustí, když neběží. Křížek i „Ukončit“ u ikony vypnou i démona; s volbou
+// `[app] close_to_tray` křížek okno jen schová.
 // Bez konzolového okna v release buildu.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -65,6 +66,12 @@ fn text(cs: &'static str, en: &'static str) -> &'static str {
     if lang == Some("en") { en } else { cs }
 }
 
+/// Zůstat po zavření okna u hodin? (`[app] close_to_tray`; platí hned, bez restartu)
+fn close_to_tray() -> bool {
+    let cfg = config(&golem_home());
+    cfg.get("app").and_then(|a| a.get("close_to_tray")).and_then(|v| v.as_bool()) == Some(true)
+}
+
 fn missing(program: &str) -> String {
     format!("{} {program}", text("Chybí program", "Missing program:"))
 }
@@ -80,6 +87,8 @@ fn address(cfg: &toml::Table) -> String {
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// Démon se právě spouští a ještě nemusí odpovídat.
 static STARTING: AtomicBool = AtomicBool::new(false);
+/// Uživatel Golema otevřel znovu, když se ještě vypínal.
+static REOPEN: AtomicBool = AtomicBool::new(false);
 
 /// Spustí démona na pozadí, pokud neběží; při vývoji (`tauri dev`) si ho pouští vývojář.
 fn start_daemon() {
@@ -101,6 +110,7 @@ fn start_daemon() {
 
 fn show(app: &AppHandle) {
     if QUITTING.load(Ordering::SeqCst) {
+        REOPEN.store(true, Ordering::SeqCst);
         return;
     }
     start_daemon();
@@ -111,11 +121,15 @@ fn show(app: &AppHandle) {
     }
 }
 
-/// Vypne démona, modely i aplikaci. Když agent pracuje, zeptá se.
+/// Vypne démona, modely i aplikaci. Okno zmizí hned; když agent pracuje, vrátí se s otázkou.
 fn quit(app: &AppHandle) {
     if QUITTING.swap(true, Ordering::SeqCst) {
         return;
     }
+    REOPEN.store(false, Ordering::SeqCst);
+    let was_visible = app
+        .get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.hide().is_ok());
     let app = app.clone();
     std::thread::spawn(move || {
         let tooltip = |t: &str| {
@@ -135,11 +149,25 @@ fn quit(app: &AppHandle) {
             "Golem is working.\n\nInterrupt it and quit?",
         );
         let done = match daemon::stop(&home, &addr, false) {
-            Ok(daemon::Stopped::Busy) if win::confirm(ask) => daemon::stop(&home, &addr, true),
+            Ok(daemon::Stopped::Busy) => {
+                if was_visible && let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                }
+                if win::confirm(ask) {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                    daemon::stop(&home, &addr, true)
+                } else {
+                    Ok(daemon::Stopped::Busy)
+                }
+            }
             r => r,
         };
+        let mut reopen = was_visible;
         match done {
-            Ok(daemon::Stopped::Done) => return app.exit(0),
+            Ok(daemon::Stopped::Done) if !REOPEN.load(Ordering::SeqCst) => return app.exit(0),
+            Ok(daemon::Stopped::Done) => reopen = true,
             Ok(daemon::Stopped::Busy) => {}
             Err(e) => win::error(&format!(
                 "{}\n\n{}",
@@ -149,6 +177,9 @@ fn quit(app: &AppHandle) {
         }
         tooltip("Golem");
         QUITTING.store(false, Ordering::SeqCst);
+        if reopen {
+            show(&app);
+        }
     });
 }
 
@@ -251,7 +282,11 @@ fn main() {
         .on_window_event(|window, e| {
             if let WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
-                let _ = window.hide();
+                if close_to_tray() {
+                    let _ = window.hide();
+                } else {
+                    quit(window.app_handle());
+                }
             }
         })
         .setup(move |app| {

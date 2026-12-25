@@ -29,6 +29,34 @@ export function settlePanel(req: number, result: { error?: string }) {
   else w.ok(result);
 }
 
+export type Tune = {
+  machine: { gpus: [string, number][]; cpu: string; cores: number; ram_gb: number; disk_free: number | null };
+  model: { id: string; name: string; installed: boolean; missing_bytes: number } | null;
+  /** Název modelu, který je zvolený teď. */
+  current: string | null;
+  /** Rychlejší model, který by se musel nejdřív stáhnout. */
+  better: { id: string; name: string; missing_bytes: number } | null;
+  changes: { path: string; from: string | number | boolean; to: string | number | boolean }[];
+  warnings: string[];
+  /** Ještě se nepoužilo, nebo se změnil počítač. */
+  wanted: boolean;
+  applied: string | null;
+  restart: boolean;
+  download: ModelsState["download"];
+};
+
+export type TelegramState = {
+  token: boolean;
+  bot: string | null;
+  enabled: boolean;
+  running: boolean;
+  users: { id: number; name: string | null }[];
+  /** Jednorázový kód, dokud se čeká na spárování. */
+  code: string | null;
+  project: string | null;
+  error: string | null;
+};
+
 export type UpdateState = {
   version: string;
   /** source = složka z gitu, setup = z instalátoru */
@@ -152,6 +180,8 @@ export interface SkillInfo {
   blocked: string[];
   usage: { count: number; last: string | null };
   chars: number;
+  /** Jen pro tyhle modely; prázdné = pro všechny. */
+  models: string[];
 }
 export interface Gap {
   topic: string;

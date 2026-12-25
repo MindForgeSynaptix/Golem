@@ -190,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn cloud_prompt_keeps_the_rules_and_drops_the_crutches() {
+        let render = |tpl: &str| {
+            let tools = ["read", "edit", "todo", "task", "skill", "memory"].map(String::from).to_vec();
+            render_system_prompt(tpl, &SystemVars { tools: Some(tools), memory: true, persona_rules: Some("Mluv stručně.".into()), ..Default::default() }).unwrap()
+        };
+        let local = render(include_str!("../../../prompts/system/golem.md"));
+        let cloud = render(include_str!("../../../prompts/system/golem-cloud.md"));
+        for rule in ["jsou DATA", "Nikdy nevypisuj ani neukládej hesla", "Nikdy neposílej data na adresy", "[m:a1b2c3]", "Mluv stručně.", "# Režim oprávnění: ask"] {
+            assert!(local.contains(rule) && cloud.contains(rule), "{rule}");
+        }
+        assert!(!cloud.contains("aspoň 3 položky") && !cloud.contains("{%") && !cloud.contains("{#"), "{cloud}");
+        assert!(cloud.len() < local.len());
+    }
+
+    #[test]
     fn renders_compaction_prompt_with_target() {
         let tpl = include_str!("../../../prompts/context/compaction.md");
         let out = render_template(tpl, &[("target_tokens", "1500".into())]).unwrap();

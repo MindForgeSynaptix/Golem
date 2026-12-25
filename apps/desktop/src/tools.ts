@@ -11,6 +11,7 @@ const LABELS: Record<string, string> = {
   web: "Web",
   task: "Subagent",
   advisor: tr("Poradce"),
+  golem_setup: tr("Nastavení Golema"),
   team: tr("Tým agentů"),
   todo: tr("Postup"),
   skill: tr("Dovednost"),

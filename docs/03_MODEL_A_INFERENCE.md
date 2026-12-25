@@ -59,21 +59,21 @@ rychlost** – před prací zavřít náročné aplikace. `--parallel 2` generov
 **Cache expertů a předvídání (25. 12. 2026, [F8-enginy](../eval/reports/F8-enginy.md),
 [F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)):** cache drží nejpoužívanější experty ve VRAM a ostatní dočítá z RAM,
 předvídání (MTP) navrhne dvě slova dopředu a model je naráz ověří; odpovědi se tím nemění. S llama.cpp b13710 píše výchozí
-Q2 v plné sestavě (131K, 4 sloty, obrázky na kartě) 44 tok/s česky a 43 v kódu, s b13141 to bylo 27 a 22.
+Q2 v plné sestavě (131K, 4 sloty, obrázky na kartě) 44 tok/s česky a 40 v kódu, s b13141 to bylo 27 a 22; ISTA 47 a 43.
 
 O sestavě rozhoduje démon při každém startu (`crates/golem-daemon/src/llama.rs`, stejně i `scripts/start_llm.py`), aby platila
 i změna kontextu, karty nebo jiný program na ní. Potřebu karty bere z `config/downloads.toml`, rezerva je 400 MiB:
 
 | Zbývá na kartě | Sestava |
 |---|---|
-| aspoň 700 MiB vedle modelu s předvídáním (`moe_fast`) | cache + MTP |
+| aspoň 1 400 MiB vedle modelu s předvídáním (`moe_fast`) | cache + MTP |
 | aspoň 500 MiB vedle modelu bez něj (`moe_cache`) | jen cache |
 | méně; celý model se vejde na kartu; RAM menší než model + 6 GB; víc karet; model bez změřené potřeby | `--fit` jako dřív |
 
 - **Načtení:** hledání expertů přímo na kartě funguje jen s `--load-mode none`, tedy s modelem celým v RAM. `load_mode = "auto"` ho zvolí,
   když je volná RAM aspoň o 4 GB větší než soubor modelu, jinak zůstane `mmap`. Start pak trvá 16–18 s.
-- **Embedding** (`[llm.embed] device = "auto"`) běží na kartě s méně než 11 GB volné paměti na procesoru. Bez jeho gigabajtu by se na 8 GB
-  předvídání nevešlo.
+- **Embedding** (`[llm.embed] device = "auto"`) běží na kartě s méně než 11 GB volné paměti na procesoru. Jeho gigabajt je na 8 GB kartě lepší dát
+  cache expertů.
 - **Ručně:** `moe_cache_mib` (0 = vypnuto), `mtp`, `load_mode`, `device`. Se starší llama.cpp se použije jen cache, bez předvídání.
 - Ověřeno jen na 8GB kartě. S engram tabulkou nic z toho nesouvisí, ta se čte z disku stejně.
 
@@ -360,7 +360,7 @@ Arbiter běží v démonu a půjčuje GPU procesům přes `/api/gpu` a `golem gp
 | Q4 páteř (`UD-Q4_K_M` 23,7 GB) + stejný engram (hardlink) | vyšší kvalita | pomalejší (~7–15 tok/s), víc čtení z disku |
 | REAP-prořezaný Qwen4 (trenažér, docs/09) | doménový model s méně experty → vejde se do 16 GB RAM | kvalita mimo doménu klesá |
 | Engram v jiné přesnosti (`--ple`, Q5_1 15 GB / IQ4_NL 11,5 GB) | kvalita vs. disk | ověřit benchmarkem |
-| 32 GB RAM | experti v RAM místo disku → vyšší tok/s, Q4 použitelné | hardware |
+| 32 GB RAM | experti v RAM místo disku → vyšší tok/s, Q4 použitelné, ale dvakrát pomalejší než Q2 a ISTA (F8); automatika ho volí od 48 GB | hardware |
 | Vzdálený GPU (RPC `ggml-rpc-server` / cloud) | větší modely | latence sítě |
 | Malý pomocný model (≤ 2B, CPU) | paralelní klasifikace/paměť bez slotu hlavního modelu | RAM navíc – až s 32 GB |
 

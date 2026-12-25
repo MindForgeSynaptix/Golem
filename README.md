@@ -31,8 +31,10 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 |---|---|
 | **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
 | **Rozhraní** | Desktopová aplikace, terminál, Telegram, API kompatibilní s OpenAI a protokol MCP. |
+| **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
 | **Připojené nástroje** | Servery MCP včetně obrázků, které vracejí. Vyzkoušeno s [Transcriptou](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
-| **Modely** | Výběr z lokálních modelů (Qwen4 ve dvou velikostech, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
+| **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
+| **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |
 | **Osobnost** | Základ bez zvláštní povahy, nebo profil s vlastním tónem a hlasem. První je Stoik podle antických stoiků. |
 | **Poradce** | Lokální model se může zeptat cloudového, když navrhuje postup nebo se zasekne. Má denní i chatový limit; v Nastavení se volí, jestli se ptá na souhlas vždy, nebo až po vyčerpání části limitu. |
 | **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
@@ -68,8 +70,9 @@ varování SmartScreen: *Další informace → Přesto spustit*. Podpis se přip
 
 | Model | Ke stažení | Paměť RAM |
 |---|---|---|
-| Qwen4 35B Q2 | 28,6 GB | 16 GB |
-| Qwen4 35B Q4 | 36,1 GB | 32 GB a více |
+| Qwen4 35B Q2 | 28,6 GB | 16 až 32 GB |
+| Qwen4 35B ISTA | 28,0 GB | 16 až 32 GB, o něco rychlejší než Q2 |
+| Qwen4 35B Q4 | 36,1 GB | 48 GB a více; s 32 GB funguje, ale píše dvakrát pomaleji |
 | Ternary Bonsai 27B | 8,3 GB | 16 GB |
 | Nemotron Cascade 3 30B | 24,5 GB | 32 GB a více |
 
@@ -131,9 +134,22 @@ Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
 
 ## Použití
 
-Na dvojklik: **`Start Golem.cmd`** otevře okno aplikace, která si sama pustí na pozadí démona s modely. Křížek okno
-jen schová do ikony u hodin, aby mohly pokračovat naplánované úlohy. **Ukončit Golema** v nabídce ikony (pravé
-tlačítko) nebo **`Stop Golem.cmd`** ukončí vše včetně modelů a uvolní paměť grafiky.
+Spustíš ho ikonou **Golem** na ploše nebo v nabídce Start (ze složky s kódem přes **`Start Golem.cmd`**). Démona s modely
+si pustí sám. **Křížkem okna** ho celý ukončíš a uvolníš paměť grafiky; když zrovna pracuje, nejdřív se zeptá. Mají-li
+dál běžet rutiny, Telegram nebo noční zlepšování, zapni **Nastavení → Obecné → Po zavření okna běžet dál**: křížek pak
+okno jen schová k hodinám.
+
+### Nastavení podle počítače
+
+Při prvním spuštění Golem nabídne návrh pro tvoji sestavu. Kdykoli později ho najdeš v **Nastavení → Lokální modely**,
+napíšeš do chatu „nastav se tak, abys na tomhle počítači pracoval co nejrychleji“, nebo v terminálu spustíš `golem tune`
+(`--apply` nastaví, `--undo` vrátí, `--measure` změří rychlost). Golem ukáže, co změní, a před zápisem se zeptá.
+
+### Telegram
+
+**Nastavení → Telegram** provede připojením: tlačítko nebo QR kód otevře BotFathera, jeho odpověď vložíš do pole a svůj
+telefon propojíš klepnutím na Start. Stačí i napsat Golemovi „nevím, jak tě připojit k Telegramu“, průvodce se ukáže
+přímo v chatu. Token bota zůstává ve Správci přihlašovacích údajů Windows a model ho nevidí.
 
 ### Aktualizace
 
@@ -174,7 +190,7 @@ hardwaru se budou lišit.
 
 | Úloha | Výsledek | Podrobnosti |
 |---|---|---|
-| Generování textu, Qwen4 35B Q2 v plné sestavě | 44 tokenů/s česky, 43 v kódu (Golem 1.2: 27 a 22) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| Generování textu, Qwen4 35B Q2 v plné sestavě | 44 tokenů/s česky, 40 v kódu (Golem 1.2: 27 a 22) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
 | Totéž s Qwen4 35B Q4 | 23 a 22 tokenů/s (dřív 12,5) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
 | Čtení dlouhého zadání, 7 700 tokenů | 8,2 s do prvního slova | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
 | První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
@@ -215,7 +231,7 @@ nastaví sám při každém startu podle volné paměti karty a RAM:
 - **načtení celého modelu do RAM**, když se tam vejde; start pak trvá asi 20 s.
 
 Když by na daném počítači nepomohly, zůstanou vypnuté. Ručně se mění v Nastavení, Pokročilé: `moe_cache_mib`, `mtp`,
-`load_mode`. Ověřené jsou u Qwen4 Q2 a Q4 na kartě s 8 GB.
+`load_mode`. Ověřené jsou u Qwen4 Q2, ISTA a Q4 na kartě s 8 GB.
 
 ## Stav projektu
 

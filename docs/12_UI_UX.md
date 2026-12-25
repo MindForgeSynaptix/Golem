@@ -54,7 +54,7 @@
 | Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač – ✅ „Zlepšování“: varianty s výsledkem a diffem, spuštění kola, nasazení, zkouška na části chatů, vrácení |
 | Média | galerie obrázků, audio/hudba knihovna, generování s parametry |
 | Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty). F2 ✅ panel Monitoring (dlaždice s průběhem, měřáky, tabulky Agent a Nástroje), VRAM/teplota ve stavovém řádku, `golem monitor` – [F2-monitoring](../eval/reports/F2-monitoring.md) |
-| Nastavení | ✅ Obecné (jazyk a běžné vypínače), Lokální modely (stažení, volba, smazání), Cloud a poradce (účty, limity, útrata), Pokročilé (všechny volby z `config/golem.toml`, hledání, návrat k výchozí); co potřebuje restart, to řekne. Persony, MCP a pluginy zatím v souborech (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
+| Nastavení | ✅ Obecné (jazyk a běžné vypínače), Lokální modely (nastavení podle počítače s návratem a měřením, stažení, volba, smazání), Cloud a poradce (účty, limity, útrata), Telegram (průvodce připojením, telefony s přístupem), Pokročilé (všechny volby z `config/golem.toml`, hledání, návrat k výchozí); co potřebuje restart, to řekne. Stejného průvodce i nastavení podle počítače ukáže v chatu nástroj `golem_setup`. Persony, MCP a pluginy zatím v souborech (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
 
 ## 4. Interakční principy
 
@@ -70,7 +70,7 @@
   aktualizace…; klik otevře relaci; schválení má vlastní dialog, otevřená relace s fokusem se
   nehlásí). Okno hlásí démonu fokus (`ui_focus`); bez fokusu přijde systémová notifikace
   Windows – [F2-notifikace](../eval/reports/F2-notifikace.md).
-- **Ikona u hodin**: aplikace si démona spustí sama. Křížek okno jen schová, klik na ikonu ho vrátí. „Ukončit Golema“ v nabídce ikony vypne okno, démona i modely; když agent pracuje, nejdřív se zeptá. Na jednu složku Golema běží jen jedna aplikace, další spuštění ukáže okno té první.
+- **Ikona u hodin**: aplikace si démona spustí sama. Křížek (i „Ukončit Golema“ v nabídce ikony) vypne okno, démona i modely; když agent pracuje, nejdřív se zeptá. S volbou „Po zavření okna běžet dál“ (`[app] close_to_tray`) křížek okno jen schová a klik na ikonu ho vrátí. Na jednu složku Golema běží jen jedna aplikace, další spuštění ukáže okno té první.
 
 ## 5. Typově bezpečné propojení
 

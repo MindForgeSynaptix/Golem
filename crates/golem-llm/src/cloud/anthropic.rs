@@ -139,7 +139,7 @@ impl ClaudeClient {
         let (system, messages) = messages(&req.messages, &self.replay);
         let mut body = json!({
             "model": self.model.id,
-            "max_tokens": self.model.max_output.min(64_000),
+            "max_tokens": self.model.max_output.min(128_000),
             "messages": messages,
             "cache_control": {"type": "ephemeral"},
         });

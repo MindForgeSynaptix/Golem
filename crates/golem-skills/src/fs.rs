@@ -32,6 +32,7 @@ pub struct FsSkills {
     pub warnings: Vec<String>,
     sources: Vec<(PathBuf, SkillSource)>,
     agent: String,
+    model: Vec<String>,
 }
 
 /// Rozdělí `SKILL.md` na frontmatter a tělo.
@@ -66,14 +67,21 @@ fn unquote(v: &str) -> String {
     }
 }
 
+/// `[a, b]` → položky.
+fn list(value: &str) -> Vec<String> {
+    let inner = value.trim().trim_start_matches('[').trim_end_matches(']');
+    inner.split(',').map(unquote).filter(|s| !s.is_empty()).collect()
+}
+
 /// Minimální čtení frontmatteru: klíče nejvyšší úrovně `name`, `description`, `version`,
-/// `agents` (`[a, b]`), `origin`. Vnořené bloky (`metadata:` …) se ignorují.
+/// `agents` a `models` (`[a, b]`), `origin`. Vnořené bloky (`metadata:` …) se ignorují.
 pub fn parse_meta(front: &str, path: &Path) -> Result<SkillMeta, String> {
     let mut meta = SkillMeta {
         name: String::new(),
         description: String::new(),
         version: None,
         agents: vec![],
+        models: vec![],
         origin: None,
         path: path.to_path_buf(),
     };
@@ -89,16 +97,8 @@ pub fn parse_meta(front: &str, path: &Path) -> Result<SkillMeta, String> {
             "description" => meta.description = unquote(value),
             "version" => meta.version = value.trim().parse().ok(),
             "origin" => meta.origin = Some(unquote(value)),
-            "agents" => {
-                meta.agents = value
-                    .trim()
-                    .trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .split(',')
-                    .map(unquote)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            }
+            "agents" => meta.agents = list(value),
+            "models" => meta.models = list(value),
             _ => {}
         }
     }
@@ -111,6 +111,12 @@ pub fn parse_meta(front: &str, path: &Path) -> Result<SkillMeta, String> {
 /// Je skill určený pro tohoto agenta? (`agents` prázdné, `all` nebo obsahuje jméno.)
 pub fn for_agent(meta: &SkillMeta, agent: &str) -> bool {
     meta.agents.is_empty() || meta.agents.iter().any(|a| a == "all" || a == agent)
+}
+
+/// Platí omezení `models` (dovednost, MCP server) pro model se značkami `tags`? Prázdné značky = kterýkoli model.
+pub fn for_model(models: &[String], tags: &[String]) -> bool {
+    let hit = |m: &String| m == "all" || tags.iter().any(|t| t == m || t.strip_prefix(m.as_str()).is_some_and(|r| r.starts_with('-')));
+    models.is_empty() || tags.is_empty() || models.iter().any(hit)
 }
 
 fn find_skill_files(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -135,12 +141,20 @@ fn find_skill_files(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 impl FsSkills {
     /// Načte skilly ze zdrojů v pořadí priority; `agent` filtruje podle `agents:`.
     pub fn scan(sources: &[(PathBuf, SkillSource)], agent: &str) -> Self {
+        Self::scan_for(sources, agent, &[])
+    }
+
+    /// Totéž jen pro model se značkami `model` (`for_model`). Ve stejném zdroji má verze psaná pro
+    /// daný model přednost před obecnou téhož jména.
+    pub fn scan_for(sources: &[(PathBuf, SkillSource)], agent: &str, model: &[String]) -> Self {
         let mut out = FsSkills {
             sources: sources.to_vec(),
             agent: agent.into(),
+            model: model.to_vec(),
             ..Default::default()
         };
         for (root, source) in sources {
+            let first = out.skills.len();
             let mut files = Vec::new();
             find_skill_files(root, 1, &mut files);
             for file in files {
@@ -162,15 +176,19 @@ impl FsSkills {
                         continue;
                     }
                 };
-                if !for_agent(&meta, agent) {
+                if !for_agent(&meta, agent) || !for_model(&meta.models, model) {
                     continue;
                 }
                 if meta.description.chars().count() > 160 {
                     out.warnings
                         .push(format!("{}: description má víc než 160 znaků", meta.name));
                 }
-                if out.skills.iter().any(|s| s.meta.name == meta.name) {
-                    continue; // vyšší priorita už má skill stejného jména
+                if let Some(i) = out.skills.iter().position(|s| s.meta.name == meta.name) {
+                    // vyšší priorita už má skill stejného jména; výjimka je verze pro tenhle model
+                    if !model.is_empty() && i >= first && out.skills[i].meta.models.is_empty() && !meta.models.is_empty() {
+                        out.skills[i].meta = meta;
+                    }
+                    continue;
                 }
                 out.skills.push(FsSkill {
                     meta,
@@ -217,7 +235,7 @@ impl FsSkills {
         let skill = match self.get(name).filter(|s| s.meta.path.is_file()) {
             Some(s) => s,
             None => {
-                fresh = Self::scan(&self.sources, &self.agent);
+                fresh = Self::scan_for(&self.sources, &self.agent, &self.model);
                 fresh.get(name).ok_or_else(|| {
                     format!(
                         "skill {name:?} neexistuje; dostupné: {}",
@@ -331,6 +349,30 @@ mod tests {
         assert_eq!(meta.agents, vec!["hermes", "golem"]);
         assert!(body.starts_with("# Tělo"));
         assert!(parse_meta("name: x", Path::new("p")).is_err());
+    }
+
+    #[test]
+    fn skills_follow_the_model() {
+        let dir = std::env::temp_dir().join(format!("golem-skills-model-{}", std::process::id()));
+        let put = |d: &str, front: &str| write(&dir.join(d).join("SKILL.md"), &format!("---\n{front}\n---\n{d}\n"));
+        put("a", "name: web\ndescription: obecná");
+        put("a-claude", "name: web\ndescription: pro Claude\nmodels: [claude]");
+        put("b", "name: kroky\ndescription: pro malý model\nmodels: [local]");
+        put("c", "name: opus\ndescription: jen Opus\nmodels: [claude-opus]");
+        let src = [(dir.clone(), SkillSource::Golem)];
+        let on = |tags: &[&str]| {
+            let tags: Vec<String> = tags.iter().map(|t| t.to_string()).collect();
+            let s = FsSkills::scan_for(&src, "golem", &tags);
+            (s.names().join(" "), s.load_body("web").unwrap())
+        };
+        let (names, body) = on(&["local", "qwen4-q2"]);
+        assert!(names == "web kroky" && body.contains("\na"), "{names} {body}");
+        let (names, body) = on(&["cloud", "claude", "claude-opus-5-6"]);
+        assert!(names == "web opus" && body.contains("a-claude"), "{names} {body}");
+        assert_eq!(on(&["cloud", "claude", "claude-haiku-5-5"]).0, "web");
+        // přehled dovedností ukáže všechny
+        assert_eq!(FsSkills::scan(&src, "golem").skills.len(), 3);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { panel, type FoundModel, type ModelQuants, type ModelsState } from "../panels";
+import { gb } from "../format";
 import { LOCALE, td, tr } from "../i18n";
 
 const quiet = "rounded-lg border border-rock-600 px-3 py-1 text-[13.5px] hover:bg-rock-800 disabled:opacity-45";
-const gb = (b: number) => `${(b / 1e9).toLocaleString(LOCALE, { maximumFractionDigits: b < 1e10 ? 1 : 0 })} GB`;
 const short = (n: number) => n.toLocaleString(LOCALE, { notation: "compact", maximumFractionDigits: 1 });
 const FIT = {
   gpu: { text: tr("Vejde se celý na grafiku, bude rychlý"), color: "text-moss" },

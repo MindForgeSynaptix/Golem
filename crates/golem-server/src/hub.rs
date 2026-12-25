@@ -234,6 +234,7 @@ pub struct Hub {
     pub(crate) restart: std::sync::atomic::AtomicBool,
     pub(crate) downloads: crate::settings::Downloads,
     pub(crate) updating: std::sync::Mutex<crate::settings::Updating>,
+    pub(crate) telegram: crate::telegram_link::TelegramLink,
     /// Čekající schválení: odpověď + zpráva pro klienty připojené později.
     approvals: std::sync::Mutex<HashMap<String, (oneshot::Sender<String>, ServerMsg)>>,
     /// Relace, jejíž KV je teď ve slotu 0.
@@ -332,6 +333,7 @@ impl Hub {
             restart: Default::default(),
             downloads: Default::default(),
             updating: Default::default(),
+            telegram: Default::default(),
             approvals: std::sync::Mutex::new(HashMap::new()),
             slot_owner: Mutex::new(None),
             clients: std::sync::atomic::AtomicUsize::new(0),
@@ -767,8 +769,17 @@ impl Hub {
             anyhow::bail!("veřejná persona běží jen na lokálním modelu");
         }
         {
-            let s = hs.session.lock().await;
+            let mut s = hs.session.lock().await;
             let mut record = hs.record.lock().await;
+            // každý druh modelu má svoje pokyny a dovednosti; nový model stejně čte chat od začátku
+            if record.state.get("model").and_then(Value::as_str) != model {
+                let variant = record.state.get("variant").and_then(Value::as_str);
+                let mut env = self.env.with_persona(hs.persona.as_ref().map(|p| (**p).clone())).with_model(model);
+                if let Some(v) = variant.and_then(|id| golem_app::evolve::find(&env, id).ok()) {
+                    env = v.env(&env)?;
+                }
+                s.set_system_prompt(env.system_prompt(&hs.project, "ask")?);
+            }
             match model {
                 Some(id) => record.state["model"] = json!(id),
                 None => {
@@ -802,7 +813,7 @@ impl Hub {
             return Ok(p.clone());
         }
         let (llm, limits) = self.chat_model(model).await?;
-        let mut env = self.env.with_persona(persona.map(|p| (**p).clone()));
+        let mut env = self.env.with_persona(persona.map(|p| (**p).clone())).with_model(model);
         if let Some(v) = &layer {
             env = v.env(&env)?;
         }
@@ -810,7 +821,7 @@ impl Hub {
             tracing::warn!("{w}");
         }
         let event_store: Arc<dyn EventStore> = self.store.clone();
-        let runtime = env.runtime(
+        let mut runtime = env.runtime(
             project,
             llm,
             Arc::new(HubApprover {
@@ -820,6 +831,9 @@ impl Hub {
             self.bus.clone(),
             &limits,
         )?;
+        if !persona.is_some_and(|p| p.is_public()) && env.persona_allows(golem_app::setup_tool::TOOL) {
+            runtime.tools.add(Arc::new(golem_app::setup_tool::SetupTool::new(&env)));
+        }
         for w in &runtime.hooks.warnings {
             tracing::warn!("{w}");
         }
@@ -1136,7 +1150,8 @@ impl Hub {
             parallel_readonly_tools: false,
             context: limits,
         };
-        let skills = self.env.skills(&hs.project);
+        let model = hs.model.lock().ok().and_then(|m| m.clone());
+        let skills = self.env.with_model(model.as_deref()).skills(&hs.project);
         let at = self.prepare.sent(&hs.id, &hs.project).filter(|_| voice).unwrap_or_else(chrono::Local::now);
         let (mut user, _) = golem_app::setup::with_skill_mentions(&skills, text);
         // zkrácené adresy, ať se dá přiložený obrázek použít v nástrojích (`edit` v image_generate)

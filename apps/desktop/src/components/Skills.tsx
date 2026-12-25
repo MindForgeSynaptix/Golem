@@ -157,6 +157,7 @@ function Row({ s, project, onData }: { s: SkillInfo; project: string | null; onD
       </p>
       {learned && s.ab && <Effect ab={s.ab} />}
       <p className="mt-1 text-[13px] text-rock-400">
+        {s.models.length > 0 && `${tr("Jen pro: {0}.", s.models.join(", "))} `}
         {s.state !== "external" && `${ORIGIN[s.origin] ?? s.origin}${learned ? tr(", verze {0}", s.version) : ""}. `}
         {s.usage.count > 0 ? tr("Použitá {0}, naposledy {1}", times(s.usage.count), day(s.usage.last!)) : waiting ? "" : tr("Zatím nepoužitá.")}
       </p>

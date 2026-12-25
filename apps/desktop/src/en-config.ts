@@ -1,6 +1,12 @@
 // Anglické vysvětlivky voleb (Nastavení, Pokročilé) podle cesty volby; české jsou komentáře v config/golem.toml.
 export const enConfig: Record<string, string> = {
   "app.language": "language of the interface, the voice and default answers",
+  "app.close_to_tray": "true = closing the window keeps Golem by the clock (Telegram, routines, nightly improvement); false = it quits, like other programs",
+  "connectors.telegram.project": "folder the bot works in until you pick another with /projekt; empty = the last one used",
+  "cloud.skills_index_max_tokens": "space for the skill list of cloud models; local models use [context]",
+  "skills.claude_code": "Claude in the chat also gets the skills saved for Claude Code (~/.claude/skills)",
+  "agent.guards.cloud.stall_nudges": "strong cloud models don't need these crutches; anything not listed here comes from [agent.guards]",
+  "agent.guards.cloud.plan_gate": "strong cloud models don't need these crutches; anything not listed here comes from [agent.guards]",
   "paths.llamacpp_dir": "b13710, CUDA 12.4; older builds from b13141 work too, only slower",
   "api.mode": "default mode; another one with the X-Golem-Mode header",
   "api.modes": "modes allowed over the API (auto and sandbox-yolo only if you know why)",

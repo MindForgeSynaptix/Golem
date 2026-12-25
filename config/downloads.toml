@@ -29,8 +29,10 @@ license = "NVIDIA CUDA EULA (knihovny runtime)"
 [qwen4-q2]
 kind = "model"
 name = "Qwen4 35B, menší (Q2)"
-about = "Doporučený pro počítače s 16 GB RAM. Vidí obrázky, česky mluví dobře."
+about = "Pro počítače s 16 až 32 GB RAM. Vidí obrázky, česky mluví dobře."
 ram_gb = 16
+# kdy ho smí Golem vybrat sám (`golem tune`): od kolika GB RAM; rank = rychlejší z rovnocenných má víc
+auto = { ram_gb = 16, rank = 1 }
 
 [qwen4-q2.launch]
 # kolik MiB karty zabere model s obrázky, ale bez cache expertů, a kolik přidá 1K kontextu (měřeno, eval/reports/F8-nova-llamacpp.md);
@@ -60,11 +62,47 @@ sha256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
 path = "model/mmproj-F16.gguf"
 license = "Apache-2.0"
 
+# stejně kvalitní jako Q2 (26 a 25 úloh z 31) a o něco rychlejší, eval/reports/F8-modely.md; druhá část je stejný soubor jako u Q2
+[qwen4-ista]
+kind = "model"
+name = "Qwen4 35B, rychlejší (ISTA)"
+about = "Pro počítače s 16 až 32 GB RAM. Stejně dobrý jako Q2, píše o něco rychleji. Vidí obrázky."
+ram_gb = 16
+auto = { ram_gb = 16, rank = 2 }
+
+[qwen4-ista.launch]
+# hustá část je o 184 MiB menší než u Q2
+moe_cache = { base_mib = 3570, per_1k_ctx_mib = 16.8 }
+moe_fast = { base_mib = 4040, per_1k_ctx_mib = 20.8, ubatch_size = 2048, mtp = 2 }
+model = "model/ISTA/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+
+[[qwen4-ista.file]]
+url = "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/5b8788d17dd22efd7ba0b78c05ac2d02ce35a121/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+size = 15537914144
+sha256 = "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"
+path = "model/ISTA/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+license = "Apache-2.0"
+
+[[qwen4-ista.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf"
+size = 11520258240
+sha256 = "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+path = "model/ISTA/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00002-of-00002.gguf"
+license = "Apache-2.0"
+
+[[qwen4-ista.file]]
+url = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf"
+size = 899283200
+sha256 = "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+path = "model/mmproj-F16.gguf"
+license = "Apache-2.0"
+
 [qwen4-q4]
 kind = "model"
 name = "Qwen4 35B, přesnější (Q4)"
-about = "Doporučený od 32 GB RAM. Stejný model s menší ztrátou přesnosti, vidí obrázky."
+about = "Doporučený od 48 GB RAM, s 32 GB píše dvakrát pomaleji než Q2. Stejný model s menší ztrátou přesnosti, vidí obrázky."
 ram_gb = 32
+auto = { ram_gb = 48 }
 
 [qwen4-q4.launch]
 moe_cache = { base_mib = 4180, per_1k_ctx_mib = 16.8 }

@@ -99,6 +99,19 @@ Jediné, v čem qwen4_fast zůstává napřed. Čtení je ale v úlohách Golema
 Nově prošly `retry-schedule` a `text-table`, nově neprošla `wordfreq-cli`; čtyři ostatní neúspěchy jsou stejné jako dřív. Jeden pokus nestačí
 na závěr, že je nová verze úspěšnější, ale zhoršení nic nenaznačuje.
 
+## Od jaké cache se předvídání vyplatí (doplněno 25. 12. 2026)
+
+ISTA, obrázky na kartě, embedding na procesoru, `none`, volných 7,9 GB karty. Předvídání si bere místo, které by jinak měla cache:
+
+| Kontext | s předvídáním | bez předvídání | rozdíl |
+|---|---|---|---|
+| 128K | cache 800: 41 / 41 | cache 1 800: 47 / 43 | −9 % |
+| 112K | cache 1 100: 42 / 42 | cache 2 000: 47 / 44 | −8 % |
+| 88K | cache 1 700: 55 / 55 | cache 2 400: 49 / 45 | +15 % |
+
+Čeština / kód v tok/s, průměr dvou zkoušek (u 88K dvou zahřátých). Golem proto předvídání zapíná až od 1 400 MiB, dřív od 700. Q2 na stejném
+počítači a s kontextem 128K: cache 1 600 bez předvídání, 44 / 40 tok/s, tedy asi o 6 % méně než ISTA.
+
 ## Co dát pryč z karty
 
 Na 8 GB se nevejde všechno. Výchozí Q2, 131K, MTP 2, `none`:

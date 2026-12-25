@@ -79,6 +79,9 @@ pub struct Group {
     /// Přidaný uživatelem z Hugging Face (`config/models.local.toml`).
     #[serde(skip)]
     pub custom: bool,
+    /// Smí ho Golem vybrat sám ([`crate::tune`])?
+    #[serde(default)]
+    pub auto: Option<Auto>,
     #[serde(default)]
     pub launch: toml::Table,
     /// Stupně přemýšlení (`reasoning_effort`), které šablona modelu nezná → nejbližší, který zná.
@@ -86,6 +89,16 @@ pub struct Group {
     pub efforts: BTreeMap<String, String>,
     #[serde(default)]
     pub file: Vec<FileEntry>,
+}
+
+/// Kdy se model hodí pro automatický výběr; hodnoty vycházejí z měření.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Auto {
+    /// RAM, od které je lepší volbou než méně náročné modely.
+    pub ram_gb: u64,
+    /// Mezi modely se stejnou `ram_gb` je vyšší rychlejší.
+    #[serde(default)]
+    pub rank: u32,
 }
 
 impl Group {
@@ -155,12 +168,6 @@ pub fn model(root: &Path, preset: &str) -> Option<Group> {
 /// Volby `[llm.main]` zvoleného modelu.
 pub fn launch(root: &Path, preset: &str) -> Option<toml::Table> {
     model(root, preset).map(|g| g.launch)
-}
-
-/// Doporučený hlavní model podle velikosti RAM (v GB).
-pub fn recommended_model(ram_gb: u64) -> &'static str {
-    // 32GB počítač hlásí o kousek méně
-    if ram_gb >= 30 { "qwen4-q4" } else { "qwen4-q2" }
 }
 
 // ---------------------------------------------------------------- stahování
@@ -718,7 +725,7 @@ mod tests {
         let env = crate::GolemEnv::load().unwrap();
         // jen nabídka z repozitáře, ne modely přidané na tomhle počítači
         let all = read(&env.root.join("config/downloads.toml")).unwrap();
-        assert_eq!(all.iter().filter(|(_, g)| g.is_model()).count(), 4);
+        assert_eq!(all.iter().filter(|(_, g)| g.is_model()).count(), 5);
         for (id, g) in &all {
             assert!(!g.name.is_empty(), "{id}");
             for f in g.files() {
@@ -731,9 +738,5 @@ mod tests {
                 assert!(g.ram_gb > 0 && launch(&env.root, id).is_some());
             }
         }
-        for id in [recommended_model(16), recommended_model(31)] {
-            assert!(all.iter().any(|(g, _)| g == id));
-        }
-        assert_ne!(recommended_model(15), recommended_model(31));
     }
 }

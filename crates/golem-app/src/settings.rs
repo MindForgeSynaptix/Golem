@@ -215,6 +215,10 @@ pub fn needs_restart(root: &Path, running: &toml::Value) -> bool {
             for k in ["cloud", "advisor", "app"] {
                 t.remove(k);
             }
+            // bota Telegramu server po změně spustí znovu sám
+            if let Some(c) = t.get_mut("connectors").and_then(|c| c.as_table_mut()) {
+                c.remove("telegram");
+            }
             if let Some(a) = t.get_mut("agent").and_then(|a| a.as_table_mut()) {
                 a.remove("default_persona");
             }

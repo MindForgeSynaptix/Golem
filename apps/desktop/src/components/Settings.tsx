@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { panel, usePanel, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState, type UpdateState } from "../panels";
+import { gb } from "../format";
 import { useGolem } from "../store";
 import { enConfig } from "../en-config";
 import { ModelSearch } from "./ModelSearch";
+import { TelegramSetup } from "./TelegramSetup";
+import { TuneCard } from "./TuneCard";
 import { LOCALE, lang, applyLanguage, td, tr } from "../i18n";
 
 const input = "rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5 placeholder:text-rock-500 focus-visible:outline-2 focus-visible:outline-glow";
 const quiet = "rounded-lg border border-rock-600 px-3 py-1 text-[13.5px] hover:bg-rock-800 disabled:opacity-45";
 const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-45";
-const gb = (b: number) => `${(b / 1e9).toLocaleString(LOCALE, { maximumFractionDigits: b < 1e10 ? 1 : 0 })} GB`;
 const usd = (n: number) => `${(n || 0).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
 
 type Save = (path: string, value: unknown) => void;
@@ -101,16 +103,16 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { path: "notifications.toast", label: tr("Zobrazovat i ve Windows") },
       { path: "notifications.sound", label: tr("Zvuk") },
       { path: "notifications.min_run_s", label: tr("Ohlásit konec práce delší než"), unit: "s", min: 0, max: 3600 },
-      { path: "connectors.telegram.enabled", label: tr("Telegram"), hint: tr("Ovládání Golema z telefonu; postup je v návodu") },
     ],
   },
   {
     title: tr("Na pozadí"),
     rows: [
+      { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Golem zůstane u hodin, takže dál funguje Telegram, rutiny a noční zlepšování. Vypnuté = křížek Golema ukončí.") },
       { path: "scheduler.enabled", label: tr("Rutiny"), hint: tr("Úkoly spouštěné v daný čas") },
       { path: "backup.enabled", label: tr("Noční zálohy") },
       { path: "backup.keep_days", label: tr("Zálohy nechávat"), unit: tr("dní"), min: 1, max: 365 },
-      { path: "evolve.enabled", label: tr("Noční zlepšování"), hint: tr("Golem na sobě v noci zkouší změny; přijmout je musíš ty") },
+      { path: "evolve.enabled", label: tr("Noční zlepšování"), hint: tr("Golem na sobě od jedné v noci zkouší změny, když v tu dobu běží; přijmout je musíš ty") },
       { path: "update.check", label: tr("Hlídat nové verze") },
     ],
   },
@@ -352,9 +354,11 @@ function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) 
     <>
       {data.download && <DownloadState d={data.download} onStop={() => act({ op: "models_stop" })} />}
       {note && <p className="mb-4 text-cinnabar">{note}</p>}
+      <Heading>{tr("Podle tohohle počítače")}</Heading>
+      <TuneCard onChange={onInstalled} />
       <Heading>{tr("Lokální model")}</Heading>
       <p className="max-w-[64ch] text-chalk-dim">
-        {tr("Běží na tomhle počítači a nic neposílá ven.")} {data.ram_gb && tr("Počítač má {0} GB paměti RAM: do 16 GB se hodí Qwen4 Q2, od 32 GB Qwen4 Q4.", data.ram_gb)}
+        {tr("Běží na tomhle počítači a nic neposílá ven.")} {data.ram_gb && tr("Počítač má {0} GB paměti RAM: do 32 GB se hodí Qwen4 Q2 nebo ISTA, od 48 GB Qwen4 Q4.", data.ram_gb)}
       </p>
       <ul className="mt-2 divide-y divide-rock-700">
         {data.items
@@ -529,6 +533,7 @@ function Cloud({ fields, save }: { fields: Map<string, SettingField>; save: Save
             rows={[
               { path: "cloud.daily_limit_usd", label: tr("Denní limit pro chaty"), hint: tr("Po vyčerpání Golem cloudový model do půlnoci nepoužije. 0 = bez limitu."), unit: tr("USD"), min: 0 },
               { path: "cloud.effort", label: tr("Jak důkladně přemýšlí"), hint: tr("Důkladnější je pomalejší a dražší"), options: EFFORT },
+              { path: "skills.claude_code", label: tr("Dovednosti z Claude Code"), hint: tr("Claude v chatu použije i ty, které máš uložené pro Claude Code") },
             ]}
           />
           <Spend title={tr("Chaty")} s={data.chat} />
@@ -615,6 +620,29 @@ function Personality({ fields, save }: { fields: Map<string, SettingField>; save
   );
 }
 
+// ---------------------------------------------------------------- Telegram
+
+const TELEGRAM: Row[] = [
+  { path: "connectors.telegram.enabled", label: tr("Telegram zapnutý") },
+  { path: "connectors.telegram.project", label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt") },
+  { path: "connectors.telegram.mode", label: tr("Kdy se ptá na svolení"), options: MODE_OPTIONS },
+  { path: "connectors.telegram.approvals", label: tr("Posílat žádosti o svolení"), hint: tr("I z práce, kterou jsi zadal v tomhle okně") },
+  { path: "connectors.telegram.notify_tasks", label: tr("Posílat výsledky rutin") },
+  { path: "notifications.telegram", label: tr("Posílat i ostatní oznámení") },
+  { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Bez toho Telegram po zavření okna přestane odpovídat") },
+];
+
+function Telegram({ fields, save, reload }: { fields: Map<string, SettingField>; save: Save; reload: () => void }) {
+  return (
+    <>
+      <p className="mb-4 max-w-[64ch] text-chalk-dim">{tr("Zadávej Golemovi úkoly z telefonu a schvaluj, co smí udělat. Funguje, když je počítač zapnutý a Golem běží.")}</p>
+      <TelegramSetup onChange={reload} />
+      <Heading>{tr("Chování")}</Heading>
+      <Rows rows={TELEGRAM} fields={fields} save={save} />
+    </>
+  );
+}
+
 // ---------------------------------------------------------------- pokročilé
 
 function Advanced({ fields, save }: { fields: SettingField[]; save: Save }) {
@@ -676,6 +704,7 @@ const TABS = [
   { id: "personality", label: tr("Osobnost") },
   { id: "models", label: tr("Lokální modely") },
   { id: "cloud", label: tr("Cloud a poradce") },
+  { id: "telegram", label: tr("Telegram") },
   { id: "advanced", label: tr("Pokročilé") },
 ] as const;
 export type SettingsTab = (typeof TABS)[number]["id"];
@@ -764,6 +793,7 @@ export function Settings() {
         {data && tab === "personality" && <Personality fields={fields} save={save} />}
         {data && tab === "models" && <Models save={save} onInstalled={reload} />}
         {data && tab === "cloud" && <Cloud fields={fields} save={save} />}
+        {data && tab === "telegram" && <Telegram fields={fields} save={save} reload={reload} />}
         {data && tab === "advanced" && <Advanced fields={data.fields} save={save} />}
       </div>
     </div>

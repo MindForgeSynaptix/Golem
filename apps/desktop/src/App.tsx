@@ -17,6 +17,7 @@ import { Skills } from "./components/Skills";
 import { Sidebar } from "./components/Sidebar";
 import { Toasts } from "./components/Toasts";
 import { usePushToTalk } from "./components/Voice";
+import { usePanel, type Tune } from "./panels";
 import { tr } from "./i18n";
 
 function PlanBar() {
@@ -43,6 +44,24 @@ function PlanBar() {
 const IDEAS = [tr("Projdi projekt a vysvětli mi, jak je postavený"), tr("Spusť testy a oprav, co nefunguje"), tr("Navrhni, co by se tu dalo zlepšit")];
 
 /** Prázdná plocha: nový chat, nebo proč to teď nejde. */
+/** První spuštění nebo jiný počítač: nabídnout nastavení podle sestavy. */
+function TuneOffer() {
+  const { data } = usePanel<Tune>({ op: "tune" }, 0);
+  if (!data?.wanted || (!data.changes.length && data.model?.installed !== false)) return null;
+  const open = () => {
+    useGolem.setState({ settingsTab: "models" });
+    useGolem.getState().setView("settings");
+  };
+  return (
+    <div className="mt-6 flex max-w-[640px] flex-wrap items-center gap-3 rounded-2xl border border-rock-700 bg-rock-850 px-4 py-3 text-left">
+      <p className="min-w-[240px] flex-1">{tr("Golem se umí nastavit podle tohohle počítače: vybere model a volby, se kterými poběží nejrychleji.")}</p>
+      <button type="button" onClick={open} className="rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110">
+        {tr("Ukázat návrh")}
+      </button>
+    </div>
+  );
+}
+
 function Home() {
   const { link, linkError, project, setInsert } = useGolem();
   const down = link === "closed" || link === "unauthorized";
@@ -75,6 +94,7 @@ function Home() {
               ))}
             </div>
           )}
+          {link === "open" && <TuneOffer />}
         </>
       )}
     </div>

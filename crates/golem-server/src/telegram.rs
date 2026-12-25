@@ -62,7 +62,8 @@ pub struct PublicBot {
 impl PublicBot {
     /// `[connectors.telegram.public]`; persona musí mít policy profil (jinak se nezapne).
     fn from_config(hub: &Hub) -> Option<Self> {
-        let get = |k: &str| hub.config(&["connectors", "telegram", "public", k]);
+        let live = hub.env().live();
+        let get = |k: &str| live.get("connectors")?.get("telegram")?.get("public")?.get(k).cloned();
         if !get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
             return None;
         }
@@ -101,7 +102,9 @@ impl PublicBot {
 impl TelegramConfig {
     /// `[connectors.telegram]`; `Ok(None)` = vypnuto.
     pub fn from_config(hub: &Hub, data_dir: &Path) -> anyhow::Result<Option<Self>> {
-        let get = |k: &str| hub.config(&["connectors", "telegram", k]);
+        // živé nastavení: bota jde zapnout i za běhu démona
+        let live = hub.env().live();
+        let get = |k: &str| live.get("connectors")?.get("telegram")?.get(k).cloned();
         if !get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
             return Ok(None);
         }
@@ -109,7 +112,7 @@ impl TelegramConfig {
             .and_then(|v| v.as_str().map(str::to_string))
             .unwrap_or_else(|| "golem-telegram".into());
         let token = golem_app::secrets::get(&account)?.ok_or_else(|| {
-            anyhow!("token bota není uložený (účet {account}) – ulož ho příkazem `golem telegram token`")
+            anyhow!("token bota není uložený (účet {account}); připoj ho v Nastavení, Telegram, nebo příkazem `golem telegram token`")
         })?;
         let strs = |k: &str, d: &[&str]| -> Vec<String> {
             get(k)
@@ -126,7 +129,7 @@ impl TelegramConfig {
                 .and_then(|v| v.as_array().cloned())
                 .map(|a| a.iter().filter_map(|x| x.as_integer()).collect())
                 .unwrap_or_default(),
-            project: get("project").and_then(|v| v.as_str().map(str::to_string)),
+            project: get("project").and_then(|v| v.as_str().map(str::to_string)).filter(|p| !p.trim().is_empty()),
             mode: get("mode")
                 .and_then(|v| v.as_str().map(str::to_string))
                 .unwrap_or_else(|| "ask".into()),
@@ -211,6 +214,8 @@ pub struct TelegramBot {
     /// Zprávy se žádostí o schválení: request_id → (chat, zpráva, text).
     approval_msgs: Mutex<HashMap<String, Vec<SentApproval>>>,
     unknown_seen: Mutex<HashSet<i64>>,
+    /// Vlastníci: `allowed` z nastavení a kdo se spároval za běhu.
+    owners: Mutex<HashSet<i64>>,
     /// Chaty, ve kterých právě běží agent.
     active: Mutex<HashSet<i64>>,
     /// Cizí uživatelé veřejného chatbota, kteří psali (smí dostat odpověď).
@@ -303,6 +308,10 @@ fn approval_detail(args: &Value) -> String {
     redact(&head_chars(&detail, 1500))
 }
 
+const WELCOME: &str = "Hotovo, jsme propojení. Napiš mi úkol jako v okně Golema a já ho udělám na tvém počítači.\n\n\
+Když budu potřebovat svolení, pošlu ti zprávu s tlačítky. Co dalšího umím, ukáže /help.\n\n\
+Odpovídám, jen když je počítač zapnutý a Golem běží.";
+
 const HELP: &str = "GOLEM na Telegramu. Napiš úkol a agent ho udělá v nastaveném projektu.\n\n\
 /projekt – ukáže projekt a známé projekty; /projekt <cesta nebo jméno> – přepne\n\
 /nova – další zpráva začne novou relaci\n\
@@ -320,6 +329,7 @@ impl TelegramBot {
             .unwrap_or_default();
         Arc::new(Self {
             api: BotApi::new(&cfg.api_url, &cfg.token),
+            owners: Mutex::new(cfg.allowed.iter().copied().collect()),
             cfg,
             hub,
             chats: Mutex::new(chats),
@@ -329,6 +339,19 @@ impl TelegramBot {
             public_chats: Mutex::new(HashSet::new()),
             rate: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn is_owner(&self, id: i64) -> bool {
+        self.owners.lock().is_ok_and(|o| o.contains(&id))
+    }
+
+    fn owners(&self) -> Vec<i64> {
+        self.owners.lock().map(|o| o.iter().copied().collect()).unwrap_or_default()
+    }
+
+    /// Projekt chatu: zvolený přes /projekt, jinak z nastavení.
+    fn project(&self, st: &ChatState) -> Option<String> {
+        st.project.clone().or(self.cfg.project.clone()).or_else(|| self.hub.telegram_project())
     }
 
     fn chat(&self, id: i64) -> ChatState {
@@ -358,7 +381,7 @@ impl TelegramBot {
     /// Odeslání zprávy – jen povoleným uživatelům (soukromý chat má ID uživatele).
     async fn send(&self, chat: i64, text: &str, keyboard: Option<Value>) -> Option<i64> {
         let public = self.public_chats.lock().map(|p| p.contains(&chat)).unwrap_or(false);
-        if !self.cfg.allowed.contains(&chat) && !public {
+        if !self.is_owner(chat) && !public {
             tracing::warn!("Telegram: zpráva pro {chat} mimo allowed_user_ids neodešla");
             return None;
         }
@@ -382,6 +405,22 @@ impl TelegramBot {
         for (i, p) in parts.into_iter().enumerate() {
             let k = if i + 1 == n { kb.take() } else { None };
             self.send(chat, &p, k).await;
+        }
+    }
+
+    /// Nabídka příkazů u pole pro zprávu.
+    async fn set_commands(&self) {
+        let list = [
+            ("projekt", "ukázat nebo přepnout projekt"),
+            ("nova", "začít novou relaci"),
+            ("rezim", "kdy se ptám na svolení"),
+            ("stop", "zastavit práci"),
+            ("stav", "co právě dělám"),
+            ("help", "nápověda"),
+        ];
+        let commands: Vec<Value> = list.iter().map(|(c, d)| json!({"command": c, "description": d})).collect();
+        if let Err(e) = self.api.call("setMyCommands", json!({"commands": commands}), Duration::from_secs(15)).await {
+            tracing::debug!("{e}");
         }
     }
 
@@ -415,6 +454,7 @@ impl TelegramBot {
         loop {
             match self.api.call("getMe", json!({}), Duration::from_secs(20)).await {
                 Ok(me) => {
+                    self.hub.telegram_error(None);
                     tracing::info!(
                         "Telegram: bot @{} pro {} uživatel(e)",
                         me["username"].as_str().unwrap_or("?"),
@@ -424,10 +464,12 @@ impl TelegramBot {
                 }
                 Err(e) if e.to_string().contains("Unauthorized") || e.to_string().contains("Not Found") => {
                     tracing::warn!("Telegram vypnut: {e} (token: `golem telegram token`)");
+                    self.hub.telegram_error(Some(&e.to_string()));
                     return;
                 }
                 Err(e) => {
                     tracing::warn!("{e} – další pokus za {backoff} s");
+                    self.hub.telegram_error(Some(&e.to_string()));
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
                         _ = shutdown.changed() => return,
@@ -471,6 +513,9 @@ impl TelegramBot {
             };
             match r {
                 Ok(list) => {
+                    if backoff > 1 {
+                        self.hub.telegram_error(None);
+                    }
                     backoff = 1;
                     for u in list.as_array().cloned().unwrap_or_default() {
                         offset = offset.max(u["update_id"].as_i64().unwrap_or(0) + 1);
@@ -480,6 +525,7 @@ impl TelegramBot {
                 }
                 Err(e) => {
                     tracing::warn!("{e} – další pokus za {backoff} s");
+                    self.hub.telegram_error(Some(&e.to_string()));
                     tokio::select! {
                         _ = tokio::time::sleep(Duration::from_secs(backoff)) => {}
                         _ = shutdown.changed() => break,
@@ -514,7 +560,7 @@ impl TelegramBot {
     /// Je odesílatel povolený? Neznámé zapíše (jednou) do logu a auditu.
     async fn allowed(&self, from: &Value) -> bool {
         let id = from["id"].as_i64().unwrap_or(0);
-        if self.cfg.allowed.contains(&id) {
+        if self.is_owner(id) {
             return true;
         }
         let first = self.unknown_seen.lock().map(|mut s| s.insert(id)).unwrap_or(false);
@@ -534,7 +580,18 @@ impl TelegramBot {
             return;
         }
         let from = m["from"]["id"].as_i64().unwrap_or(0);
-        if !self.cfg.allowed.contains(&from)
+        // první zpráva po připojení: kód, který Golem ukázal v okně
+        if let Some(text) = m["text"].as_str()
+            && self.hub.telegram_accept(text, &m["from"]).await
+        {
+            if let Ok(mut o) = self.owners.lock() {
+                o.insert(from);
+            }
+            self.set_commands().await;
+            self.send(from, WELCOME, None).await;
+            return;
+        }
+        if !self.is_owner(from)
             && let Some(public) = self.cfg.public.clone()
             && public.admits(from)
         {
@@ -635,7 +692,7 @@ impl TelegramBot {
                 self.send(chat, HELP, None).await;
             }
             "projekt" if arg.is_empty() => {
-                let current = st.project.clone().or(self.cfg.project.clone());
+                let current = self.project(&st);
                 let known = self.hub.projects().await.unwrap_or_default();
                 let list: Vec<String> = known
                     .iter()
@@ -760,7 +817,7 @@ impl TelegramBot {
                     &format!(
                         "Persona: {}\nProjekt: {}\nRelace: {}\nRežim: {}\nAgent: {}",
                         st.persona.as_deref().unwrap_or("výchozí"),
-                        st.project.or(self.cfg.project.clone()).as_deref().unwrap_or("není nastavený"),
+                        self.project(&st).as_deref().unwrap_or("není nastavený"),
                         st.session_id.as_deref().unwrap_or("nová"),
                         st.mode.unwrap_or(self.cfg.mode.clone()),
                         match (mine, running.is_some()) {
@@ -872,7 +929,7 @@ impl TelegramBot {
         let project = match &public_persona {
             Some(id) => self.hub.persona_workspace(id).ok().map(|p| p.to_string_lossy().to_string()),
             None if who == Who::Public => None,
-            None => st.project.clone().or(self.cfg.project.clone()),
+            None => self.project(&st),
         };
         let Some(project) = project else {
             let msg = match who {
@@ -1091,7 +1148,7 @@ impl TelegramBot {
                         {"text": "Zamítnout", "callback_data": format!("ap:{request_id}:deny")}
                     ]]);
                     let mut sent = Vec::new();
-                    for &user in &self.cfg.allowed {
+                    for user in self.owners() {
                         if let Some(m) = self.send(user, &text, Some(kb.clone())).await {
                             sent.push(SentApproval { chat: user, msg: m, text: text.clone() });
                         }
@@ -1135,7 +1192,7 @@ impl TelegramBot {
                         _ => "🔔",
                     };
                     let text = format!("{icon} {}\n{}", n.title, redact(&head_chars(&n.body, 1000)));
-                    for &user in &self.cfg.allowed {
+                    for user in self.owners() {
                         self.send(user, &text, None).await;
                     }
                 }
@@ -1161,7 +1218,7 @@ impl TelegramBot {
                             3000
                         ))
                     );
-                    for &user in &self.cfg.allowed {
+                    for user in self.owners() {
                         self.send(user, &text, None).await;
                     }
                 }

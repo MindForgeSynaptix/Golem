@@ -8,6 +8,7 @@ import { Icon } from "./Icon";
 import { Markdown } from "./Markdown";
 import { SubagentLinks } from "./Subagent";
 import { ReadAloud } from "./Voice";
+import { SetupCard } from "./SetupCard";
 import { LOCALE, tr } from "../i18n";
 
 function argSummary(args: unknown, root?: string, preview?: string): string {
@@ -22,6 +23,8 @@ function argSummary(args: unknown, root?: string, preview?: string): string {
     const target = preview?.match(/^Hotovo \([^:)]*: ([^\n]*?)(?:, otevřelo se nové okno)?\)\. /)?.[1];
     return [a.text ?? a.keys ?? a.find, target].filter((v) => typeof v === "string").join(" → ");
   }
+  if (a.topic === "telegram") return "Telegram";
+  if (a.topic === "computer") return tr("podle počítače");
   const s = JSON.stringify(a);
   return s === "{}" ? "" : s;
 }
@@ -77,6 +80,7 @@ function ToolStep({ step }: { step: Extract<Step, { kind: "tool" }> }) {
           <ChatImages images={step.images} />
         </div>
       )}
+      {step.tool === "golem_setup" && step.status === "ok" && <SetupCard topic={args.topic} />}
       {!!step.subs?.length && <SubagentLinks sessions={step.subs} />}
       {open && (
         <div className="unfold mt-1.5 mb-1 space-y-1.5">

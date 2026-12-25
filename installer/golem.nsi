@@ -97,7 +97,7 @@ Page custom DownloadPage DownloadLeave
 !macroend
 !insertmacro T T_Welcome "Golem ${VERSION}" "Golem ${VERSION}"
 !insertmacro T T_WelcomeText "Golem je osobní AI agent, který běží přímo na tomhle počítači.$\r$\n$\r$\nV dalších krocích vybereš modely a složku. Vybrané modely se stáhnou rovnou při instalaci, mají ale desítky GB. Stahování jde kdykoli přerušit a dokončit později v aplikaci.$\r$\n$\r$\nLokální modely potřebují grafickou kartu NVIDIA a aspoň 16 GB RAM." "Golem is a personal AI agent that runs right on this computer.$\r$\n$\r$\nNext you will choose models and a folder. The chosen models are downloaded during installation, but they take tens of GB. You can stop the download at any time and finish it later in the app.$\r$\n$\r$\nLocal models need an NVIDIA graphics card and at least 16 GB of RAM."
-!insertmacro T T_Pick "Tenhle počítač má $Ram GB RAM. Máš-li 16 GB, zvol Qwen4 Q2, od 32 GB Qwen4 Q4. Všechno ostatní jde přidat i později v Nastavení." "This computer has $Ram GB of RAM. With 16 GB choose Qwen4 Q2, from 32 GB choose Qwen4 Q4. Everything else can be added later in Settings."
+!insertmacro T T_Pick "Tenhle počítač má $Ram GB RAM. Do 32 GB zvol Qwen4 Q2, od 48 GB Qwen4 Q4. Všechno ostatní jde přidat i později v Nastavení." "This computer has $Ram GB of RAM. Up to 32 GB choose Qwen4 Q2, from 48 GB choose Qwen4 Q4. Everything else can be added later in Settings."
 !insertmacro T T_Folder "Všechno se uloží do jedné složky: program, modely i tvoje data. Vyber disk, kde je dost místa." "Everything is kept in one folder: the program, the models and your data. Choose a drive with enough space."
 !insertmacro T T_Run "Spustit Golema" "Start Golem"
 !insertmacro T T_Finish "Golem je nainstalovaný. Po zavření okna zůstává běžet, najdeš ho v ikonách u hodin.$\r$\n$\r$\nChybějící modely stáhneš v aplikaci: Nastavení, Lokální modely. Účet Claude nebo OpenAI připojíš v Nastavení, Cloud a poradce." "Golem is installed. It keeps running after you close its window; you will find it among the icons near the clock.$\r$\n$\r$\nDownload missing models in the app: Settings, Local models. Connect a Claude or OpenAI account in Settings, Cloud and advisor."
@@ -294,7 +294,8 @@ Function .onInit
   ${EndIf}
   System::Int64Op $0 / 1048576
   Pop $Ram
-  ${If} $Ram >= 30
+  ; s 32 GB píše Q4 dvakrát pomaleji než Q2 (eval/reports/F8-nova-llamacpp.md)
+  ${If} $Ram >= 46
     StrCpy $Best "qwen4-q4"
     !insertmacro SelectSection ${Sec_qwen4_q4}
   ${Else}

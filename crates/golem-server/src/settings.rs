@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
-use golem_app::{catalog, cloud, settings, update};
+use golem_app::{catalog, cloud, settings, tune, update};
 use golem_llm::cloud::Provider;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,6 +15,12 @@ use crate::Hub;
 #[derive(Clone, Deserialize)]
 #[serde(transparent)]
 pub struct Secret(String);
+
+impl Secret {
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
 
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -62,6 +68,9 @@ impl Hub {
         self.audit("settings.changed", json!({"path": path, "value": value})).await;
         if path.starts_with("cloud.") || path.starts_with("advisor.") {
             self.reset_cloud().await;
+        }
+        if path.starts_with("connectors.telegram.") {
+            self.telegram_start().await;
         }
         self.settings()
     }
@@ -119,7 +128,7 @@ impl Hub {
         Ok(json!({
             "items": items,
             "ram_gb": ram,
-            "recommended": ram.map(catalog::recommended_model),
+            "recommended": ram.and_then(|r| golem_app::tune::pick(&all, &env.root, r, 0)),
             // zvolený v nastavení a ten, se kterým démon opravdu běží
             "selected": preset(&live),
             "running": preset(&env.config),
@@ -207,6 +216,45 @@ impl Hub {
         let freed = catalog::remove(&self.env().root, id)?;
         self.audit("models.removed", json!({"item": id, "bytes": freed})).await;
         self.models()
+    }
+
+    /// Nastavení podle počítače (`golem_app::tune`).
+    pub(crate) async fn tune(&self) -> anyhow::Result<Value> {
+        let env = self.env();
+        let machine = tune::Machine::detect(&env.root).await;
+        let wanted = tune::wanted(env, &machine);
+        let mut v = serde_json::to_value(tune::plan(&env.root, machine)?)?;
+        // název modelu, který je zvolený teď
+        let preset = env.live().get("llm").and_then(|l| l.get("main")?.get("preset")?.as_str().map(String::from));
+        v["current"] = json!(catalog::load(&env.root)?.into_iter().find(|(id, _)| Some(id) == preset.as_ref()).map(|(_, g)| g.name));
+        v["wanted"] = wanted.into();
+        v["applied"] = json!(tune::applied(env).map(|a| a.at));
+        v["restart"] = (self.downloads.fresh.load(Ordering::Relaxed) || settings::needs_restart(&env.root, &env.config)).into();
+        v["download"] = json!(self.downloads.progress.lock().ok().and_then(|p| p.clone()));
+        Ok(v)
+    }
+
+    pub(crate) async fn tune_apply(&self) -> anyhow::Result<Value> {
+        let env = self.env();
+        let plan = tune::plan(&env.root, tune::Machine::detect(&env.root).await)?;
+        tune::apply(env, &plan)?;
+        self.audit("tune.applied", json!({"changes": plan.changes, "model": plan.model.map(|m| m.id)})).await;
+        self.tune().await
+    }
+
+    pub(crate) async fn tune_undo(&self) -> anyhow::Result<Value> {
+        tune::undo(self.env())?;
+        self.audit("tune.undone", json!({})).await;
+        self.tune().await
+    }
+
+    pub(crate) async fn tune_measure(&self) -> anyhow::Result<Value> {
+        if self.running_session().await.is_some() {
+            bail!("Golem právě pracuje, měření by bylo zkreslené; zkus to, až skončí");
+        }
+        let speed = tune::measure(self.env()).await?;
+        self.audit("tune.measured", json!({"tok_s": speed})).await;
+        Ok(json!({"tok_s": speed}))
     }
 
     /// Restart démona i s modelem. Když agent pracuje, odmítne.

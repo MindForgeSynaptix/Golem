@@ -162,6 +162,18 @@ enum Command {
         #[command(subcommand)]
         action: Option<models::ModelsAction>,
     },
+    /// Nastaví Golema podle tohohle počítače: model, kontext a výkonnostní volby
+    Tune {
+        /// Nastavit rovnou, jinak jen návrh
+        #[arg(long, conflicts_with = "undo")]
+        apply: bool,
+        /// Vrátit nastavení před prvním automatickým
+        #[arg(long)]
+        undo: bool,
+        /// Změřit rychlost běžícího modelu
+        #[arg(long)]
+        measure: bool,
+    },
     /// Stav démona, modelů a GPU
     Status,
     /// Vypne démona i s modely (jako Ctrl+C v jeho okně)
@@ -1259,6 +1271,33 @@ async fn stop(force: bool) -> anyhow::Result<i32> {
     Ok(1)
 }
 
+/// `golem tune`: návrh, zápis, návrat a krátké měření.
+async fn tune(apply: bool, undo: bool, measure: bool) -> anyhow::Result<()> {
+    use golem_app::tune;
+    let env = GolemEnv::load()?;
+    if undo {
+        tune::undo(&env)?;
+        println!("Vráceno původní nastavení. Platí po restartu Golema.");
+        return Ok(());
+    }
+    let plan = tune::plan(&env.root, tune::Machine::detect(&env.root).await)?;
+    print!("{}", plan.text());
+    if apply {
+        tune::apply(&env, &plan)?;
+        println!("\nZapsáno. Platí po restartu Golema, vrátíš to příkazem golem tune --undo");
+        if let Some(m) = plan.model.filter(|m| !m.installed) {
+            println!("Model ještě stáhni: golem models install {}, potom znovu golem tune --apply", m.id);
+        }
+    } else if !plan.changes.is_empty() {
+        println!("\nNastavit: golem tune --apply");
+    }
+    if measure {
+        let speed = tune::measure(&env).await?;
+        println!("Model teď píše {} tokenů/s.", speed.to_string().replace('.', ","));
+    }
+    Ok(())
+}
+
 async fn status(cli: &Cli) -> anyhow::Result<()> {
     let env = GolemEnv::load()?;
     let host = env
@@ -1384,6 +1423,7 @@ async fn run() -> anyhow::Result<()> {
         (None, Some(Command::Run { workflow })) => {
             println!("[F2] workflow {workflow} zatím není implementován")
         }
+        (None, Some(Command::Tune { apply, undo, measure })) => tune(*apply, *undo, *measure).await?,
         (None, Some(Command::Status)) => status(&cli).await?,
         (None, Some(Command::Models { action })) => {
             let code = models::run(&GolemEnv::load()?, action.clone()).await?;

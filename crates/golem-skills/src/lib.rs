@@ -19,6 +19,9 @@ pub struct SkillMeta {
     pub version: Option<u32>,
     #[serde(default)]
     pub agents: Vec<String>,
+    /// Pro které modely je (`local`, `cloud`, `claude`, `openai`, začátek názvu); prázdné = pro všechny.
+    #[serde(default)]
+    pub models: Vec<String>,
     #[serde(default)]
     pub origin: Option<String>,
     #[serde(skip)]

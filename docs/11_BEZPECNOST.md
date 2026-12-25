@@ -101,6 +101,8 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
   Telegram prochází redakcí tajných údajů; token je v Credential Manageru (`golem/<účet>`),
   chyby HTTP se logují bez URL s tokenem; zprávy starší než `max_age_s` se nespustí; režimy
   jen z `[connectors.telegram] modes` (ne auto/sandbox-yolo).
+  Průvodce v okně (25. 12. 2026): token jde z pole rovnou do Credential Manageru, model ani chat ho nevidí;
+  telefon se přidá jen jednorázovým kódem, který platí 30 minut a funguje jen v soukromém chatu.
 - Persony s policy profilem (F2): profil jen zpřísňuje (rozhoduje přísnější z výchozí policy
   a profilu), na nic se neptají (zamítnutí místo dotazu), nemají subagenty, instrukce projektu
   ani skilly vlastníka a běží v `data/personas/<id>/workspace`. Veřejný chatbot na Telegramu

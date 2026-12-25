@@ -153,9 +153,9 @@ pub fn ram_total_mib() -> Option<u64> {
     ram_mib().map(|(_, total)| total)
 }
 
-/// Maska výkonných jader procesoru, který má dva druhy (Intel od 12. generace); jinak `None`.
+/// Logické procesory, jak je popisuje Windows.
 #[cfg(windows)]
-pub fn fast_cpus() -> Option<u64> {
+fn cpu_sets() -> Option<Vec<windows_sys::Win32::System::SystemInformation::SYSTEM_CPU_SET_INFORMATION>> {
     use windows_sys::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
     let mut len = 0u32;
     // SAFETY: první volání jen zjistí potřebnou velikost.
@@ -166,8 +166,15 @@ pub fn fast_cpus() -> Option<u64> {
     if buf.is_empty() || unsafe { GetSystemCpuSetInformation(buf.as_mut_ptr(), len, &mut len, std::ptr::null_mut(), 0) } == 0 {
         return None;
     }
+    buf.truncate(len as usize / step);
+    Some(buf)
+}
+
+/// Maska výkonných jader procesoru, který má dva druhy (Intel od 12. generace); jinak `None`.
+#[cfg(windows)]
+pub fn fast_cpus() -> Option<u64> {
     // SAFETY: systém vyplnil položky typu CpuSet (jiný typ neexistuje).
-    let cpus: Vec<(u8, u8)> = buf.iter().take(len as usize / step).map(|c| unsafe { (c.Anonymous.CpuSet.LogicalProcessorIndex, c.Anonymous.CpuSet.EfficiencyClass) }).collect();
+    let cpus: Vec<(u8, u8)> = cpu_sets()?.iter().map(|c| unsafe { (c.Anonymous.CpuSet.LogicalProcessorIndex, c.Anonymous.CpuSet.EfficiencyClass) }).collect();
     let best = cpus.iter().map(|c| c.1).max()?;
     if cpus.iter().all(|c| c.1 == best) {
         return None;
@@ -177,6 +184,38 @@ pub fn fast_cpus() -> Option<u64> {
 
 #[cfg(not(windows))]
 pub fn fast_cpus() -> Option<u64> {
+    None
+}
+
+/// Skutečná jádra procesoru (bez hyperthreadingu).
+#[cfg(windows)]
+pub fn physical_cores() -> Option<usize> {
+    // SAFETY: systém vyplnil položky typu CpuSet (jiný typ neexistuje).
+    let cores: std::collections::HashSet<_> = cpu_sets()?.iter().map(|c| unsafe { (c.Anonymous.CpuSet.Group, c.Anonymous.CpuSet.CoreIndex) }).collect();
+    (!cores.is_empty()).then_some(cores.len())
+}
+
+#[cfg(not(windows))]
+pub fn physical_cores() -> Option<usize> {
+    None
+}
+
+/// Název procesoru z registru.
+#[cfg(windows)]
+pub fn cpu_name() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, value) = (wide(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"), wide("ProcessorNameString"));
+    let mut buf = [0u16; 128];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: řetězce končí nulou, zapisuje se nejvýš `len` bajtů do `buf`.
+    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len) };
+    let text = String::from_utf16_lossy(&buf[..(len as usize / 2).min(buf.len())]);
+    (r == 0).then(|| text.trim_end_matches('\0').trim().to_string()).filter(|t| !t.is_empty())
+}
+
+#[cfg(not(windows))]
+pub fn cpu_name() -> Option<String> {
     None
 }
 

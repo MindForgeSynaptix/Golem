@@ -50,8 +50,10 @@ pub async fn run(env: &GolemEnv, action: Option<ModelsAction>) -> anyhow::Result
                 let mark = if id == main { "  ← zvolený" } else { "" };
                 println!("{id:<10} {:>8}  {state:<8} {}: {}{mark}", gb(g.size()), g.name, g.about);
             }
-            if let Some(r) = ram {
-                println!("\nRAM {r} GB, doporučený model: {}", catalog::recommended_model(r));
+            if let Some(r) = ram
+                && let Some(m) = golem_app::tune::pick(&all, &root, r, 0)
+            {
+                println!("\nRAM {r} GB, doporučený model: {m}. Celé nastavení podle počítače: golem tune");
             }
             Ok(0)
         }

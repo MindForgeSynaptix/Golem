@@ -18,6 +18,7 @@ mod train;
 mod settings;
 mod skills;
 pub mod telegram;
+mod telegram_link;
 
 use std::path::Path;
 use std::sync::Arc;
