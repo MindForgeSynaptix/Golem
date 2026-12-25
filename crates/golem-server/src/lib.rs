@@ -21,17 +21,18 @@ pub mod chatbot;
 pub mod discord;
 pub mod link;
 mod modules;
+pub mod phone;
 pub mod telegram;
 
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::extract::ws::{Message as WsMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message as WsMessage, WebSocketUpgrade};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing::get};
-use futures::{SinkExt, StreamExt};
+use futures::{Sink, SinkExt, Stream, StreamExt};
 use serde::Deserialize;
 use tokio::sync::watch;
 
@@ -239,30 +240,46 @@ async fn ws_handler(
     if !st.authorized(&headers, q.token.as_deref()) {
         return unauthorized();
     }
-    ws.on_upgrade(move |socket| client(socket, st.hub))
+    ws.on_upgrade(move |socket| async move {
+        let (sink, stream) = socket.split();
+        let sink = sink.with(async |t: String| Ok::<_, axum::Error>(WsMessage::Text(t.into())));
+        let texts = stream
+            .take_while(|m| std::future::ready(!matches!(m, Err(_) | Ok(WsMessage::Close(_)))))
+            .filter_map(async |m| match m {
+                Ok(WsMessage::Text(t)) => Some(t.to_string()),
+                _ => None,
+            });
+        talk(st.hub, Box::pin(sink), Box::pin(texts), None).await
+    })
 }
 
-/// Jeden klient: posílá mu eventy busu a zprávy hubu, čte jeho příkazy.
-async fn client(socket: WebSocket, hub: Arc<Hub>) {
+/// Prázdná zpráva pro telefon, ať je poznat přerušené spojení.
+const BEAT: std::time::Duration = std::time::Duration::from_secs(40);
+
+/// Jeden klient (okno, nebo `phone` = id telefonu): posílá mu eventy busu a zprávy hubu, čte jeho příkazy.
+pub(crate) async fn talk<S, R>(hub: Arc<Hub>, mut sink: S, mut stream: R, phone: Option<String>)
+where
+    S: Sink<String> + Unpin + Send + 'static,
+    R: Stream<Item = String> + Unpin,
+{
     hub.client_connected();
-    let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = tokio::sync::mpsc::channel::<ServerMsg>(256);
     let mut bus = hub.bus.subscribe();
     let mut out = hub.out.subscribe();
     let mut notes = hub.notifier().subscribe();
-    let _ = tx
-        .send(ServerMsg::Hello {
-            version: env!("CARGO_PKG_VERSION").into(),
-            running: hub.running_session().await,
-            language: hub.language(),
-        })
-        .await;
-    for m in hub.pending_approvals() {
-        let _ = tx.send(m).await;
-    }
+    greet(&hub, &tx).await;
+    let is_phone = phone.is_some();
+    let language = hub.clone();
     let writer = tokio::spawn(async move {
+        let mut beat = tokio::time::interval(BEAT);
         loop {
-            let msg = tokio::select! {
+            let mut msg = tokio::select! {
+                _ = beat.tick(), if is_phone => {
+                    if sink.send(String::new()).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 m = rx.recv() => match m { Some(m) => m, None => break },
                 e = bus.recv() => match e {
                     Ok(event) => ServerMsg::Event { event },
@@ -282,23 +299,31 @@ async fn client(socket: WebSocket, hub: Arc<Hub>) {
                     Err(_) => break,
                 },
             };
+            if is_phone {
+                phone::lighter(&mut msg, || language.language());
+            }
             let Ok(text) = serde_json::to_string(&msg) else {
                 continue;
             };
-            if sink.send(WsMessage::Text(text.into())).await.is_err() {
+            if sink.send(text).await.is_err() {
                 break;
             }
         }
     });
     let mut focused = false;
-    while let Some(Ok(m)) = stream.next().await {
-        let WsMessage::Text(text) = m else {
-            if matches!(m, WsMessage::Close(_)) {
-                break;
-            }
+    while let Some(text) = stream.next().await {
+        if text.is_empty() {
             continue;
-        };
+        }
         let reply = match serde_json::from_str::<ClientMsg>(&text) {
+            Ok(ClientMsg::Sync) => {
+                greet(&hub, &tx).await;
+                None
+            }
+            Ok(msg) if is_phone && !phone::allowed(&msg) => Some(refused(msg)),
+            Ok(ClientMsg::OpenSession { project, .. }) if is_phone && !hub.knows_project(&project).await => Some(ServerMsg::Error {
+                message: "z telefonu jde otevřít jen projekt, se kterým už Golem pracoval".into(),
+            }),
             Ok(ClientMsg::UiFocus { focused: f }) => {
                 if f != focused {
                     focused = f;
@@ -307,6 +332,9 @@ async fn client(socket: WebSocket, hub: Arc<Hub>) {
                 None
             }
             Ok(msg) => {
+                if let (Some(device), ClientMsg::Approve { request_id, answer }) = (&phone, &msg) {
+                    hub.audit("phone.approved", serde_json::json!({"device": device, "request_id": request_id, "answer": answer})).await;
+                }
                 // dlouhé operace (otevření relace) neblokují čtení dalších zpráv
                 let hub = hub.clone();
                 let tx = tx.clone();
@@ -332,6 +360,30 @@ async fn client(socket: WebSocket, hub: Arc<Hub>) {
         hub.notifier().focus(false);
     }
     hub.client_disconnected();
+}
+
+/// Pozdrav nebo srovnání po návratu do aplikace: co běží a co čeká na povolení.
+async fn greet(hub: &Hub, tx: &tokio::sync::mpsc::Sender<ServerMsg>) {
+    let _ = tx
+        .send(ServerMsg::Hello {
+            version: env!("CARGO_PKG_VERSION").into(),
+            running: hub.running_session().await,
+            language: hub.language(),
+        })
+        .await;
+    for m in hub.pending_approvals() {
+        let _ = tx.send(m).await;
+    }
+}
+
+/// Odpověď telefonu na to, co se dělá jen u počítače.
+fn refused(msg: ClientMsg) -> ServerMsg {
+    let message = "tohle z telefonu nejde, udělej to v Golemovi na počítači";
+    match msg {
+        ClientMsg::Panel { req, .. } => ServerMsg::Panel { req, result: serde_json::json!({"error": message}) },
+        ClientMsg::Memory { req, .. } => ServerMsg::Memory { req, result: serde_json::json!({"error": message}) },
+        _ => ServerMsg::Error { message: message.into() },
+    }
 }
 
 /// Prostředí testů: kopie nastavení a promptů v dočasné složce `dir`. Propojení telefonu zapisuje do

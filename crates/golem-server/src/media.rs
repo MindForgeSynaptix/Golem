@@ -151,6 +151,15 @@ async fn chat_image(
         .into_response()
 }
 
+/// Obrázek z chatu jako data URL (telefon na `/api/image` nedosáhne).
+pub(crate) fn data_url(env: &golem_app::GolemEnv, hash: &str) -> Option<String> {
+    use base64::Engine;
+    let hash = hash.strip_prefix("b3:").unwrap_or(hash);
+    let bytes = std::fs::read(media::chat_image(&env.data_dir().join("blobs"), hash)?).ok()?;
+    let mime = golem_tools::fs::image_mime(&bytes)?;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
 async fn remove(
     State(st): State<ApiState>,
     headers: HeaderMap,

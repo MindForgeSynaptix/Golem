@@ -33,4 +33,6 @@ parsuje po blocích (hotové bloky jsou memoizované) a eventy se slévají do j
 na snímek. Test: `http://127.0.0.1:1420/?demo=2000` a v konzoli `await golemPerf()`
 (výsledky v `eval/reports/F2-desktop.md`).
 
+Stránka aplikace pro Android je `mobile.html` a `src/mobile` ([Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android)).
+
 Rozložení a principy: [docs/12_UI_UX.md](../../docs/12_UI_UX.md).

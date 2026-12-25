@@ -14,6 +14,10 @@ __pycache__/
 # UI
 node_modules/
 /apps/desktop/dist/
+# podpisové klíče
+*.keystore
+*.jks
+*.p12
 # tajné údaje
 .env
 .env.*

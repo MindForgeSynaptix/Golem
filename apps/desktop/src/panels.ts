@@ -95,6 +95,20 @@ export type ChatLink = {
   error: string | null;
 };
 
+/** Aplikace v telefonu: spojení, spárované telefony a kód pro další. */
+export type PhoneState = {
+  enabled: boolean;
+  running: boolean;
+  error: string | null;
+  computer: string;
+  port: number;
+  /** Mezi adresami je Tailscale. */
+  vpn: boolean;
+  addresses: string[];
+  devices: { id: string; name: string; added: string; last_seen: string | null; online: boolean }[];
+  qr: { text: string; left_s: number } | null;
+};
+
 export type UpdateState = {
   version: string;
   /** source = složka z gitu, setup = z instalátoru */

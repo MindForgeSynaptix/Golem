@@ -218,7 +218,7 @@ impl Notifier {
 }
 
 /// Nadpis pro systémové oznámení; okno si texty překládá samo.
-fn english(title: &str) -> &str {
+pub fn english(title: &str) -> &str {
     match title {
         "Čeká na schválení" => "Waiting for approval",
         "Plán je připravený ke schválení" => "The plan is ready for approval",
@@ -235,6 +235,7 @@ fn english(title: &str) -> &str {
         "Příprava dat se nepovedla" => "Preparing data failed",
         "Model je natrénovaný" => "The model is trained",
         "Trénink se nepovedl" => "Training failed",
+        "Nový telefon může ovládat Golema" => "A new phone can control Golem",
         "Model je změřený" => "The model has been measured",
         "Měření se nepovedlo" => "Measuring failed",
         other => other,

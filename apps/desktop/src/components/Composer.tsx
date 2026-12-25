@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { modelState, useGolem, type LocalModel } from "../store";
+import { phone } from "../connection";
 import { imageFiles } from "../images";
 import { ChatImages } from "./ChatImages";
 import { kilo } from "./Dock";
@@ -68,7 +69,7 @@ function ModelPicker({ disabled }: { disabled: boolean }) {
   const local = models.local ?? tr("Lokální model");
   const price = (m: (typeof models.cloud)[number]) => (m.input_usd === null ? m.provider : tr("{0}, {1} / {2} USD za milion tokenů", m.provider, m.input_usd.toLocaleString(LOCALE), (m.output_usd ?? 0).toLocaleString(LOCALE)));
   const localHint = (m: LocalModel) => {
-    if (m.running) return tr("Běží na tomhle počítači");
+    if (m.running) return phone ? tr("Běží na počítači") : tr("Běží na tomhle počítači");
     if (running) return tr("Přepneš, až Golem skončí");
     if (models.ram_gb && m.ram_gb > models.ram_gb + 1) return tr("Potřebuje {0} GB paměti RAM, počítač má {1} GB", m.ram_gb, Math.round(models.ram_gb));
     return tr("Přepne model pro všechny chaty, načtení chvíli trvá");
@@ -88,11 +89,16 @@ function ModelPicker({ disabled }: { disabled: boolean }) {
       panelClass="max-h-[60vh] max-w-[340px] overflow-y-auto"
       onOpenChange={(open) => open && loadModels()}
       items={[
-        ...(models.installed.some((m) => m.running) ? [] : [{ id: "local", label: local, hint: tr("Běží na tomhle počítači"), icon: <Icon name="chip" size={17} />, selected: !current, onSelect: () => setModel(null) }]),
+        ...(models.installed.some((m) => m.running) ? [] : [{ id: "local", label: local, hint: phone ? tr("Běží na počítači") : tr("Běží na tomhle počítači"), icon: <Icon name="chip" size={17} />, selected: !current, onSelect: () => setModel(null) }]),
         ...models.installed.map((m) => ({ id: m.id, label: td(m.name), hint: localHint(m), icon: <Icon name="chip" size={17} />, selected: !current && m.running, onSelect: () => chooseLocal(m.id) })),
         ...models.cloud.map((m) => ({ id: m.id, label: m.name, hint: price(m), icon: <Icon name="cloud" size={17} />, selected: m.id === current, onSelect: () => setModel(m.id) })),
-        { id: "+local", label: tr("Stáhnout další model"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("models") },
-        { id: "+cloud", label: models.cloud.length ? tr("Spravovat účty") : tr("Připojit Claude nebo OpenAI"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("cloud") },
+        // modely a účty se spravují jen na počítači
+        ...(phone
+          ? []
+          : [
+              { id: "+local", label: tr("Stáhnout další model"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("models") },
+              { id: "+cloud", label: models.cloud.length ? tr("Spravovat účty") : tr("Připojit Claude nebo OpenAI"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("cloud") },
+            ]),
       ]}
     >
       <Icon name={current ? "cloud" : "chip"} size={16} className={current ? "text-brass" : ""} />
@@ -114,12 +120,18 @@ function MissingModel() {
   return (
     <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-brass/50 bg-rock-850 px-4 py-2.5">
       <p className="min-w-[200px] flex-1">{tr("Lokální model ještě není stažený.")}</p>
-      <button type="button" onClick={open("models")} className={button}>
-        {tr("Stáhnout model")}
-      </button>
-      <button type="button" onClick={open("cloud")} className={button}>
-        {tr("Připojit Claude nebo OpenAI")}
-      </button>
+      {phone ? (
+        <p className="text-chalk-dim">{tr("Stáhneš ho v počítači v Nastavení.")}</p>
+      ) : (
+        <>
+          <button type="button" onClick={open("models")} className={button}>
+            {tr("Stáhnout model")}
+          </button>
+          <button type="button" onClick={open("cloud")} className={button}>
+            {tr("Připojit Claude nebo OpenAI")}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -137,7 +149,8 @@ export function Composer() {
   const ready = link === "open" && (session !== null || project !== null);
 
   useEffect(() => {
-    if (!approvals.length) ref.current?.focus();
+    // v telefonu by se s každým chatem vysunula klávesnice
+    if (!approvals.length && !phone) ref.current?.focus();
   }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -208,7 +221,7 @@ export function Composer() {
         ))}
         <MissingModel />
         <div className={`composer ${busy ? "working" : ""} ${dropping ? "dropping" : ""}`}>
-          <VoiceStrip />
+          {!phone && <VoiceStrip />}
           {busy && <Reading />}
           {dropping && <p className="px-4 pt-3.5 text-[15px] text-glow">{tr("Pusť obrázek a Golem se na něj podívá")}</p>}
           {attached.length > 0 && (
@@ -230,7 +243,8 @@ export function Composer() {
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
-              if (e.key === "Enter" && !e.shiftKey) {
+              // v telefonu Enter píše nový řádek, posílá se tlačítkem
+              if (e.key === "Enter" && !e.shiftKey && !phone) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape" && busy) {
@@ -274,7 +288,7 @@ export function Composer() {
               </Menu>
             )}
             {personas.length > 1 && (
-              <span className="hidden min-[560px]:block">
+              <span className={phone ? "" : "hidden min-[560px]:block"}>
                 <Menu
                   place="above"
                   disabled={busy || link !== "open"}
@@ -286,7 +300,8 @@ export function Composer() {
                     ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === (session ? session.persona?.id : persona), onSelect: () => selectPersona(p.id) })),
                   ]}
                 >
-                  <span className="truncate">{td(session ? (session.persona?.name ?? "") : (personas.find((p) => p.id === persona)?.name ?? "")) || tr("Výchozí osobnost")}</span>
+                  {phone && <Icon name="persona" size={16} />}
+                  <span className={phone ? "hidden truncate min-[560px]:block" : "truncate"}>{td(session ? (session.persona?.name ?? "") : (personas.find((p) => p.id === persona)?.name ?? "")) || tr("Výchozí osobnost")}</span>
                   <Icon name="down" size={13} className="text-rock-500" />
                 </Menu>
               </span>
@@ -304,7 +319,7 @@ export function Composer() {
               }}
             />
             {otherBusy && <span className="hidden truncate px-1 text-[13px] text-rock-400 min-[560px]:inline">{tr("Pracuje jinde, zpráva počká")}</span>}
-            <ContextRing />
+            {!phone && <ContextRing />}
             <button
               type="button"
               onClick={() => picker.current?.click()}
@@ -315,7 +330,7 @@ export function Composer() {
             >
               <Icon name="clip" size={19} />
             </button>
-            <VoiceButtons disabled={!ready} />
+            {!phone && <VoiceButtons disabled={!ready} />}
             {busy && !sendable ? (
               <button type="button" onClick={cancel} aria-label={tr("Zastavit práci")} title={tr("Zastavit (Esc)")} className="ml-1 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
                 <Icon name="stop" size={20} />

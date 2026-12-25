@@ -568,6 +568,9 @@ async fn run() -> anyhow::Result<()> {
         for app in golem_server::link::ChatApp::ALL {
             h.link_start(app).await;
         }
+        // aplikace v telefonu ([phone], ADR-022); čekání na port nesmí zdržet start
+        let h = h.clone();
+        tokio::spawn(async move { h.phone_start().await });
     }
 
     // zálohy data/ ([backup]): kontrola 2 min po startu a pak každých 10 min; zmeškaný termín
@@ -783,6 +786,7 @@ async fn run() -> anyhow::Result<()> {
         for app in golem_server::link::ChatApp::ALL {
             h.link_stop(app).await;
         }
+        h.phone_stop().await;
     }
     // rozběhnutou zálohu přerušit (zámek se uvolní, rozdělaná se smaže při příští)
     if let Some(t) = backup_task {

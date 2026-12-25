@@ -8,6 +8,7 @@
 | **TUI** | ratatui | práce v terminálu, SSH, rychlé úkoly |
 | **CLI / headless** | clap | skripty, CI, RSI, eval |
 | **Web UI** | stejný React build servírovaný démonem | přístup z jiného zařízení v LAN (token) |
+| **Android** | React z desktopu v tenké nativní aplikaci ([Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android), ADR-022) | dálkové ovládání: chaty, průběh práce, schvalování, oznámení |
 | **Hlas** | overlay okno + globální zkratka | ovládání bez klávesnice |
 | **Telegram** | konektor (bot API) | chat s agentem, schvalování akcí, výsledky úloh, `/persona`, veřejný chatbot persony (F2 hotovo – [F2-telegram](../eval/reports/F2-telegram.md), [F2-persony](../eval/reports/F2-persony.md)) |
 | **Discord** | konektor (Gateway + REST) | totéž jako Telegram kromě veřejného chatbota: soukromé zprávy, tlačítka, příkazy z nabídky po `/` |
@@ -56,7 +57,23 @@
 | Evoluce (RSI) | strom variant, skóre v čase, fronta ke schválení, ranní report, vypínač – ✅ „Zlepšování“: varianty s výsledkem a diffem, spuštění kola, nasazení, zkouška na části chatů, vrácení |
 | Média | galerie obrázků, audio/hudba knihovna, generování s parametry |
 | Monitoring | tok/s, prefill, latence, VRAM/RAM/teplota, chyby nástrojů, tokeny; u Straty zásah expert cache a přijetí MTP návrhů (jako terminálový monitor Straty). F2 ✅ panel Monitoring (dlaždice s průběhem, měřáky, tabulky Agent a Nástroje), VRAM/teplota ve stavovém řádku, `golem monitor` – [F2-monitoring](../eval/reports/F2-monitoring.md) |
-| Nastavení | ✅ Obecné (jazyk a běžné vypínače), Lokální modely (nastavení podle počítače s návratem a měřením, stažení, volba, smazání), Cloud a poradce (účty, limity, útrata), Zprávy z telefonu (průvodce připojením Telegramu a Discordu, lidé s přístupem), Pokročilé (všechny volby z `config/golem.toml`, hledání, návrat k výchozí); co potřebuje restart, to řekne. Stejného průvodce i nastavení podle počítače ukáže v chatu nástroj `golem_setup`. Persony, MCP a pluginy zatím v souborech (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
+| Nastavení | ✅ Obecné (jazyk a běžné vypínače), Lokální modely (nastavení podle počítače s návratem a měřením, stažení, volba, smazání), Cloud a poradce (účty, limity, útrata), Aplikace v telefonu (zapnutí, párovací QR kód, spárované telefony a jejich odebrání, rady k firewallu a VPN), Zprávy z telefonu (průvodce připojením Telegramu a Discordu, lidé s přístupem), Pokročilé (všechny volby z `config/golem.toml`, hledání, návrat k výchozí); co potřebuje restart, to řekne. Stejného průvodce i nastavení podle počítače ukáže v chatu nástroj `golem_setup`. Persony, MCP a pluginy zatím v souborech (F2: přehled záloh a „Zálohovat teď“ zatím v panelu Monitoring, nastavení v `[backup]`) |
+
+## 3a. Aplikace v telefonu
+
+| Obrazovka | Obsah |
+|---|---|
+| Párování | tři kroky, čtečka QR kódu, kód vložený jako text; při neúspěchu důvod a co s ním |
+| Chaty | chaty ze všech projektů od nejnovějšího, u každého projekt a čas, nebo „Golem pracuje“ a „Čeká na tvoje povolení“; hledání, výběr projektu, přejmenování, archivace, nová relace |
+| Chat | stejné zprávy, přemýšlení, kroky nástrojů, čtení zadání i schvalovací karta jako v okně; režim, model, osobnost a obrázky u pole zprávy; Enter píše nový řádek, posílá tlačítko |
+| Nastavení telefonu | stav spojení a adresy, hlídání na pozadí, další adresa počítače, odpojení |
+
+- Stav spojení je pořád vidět. Když počítač neodpovídá, pruh řekne proč a co zkusit; telefon se připojuje sám dál, i po restartu
+  démona kvůli jinému modelu.
+- Běh spuštěný na počítači se v telefonu ukazuje živě a naopak. Po návratu z pozadí se stav načte znovu.
+- S aplikací na pozadí přijde oznámení, když Golem skončí nebo se ptá; klepnutí otevře jeho chat.
+- Zpět nejdřív zavře nabídku nebo okno, pak vrátí na seznam chatů.
+- Hlas a panely (procesy, změny, paměť) v telefonu zatím nejsou; obrázky a zvuky, které Golem vytvořil, se otevřou jen na počítači.
 
 ## 4. Interakční principy
 

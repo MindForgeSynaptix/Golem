@@ -1,0 +1,74 @@
+/* Telefon: větší písmo a místo pro prst, jinak stejný vzhled jako okno na počítači. */
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    font-size: 15.5px;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* menší písmo by systém při psaní přiblížil */
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+@layer components {
+  .composer button,
+  .row-actions button {
+    min-width: 40px;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .row-actions {
+    height: 40px;
+    margin-left: -10px;
+  }
+  /* křížek na náhledu obrázku je malý, ale klepnout jde i kolem něj */
+  .composer button.remove {
+    display: grid;
+    place-items: center;
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .composer button.remove::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+  .composer [role="menu"] button,
+  [role="menu"] button {
+    justify-content: flex-start;
+    align-items: flex-start;
+    min-height: 44px;
+  }
+  /* nabídky u pole zprávy přes celou šířku, ať nepřetečou z displeje; `!important` přebíjí třídy Tailwindu */
+  .composer {
+    position: relative;
+  }
+  .composer .relative:has(> [aria-haspopup="menu"]) {
+    position: static !important;
+    min-width: 0;
+  }
+  .composer .relative > .absolute:has(> [role="menu"]) {
+    left: 0 !important;
+    right: 0 !important;
+  }
+  .composer .relative > .absolute > [role="menu"] {
+    max-width: none !important;
+  }
+  .composer [aria-haspopup="menu"] {
+    max-width: 100%;
+  }
+  .composer [aria-haspopup="menu"] > svg:last-child {
+    display: none;
+  }
+  /* klávesové zkratky v telefonu nic neznamenají */
+  kbd {
+    display: none;
+  }
+}

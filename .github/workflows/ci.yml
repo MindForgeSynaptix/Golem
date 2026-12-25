@@ -56,6 +56,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node scripts/check-i18n.mjs
       - run: npm run build
+      - run: npx vite build --config vite.mobile.config.ts   # stránka aplikace pro Android
 
   eval:
     runs-on: windows-latest

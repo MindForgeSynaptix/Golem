@@ -75,6 +75,9 @@ impl Hub {
         if path.starts_with("cloud.") || path.starts_with("advisor.") {
             self.reset_cloud().await;
         }
+        if path.starts_with("phone.") {
+            self.phone_start().await;
+        }
         for app in ChatApp::ALL {
             if path.starts_with(&format!("connectors.{}.", app.id())) {
                 self.link_start(app).await;

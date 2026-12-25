@@ -2,6 +2,8 @@
 export const enConfig: Record<string, string> = {
   "app.language": "language of the interface, the voice and default answers",
   "app.close_to_tray": "true = closing the window keeps Golem by the clock (phone messages, routines, nightly improvement); false = it quits completely",
+  "phone.host": "address where Golem waits for the phone; 0.0.0.0 = all networks of the computer, public addresses are refused",
+  "phone.addresses": "other addresses of the computer for the phone (e.g. from your own VPN); Golem finds the rest by itself",
   "connectors.telegram.project": "folder the bot works in until you pick another with /projekt; empty = the last one used",
   "cloud.skills_index_max_tokens": "space for the skill list of cloud models; local models use [context]",
   "skills.claude_code": "Claude in the chat also gets the skills saved for Claude Code (~/.claude/skills)",

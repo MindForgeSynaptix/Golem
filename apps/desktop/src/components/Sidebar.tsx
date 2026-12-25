@@ -8,7 +8,7 @@ import { LOCALE, tr } from "../i18n";
 
 const SHOWN = 6;
 
-function when(iso: string) {
+export function when(iso: string) {
   const min = (Date.now() - Date.parse(iso)) / 60000;
   if (min < 1) return tr("teď");
   if (min < 60) return `${Math.floor(min)} min`;
@@ -165,7 +165,7 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
   );
 }
 
-const MODEL_TEXT: Partial<Record<string, string>> = { loading: tr("Načítá se model"), paused: tr("Grafika má jinou práci"), failed: tr("Model nejde spustit"), missing: tr("Model není stažený"), off: tr("Model neběží") };
+export const MODEL_TEXT: Partial<Record<string, string>> = { loading: tr("Načítá se model"), paused: tr("Grafika má jinou práci"), failed: tr("Model nejde spustit"), missing: tr("Model není stažený"), off: tr("Model neběží") };
 
 export function Sidebar({ onPick }: { onPick?: () => void }) {
   const model = useGolem((s) => modelState(s.monitor));

@@ -3,7 +3,7 @@
     python scripts/third_party_licenses.py vystup.txt
 
 Rust z `cargo metadata`, okno z package-lock.json, knihovny C++ uvnitř golem-voice z GitHubu
-(potřebuje internet). Volá ho i build_installer.py.
+(potřebuje internet). Volá ho i build_installer.py; Golem-Android z něj bere jen knihovny okna.
 """
 
 from __future__ import annotations
@@ -75,17 +75,20 @@ def cpp() -> list[Item]:
     return out
 
 
-def write(target: Path) -> str:
-    items = rust() + npm() + cpp()
+def render(head: str, items: list[Item]) -> str:
     seen: dict[str, int] = {}
     lines = []
     for name, licence, url, found in items:
         refs = [seen.setdefault(t.replace("\r\n", "\n"), len(seen) + 1) for t in found]
         where = ", ".join(f"text {i}" for i in refs) or "text licence viz odkaz"
         lines.append(f"{name} | {licence} | {url} | {where}")
-    body = HEAD + "\n".join(lines) + "\n" + "".join(f"\n\n===== text {i} =====\n\n{t}\n" for t, i in seen.items())
-    target.write_text(body, encoding="utf-8", newline="\r\n")
-    return f"licence: {len(items)} knihoven, {len(seen)} textů"
+    return head + "\n".join(lines) + "\n" + "".join(f"\n\n===== text {i} =====\n\n{t}\n" for t, i in seen.items())
+
+
+def write(target: Path) -> str:
+    items = rust() + npm() + cpp()
+    target.write_text(render(HEAD, items), encoding="utf-8", newline="\r\n")
+    return f"licence: {len(items)} knihoven"
 
 
 if __name__ == "__main__":

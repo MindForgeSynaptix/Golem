@@ -170,6 +170,12 @@ cargo install tauri-cli --version "^2"
 Desktop aplikace se založí ve F2: `pnpm create tauri-app apps/desktop` (React + TypeScript),
 pak se napojí na crates workspace.
 
+## 3a. Aplikace pro Android
+
+APK ke stažení, návod na párování i sestavení ze zdrojového kódu: [Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android).
+Obrazovky aplikace jsou tady v `apps/desktop/src/mobile`; stránku samotnou složí v `apps/desktop`
+`npx vite build --config vite.mobile.config.ts`.
+
 ## 4. Python pro ML workery (F4/F7)
 
 ```powershell
@@ -223,5 +229,5 @@ GGUF odjinud než ze seznamu ber jen z oficiálního repozitáře a ověř SHA-2
 ## 7. Struktura `data/` (vytvoří se při prvním startu, necommitovat)
 
 ```
-data/golem.db  data/lance/  data/blobs/  data/kv-slots/  data/logs/  data/evolve/  data/skills-generated/
+data/golem.db  data/lance/  data/blobs/  data/kv-slots/  data/logs/  data/evolve/  data/skills-generated/  data/phone/
 ```

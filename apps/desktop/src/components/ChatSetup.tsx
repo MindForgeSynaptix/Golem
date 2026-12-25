@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { panel, usePanel, type ChatApp, type ChatLink } from "../panels";
-import { qr } from "../qr";
+import { Qr } from "./Qr";
 import { td, tr } from "../i18n";
 import { telegram } from "../links";
 
@@ -10,24 +10,6 @@ const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hove
 
 const DISCORD_APPS = "https://discord.com/developers/applications?new_application=true";
 const BOTFATHER = telegram("BotFather", { text: "/newbot" });
-
-function Qr({ url, label }: { url: string; label: string }) {
-  const path = useMemo(
-    () =>
-      qr(url)
-        .flatMap((row, y) => row.map((on, x) => (on ? `M${x + 2} ${y + 2}h1v1h-1z` : "")))
-        .join(""),
-    [url],
-  );
-  return (
-    <figure className="w-[132px] shrink-0">
-      <svg viewBox="0 0 37 37" role="img" aria-label={label} className="w-full rounded-lg bg-white" shapeRendering="crispEdges">
-        <path d={path} fill="#000" />
-      </svg>
-      <figcaption className="mt-1 text-center text-[12px] text-rock-400">{label}</figcaption>
-    </figure>
-  );
-}
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = useState(false);

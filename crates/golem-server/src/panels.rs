@@ -269,6 +269,18 @@ pub enum PanelRequest {
     LinkDisconnect {
         app: ChatApp,
     },
+    /// Aplikace v telefonu: stav, adresy a spárované telefony.
+    Phone,
+    PhoneEnable {
+        enabled: bool,
+    },
+    /// Nový QR kód; `on = false` párování zruší.
+    PhonePair {
+        on: bool,
+    },
+    PhoneRevoke {
+        id: String,
+    },
     Restart,
     /// Verze Golema a co je nového (z poslední kontroly).
     Update,
@@ -314,6 +326,10 @@ impl Hub {
             LinkAnswer { app, id, yes } => self.link_answer(app, &id, yes).await?,
             BackupDir { path } => self.backup_dir(path.as_deref()).await?,
             LinkDisconnect { app } => self.link_disconnect(app).await?,
+            Phone => self.phone_state().await,
+            PhoneEnable { enabled } => self.phone_enable(enabled).await?,
+            PhonePair { on } => self.phone_pair(on).await?,
+            PhoneRevoke { id } => self.phone_revoke(&id).await?,
             Restart => self.restart().await?,
             Update => self.update_state(),
             UpdateCheck => self.update_check(),

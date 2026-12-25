@@ -1,12 +1,12 @@
-// QR kód pro krátké odkazy (nejvýš 78 bajtů): verze 4, úroveň oprav L, maska 0. Víc Golem nepotřebuje.
-const SIZE = 33;
-const DATA = 80;
-const EC = 20;
+// QR kód pro krátké odkazy a párování telefonu (nejvýš 106 bajtů): verze 5, úroveň oprav L, maska 0. Víc Golem nepotřebuje.
+const SIZE = 37;
+const DATA = 108;
+const EC = 26;
 const FORMAT = 0x77c4; // L, maska 0
 
 function codewords(text: string): number[] {
   const bytes = new TextEncoder().encode(text);
-  if (bytes.length > 78) throw new Error("odkaz je na QR kód moc dlouhý");
+  if (bytes.length > 106) throw new Error("odkaz je na QR kód moc dlouhý");
   const bits: number[] = [];
   const put = (v: number, n: number) => {
     for (let i = n - 1; i >= 0; i--) bits.push((v >> i) & 1);
@@ -53,7 +53,7 @@ export function qr(text: string): boolean[][] {
   ring(3, 3, 4, [2, 4]);
   ring(SIZE - 4, 3, 4, [2, 4]);
   ring(3, SIZE - 4, 4, [2, 4]);
-  ring(26, 26, 2, [1]);
+  ring(SIZE - 7, SIZE - 7, 2, [1]);
   const bit = (i: number) => ((FORMAT >> i) & 1) === 1;
   for (let i = 0; i < 15; i++) {
     if (i < 6) set(8, i, bit(i));

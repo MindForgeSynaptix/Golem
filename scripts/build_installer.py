@@ -117,9 +117,9 @@ def stage() -> None:
     files = {p: p.name for p in [*programs, *runtime_dlls()]}
     for name in ("LICENSE", "NOTICE", "README.md"):
         files[ROOT / name] = name
-    # jen to, co je nebo může být v gitu: žádná místní nastavení ani data
+    # jen to, co je v gitu: žádná místní nastavení, data ani rozdělané soubory
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *FOLDERS],
+        ["git", "ls-files", "-z", "--cached", "--", *FOLDERS],
         cwd=ROOT, capture_output=True, check=True,
     ).stdout.decode("utf-8")
     for rel in filter(None, listed.split("\0")):

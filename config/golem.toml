@@ -606,6 +606,15 @@ approvals = true
 notify_tasks = true
 max_age_s = 300
 
+# Aplikace Golem v telefonu (ADR-022). Zapíná se v Nastavení, Aplikace v telefonu, kde se telefon
+# i spáruje. Spojení je šifrované a pustí jen spárované telefony z domácí sítě a soukromé VPN; port na
+# routeru do internetu neotevírej.
+[phone]
+enabled = false
+host = "0.0.0.0"                       # adresa, na které se čeká na telefon; 0.0.0.0 = všechny sítě počítače, veřejné adresy se odmítnou
+port = 7710
+addresses = []                         # další adresy počítače pro telefon (třeba z vlastní VPN); ostatní si Golem zjistí sám
+
 # Notifikace démonu: konec delší úlohy agenta, čekající schválení, doběhlý příkaz/subagent na
 # pozadí, cron úloha, selhaná záloha, nová aktualizace, pád modelu. V okně desktopu vždy;
 # systémová notifikace Windows jen, když okno nemá fokus (nebo neběží). Test: golem notify test

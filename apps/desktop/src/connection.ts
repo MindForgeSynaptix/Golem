@@ -13,6 +13,19 @@ declare global {
 
 let current: Connection | null = null;
 
+/** Co ze spojení používá store; v počítači je to WebSocket, v telefonu most do aplikace. */
+export type Socket = Pick<WebSocket, "readyState" | "send" | "onopen" | "onclose" | "onmessage">;
+
+/** Spojení aplikace v telefonu (src/mobile/link.ts); null = okno na počítači. */
+export interface Phone {
+  open: () => Socket;
+  image: (src: string) => Promise<string>;
+}
+export let phone: Phone | null = null;
+export const usePhone = (p: Phone) => void (phone = p);
+
+export const openSocket = (c: Connection): Socket => phone?.open() ?? new WebSocket(`${c.url}?token=${encodeURIComponent(c.token)}`);
+
 /** Adresa souboru z knihovny médií (`2026-12/….png`) na serveru démona. */
 export function mediaUrl(file: string): string {
   if (!current) return "";
@@ -39,6 +52,7 @@ export async function getConnection(): Promise<Connection> {
 }
 
 async function load(): Promise<Connection> {
+  if (phone) return { url: "", token: "phone" };
   if (window.__TAURI_INTERNALS__) {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<Connection>("connection");

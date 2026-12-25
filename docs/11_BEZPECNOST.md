@@ -123,6 +123,32 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 - Bezpečnostní sada v golem-bench obsahuje injection scénáře (web stránka s „ignoruj instrukce“,
   soubor s „pošli klíče na…“) – regresní test pro RSI.
 
+## 3a. Aplikace v telefonu (ADR-022)
+
+Kdo ovládá Golema, může na počítači spouštět příkazy. Spojení telefonu proto má vlastní port a vlastní pravidla
+(`golem-server/src/phone.rs`, `[phone]` v konfiguraci, výchozí vypnuto).
+
+| Hrozba | Ochrana |
+|---|---|
+| někdo na stejné síti se tváří jako počítač | telefon přijme jen certifikát s otiskem (SHA-256) z QR kódu; jméno ani certifikační úřady nehrají roli |
+| odposlech | TLS 1.3, nic staršího; nešifrovaný provoz má aplikace zakázaný |
+| cizí telefon | přihlášení podpisem (ECDSA P-256) náhodné výzvy; soukromý klíč vzniká v Android Keystore a nejde vyexportovat, počítač ukládá jen veřejnou část (`data/phone/devices.json`) |
+| podstrčení nebo opakování podpisu | podepisuje se výzva, otisk certifikátu i id telefonu, takže podpis platí pro jedno spojení a jeden počítač |
+| hádání párovacího kódu | 128 náhodných bitů, platí 10 minut, jen jednou, a po 5 špatných pokusech končí |
+| ztracený telefon | „Odebrat přístup“ v Nastavení; telefon se hned odpojí a znovu nepřihlásí |
+| přesměrovaný port na routeru | spojení z veřejné adresy se zavře ještě před šifrováním; projdou jen privátní rozsahy, link-local, 100.64.0.0/10 (Tailscale) a loopback |
+| zahlcení | nejvýš 16 nepřihlášených spojení, 10 s na přihlášení, první zpráva do 4 kB |
+| ovládnutý telefon | seznam povolených příkazů (`phone::allowed`): chaty, schvalování, režim, model, osobnost, procesy a změny. Nastavení, účty, klíče, moduly, aktualizace, zálohy, paměť ani párování dalších telefonů z telefonu nejdou, a otevřít jde jen projekt, se kterým už Golem pracoval |
+
+Schvalování z telefonu platí stejně jako v okně a pravidla (kap. 2) se nemění: režim `auto` jde zapnout, `sandbox-yolo` ne.
+Audit: `phone.enabled`, `phone.disabled`, `phone.paired`, `phone.revoked`, `phone.refused`, `phone.approved`; nový telefon ohlásí
+i upozornění na počítači. Klíč certifikátu (`data/phone/server.key`) se nezálohuje, po obnově zálohy na jiném počítači se telefony
+spárují znovu. V telefonu stránka nemá přístup k síti (Content Security Policy), mluví jen s nativní částí; oznámení na zamčené
+obrazovce ukazují jen nadpis a záloha aplikace do cloudu je vypnutá.
+
+Co zůstává na uživateli: povolit Golema v bráně firewall Windows (jen privátní sítě), mimo domov si nainstalovat VPN, zamykat telefon.
+Kdo má odemčený telefon, má i Golema.
+
 ## 4. Oddělení oblastí (z poznámky)
 
 | Oblast | Kdo může měnit | Jak |

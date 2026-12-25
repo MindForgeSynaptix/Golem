@@ -53,6 +53,10 @@ const VOICE_NOTE: &str = "<hlas>Uživatel mluví a odpověď poslouchá. Odpově
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMsg {
     ListProjects,
+    /// Znovu pozdrav a čekající schválení (aplikace se vrátila z pozadí).
+    Sync,
+    /// Obrázek z chatu pro telefon, který nemá přístup k `/api/image`.
+    Image { hash: String },
     ListPersonas,
     /// Snímek monitoringu (GPU, RAM, model, statistika agenta).
     Monitor,
@@ -125,6 +129,8 @@ pub enum ClientMsg {
 pub enum ServerMsg {
     Hello { version: String, running: Option<String>, language: String },
     Projects { projects: Vec<Value> },
+    /// Obrázek jako data URL; `null` = už není uložený.
+    Image { hash: String, data: Option<String> },
     Personas { personas: Vec<Value> },
     Monitor { monitor: Value },
     BackupStarted,
@@ -249,6 +255,7 @@ pub struct Hub {
     pub(crate) module_job: crate::modules::Job,
     pub(crate) updating: std::sync::Mutex<crate::settings::Updating>,
     pub(crate) links: crate::link::Links,
+    pub(crate) phones: crate::phone::Phones,
     /// Čekající schválení: odpověď + zpráva pro klienty připojené později.
     approvals: std::sync::Mutex<HashMap<String, (oneshot::Sender<String>, ServerMsg)>>,
     /// Relace, jejíž KV je teď ve slotu 0.
@@ -380,6 +387,7 @@ impl Hub {
             module_job: Default::default(),
             updating: Default::default(),
             links: Default::default(),
+            phones: Default::default(),
             approvals: std::sync::Mutex::new(HashMap::new()),
             slot_owner: Mutex::new(None),
             clients: std::sync::atomic::AtomicUsize::new(0),
@@ -1082,6 +1090,13 @@ impl Hub {
             .collect())
     }
 
+    /// Pracoval už Golem v téhle složce?
+    pub(crate) async fn knows_project(&self, project: &str) -> bool {
+        let Ok(dir) = golem_app::setup::clean_abs(Path::new(project)) else { return false };
+        let known = self.store.list_projects().await.unwrap_or_default();
+        known.iter().any(|(p, _, _)| golem_app::setup::clean_abs(Path::new(p)).is_ok_and(|k| k == dir))
+    }
+
     pub async fn sessions(&self, project: &str) -> anyhow::Result<Vec<Value>> {
         // stejný tvar cesty jako při ukládání (C:\… s normalizovanými lomítky)
         let project = golem_app::setup::clean_abs(Path::new(project))?;
@@ -1525,8 +1540,12 @@ impl Hub {
                 ClientMsg::Monitor => Some(ServerMsg::Monitor {
                     monitor: self.monitor().await,
                 }),
-                // fokus obsluhuje spojení (`client` v lib.rs), sem se nedostane
-                ClientMsg::UiFocus { .. } => None,
+                // fokus a pozdrav obsluhuje spojení (`talk` v lib.rs), sem se nedostane
+                ClientMsg::UiFocus { .. } | ClientMsg::Sync => None,
+                ClientMsg::Image { hash } => {
+                    let data = crate::media::data_url(&self.env, &hash);
+                    Some(ServerMsg::Image { hash, data })
+                }
                 ClientMsg::Memory { req, request } => {
                     let result = match golem_app::memory::ui_request(&self.env, &self.store, request).await {
                         Ok(v) => v,

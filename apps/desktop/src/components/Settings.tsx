@@ -6,6 +6,7 @@ import { enConfig } from "../en-config";
 import { FolderPicker } from "./FolderPicker";
 import { ModelSearch } from "./ModelSearch";
 import { ChatSetup } from "./ChatSetup";
+import { PhoneApp } from "./PhoneApp";
 import { TuneCard } from "./TuneCard";
 import { LOCALE, lang, applyLanguage, td, tr } from "../i18n";
 
@@ -119,7 +120,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
   },
 ];
 
-function Switch({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
+export function Switch({ on, label, onChange, disabled }: { on: boolean; label: string; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <button
       type="button"
@@ -751,6 +752,7 @@ const TABS = [
   { id: "personality", label: tr("Osobnost") },
   { id: "models", label: tr("Lokální modely") },
   { id: "cloud", label: tr("Cloud a poradce") },
+  { id: "phone", label: tr("Aplikace v telefonu") },
   { id: "chats", label: tr("Zprávy z telefonu") },
   { id: "advanced", label: tr("Pokročilé") },
 ] as const;
@@ -840,6 +842,7 @@ export function Settings() {
         {data && tab === "personality" && <Personality fields={fields} save={save} />}
         {data && tab === "models" && <Models save={save} onInstalled={reload} />}
         {data && tab === "cloud" && <Cloud fields={fields} save={save} />}
+        {tab === "phone" && <PhoneApp />}
         {data && tab === "chats" && <Chats fields={fields} save={save} reload={reload} />}
         {data && tab === "advanced" && <Advanced fields={data.fields} save={save} />}
       </div>

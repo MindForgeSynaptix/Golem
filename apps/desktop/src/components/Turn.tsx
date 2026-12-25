@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { Item, Step } from "../items";
+import { phone } from "../connection";
 import { useGolem } from "../store";
 import { relPath, toolLabel } from "../tools";
 import { ChatImages } from "./ChatImages";
@@ -82,7 +83,7 @@ function ToolStep({ step }: { step: Extract<Step, { kind: "tool" }> }) {
           <ChatImages images={step.images} />
         </div>
       )}
-      {step.tool === "golem_setup" && step.status === "ok" && <SetupCard topic={args.topic} />}
+      {step.tool === "golem_setup" && step.status === "ok" && !phone && <SetupCard topic={args.topic} />}
       {!!step.subs?.length && <SubagentLinks sessions={step.subs} />}
       {open && (
         <div className="unfold mt-1.5 mb-1 space-y-1.5">
@@ -256,7 +257,7 @@ export const ItemView = memo(
         )}
         {answer && (
           <div className="row-actions -mt-0.5 flex h-6 items-center gap-0.5 transition-opacity">
-            <ReadAloud text={answer} />
+            {!phone && <ReadAloud text={answer} />}
             <CopyText text={answer} />
             {nextAt !== undefined && <BranchHere at={nextAt} />}
           </div>

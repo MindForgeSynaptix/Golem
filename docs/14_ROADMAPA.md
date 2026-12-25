@@ -384,6 +384,14 @@ uvažování.
   přípravu přeruší a čtení zadání má ukazatel postupu
 - ✅ hlášky v hovoru podle délky ticha: krátká věta, čtení zadání i dlouhá práce
 
+**Aplikace pro Android (25. 12. 2026, ADR-022):**
+
+- ✅ dálkové ovládání: chaty, živý průběh, schvalování, režim, model, osobnost, obrázky ke zprávě, oznámení na pozadí; párování a odebrání
+  telefonu v Nastavení; aplikace je v repozitáři [Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android)
+- vyzkoušeno v emulátoru (Android 16) s náhradním modelem: párování kamerou i textem, odmítnutí špatného kódu a cizího certifikátu, obnovení po
+  výpadku i se zhasnutým displejem, odvolání přístupu. Skutečný telefon, domácí Wi-Fi s firewallem a Tailscale vyzkoušené zatím nejsou
+- další krok: hlas, panely Procesy a Změny, obrázky a zvuky vytvořené Golemem; vydání v Google Play
+
 ## Průběžně ve všech fázích
 
 Bezpečnostní sada v CI, benchmark po každé větší změně (regrese rychlosti i kvality),

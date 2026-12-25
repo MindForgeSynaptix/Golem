@@ -30,8 +30,9 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 | Oblast | Co GOLEM umí |
 |---|---|
 | **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
-| **Rozhraní** | Desktopová aplikace, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
+| **Rozhraní** | Desktopová aplikace, aplikace pro Android, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
 | **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
+| **Telefon** | Aplikace pro Android: na dálku vidíš, co Golem dělá a píše, píšeš mu, schvaluješ kroky a dostáváš oznámení. Spojení je šifrované, jen přes domácí síť nebo vlastní VPN. [Stáhnout a návod](https://github.com/MindForgeSynaptix/Golem-Android) |
 | **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
 | **Připojené nástroje** | Vlastní servery MCP včetně obrázků, které vracejí. |
 | **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
@@ -265,7 +266,7 @@ Co je hotové a co se chystá, popisuje [roadmapa](docs/14_ROADMAPA.md).
 ## Architektura
 
 ```
- Desktop · Terminál · Telegram · Discord · API
+ Desktop · Android · Terminál · Telegram · Discord · API
                  │
           golem-daemon ─────── pravidla, schvalování, audit
                  │

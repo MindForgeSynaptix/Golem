@@ -147,3 +147,22 @@ označit „nahrazeno“.
 - **Rozhodnutí:** uživatel 25. 12. 2026 zvolil přechod na llama.cpp b13710 (verze 1.3.0, [docs/03](03_MODEL_A_INFERENCE.md) kap. 2). Návrh enginu
   zůstává v dokumentaci pro případ, že se vývoj llama.cpp pro Qwen4 zastaví.
 - **Důsledky (kdyby se stavěl):** engine slouží jedinému modelu, převzatá jádra jsou CUDA C++ a každá změna musí projít testem shody výstupu.
+
+## ADR-022 Aplikace pro Android: dálkové ovládání Golema na počítači přes vlastní spojení (25. 12. 2026)
+- **Kontext:** uživatel chce Golema z telefonu úplně ovládat a vidět, co dělá a píše, podobně jako přes Telegram, ale v aplikaci
+  dělané pro něj. Hlavní model má 28 GB a na telefonu běžet nemůže.
+- **Rozhodnutí o podobě:** Golem zůstává na počítači, telefon je jeho plnohodnotné ovládání. Obrazovky chatu se sdílejí s desktopem
+  (React v `apps/desktop`, vstup `mobile.html`), okolo nich je tenká nativní aplikace v Javě: spojení, klíč v zabezpečeném
+  úložišti, služba na pozadí a oznámení. Je ve vlastním repozitáři [Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android), Golema má
+  jako submodul v pevné verzi a sestavuje se přímo nástroji Android SDK.
+- **Rozhodnutí o spojení:** vlastní port 7710, výchozí vypnuto. TLS 1.3 s certifikátem počítače, jehož otisk telefon zná z QR kódu;
+  telefon se prokazuje podpisem klíčem, který z něj nejde vytáhnout, a každý telefon jde zvlášť odebrat. Doma přes Wi-Fi, mimo domov
+  přes soukromou VPN (doporučený Tailscale). Do internetu se nic neotvírá. Podrobnosti v [docs/11 kap. 3a](11_BEZPECNOST.md).
+- **Alternativy:** Tauri 2 pro Android (NDK a přes 1,5 GB navíc, službu na pozadí by stejně bylo potřeba napsat zvlášť a WebView neumí
+  přijmout certifikát podle otisku); čistě nativní rozhraní (druhá implementace chatu, která by se rozcházela s desktopem); webová
+  aplikace (chce veřejně důvěryhodný certifikát a na pozadí neumí oznámení); server uprostřed nebo oznámení přes Google (účet a cizí
+  služba mezi telefonem a počítačem); otevřít telefonu `/ws` s tokenem (jeden společný token nejde odebrat jednomu telefonu a dává
+  přístup i k nastavení a účtům).
+- **Důsledky:** z telefonu nejde měnit nastavení, účty, moduly ani paměť, jen práce s chaty. Oznámení na pozadí drží trvalé spojení, tedy
+  službu s tichým oznámením; po restartu telefonu se musí aplikace jednou otevřít. Aplikace není v Google Play, instaluje se z APK.
+  Podpisový klíč vzniká mimo repozitář a uživatel si ho musí zálohovat. Verze pro iPhone by potřebovala jiný obal.

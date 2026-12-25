@@ -1,6 +1,6 @@
 import { MAX_IMAGES, prepareImage } from "./images";
 import { create } from "zustand";
-import { getConnection } from "./connection";
+import { getConnection, openSocket, phone, type Socket } from "./connection";
 import { applyEvent, fromMessages, type GolemEvent, type Item, type UiMessage } from "./items";
 import { useMemory } from "./memory";
 import type { SettingsTab } from "./components/Settings";
@@ -205,7 +205,7 @@ interface State {
   loadItems: (items: Item[]) => void;
 }
 
-let ws: WebSocket | null = null;
+let ws: Socket | null = null;
 // eventy běhu se slévají do jedné aktualizace na snímek (stream nezahltí React)
 let pendingEvents: GolemEvent[] = [];
 let flushScheduled = false;
@@ -427,7 +427,7 @@ export const useGolem = create<State>((set, get) => ({
       setTimeout(() => get().connect(), 3000);
       return;
     }
-    const sock = new WebSocket(`${conn.url}?token=${encodeURIComponent(conn.token)}`);
+    const sock = openSocket(conn);
     ws = sock;
     let opened = false;
     sock.onopen = () => {
@@ -453,7 +453,7 @@ export const useGolem = create<State>((set, get) => ({
       if (ws !== sock) return;
       // odmítnutý token a vypnutý démon vypadají pro WebSocket stejně → zeptat se, jestli port žije
       set({ starting: null, reading: null });
-      if (opened) set({ link: "closed" });
+      if (opened || phone) set({ link: "closed" });
       else
         fetch(conn.url.replace(/^ws/, "http").replace(/\/ws$/, "/health"), { mode: "no-cors" }).then(
           () => ws === sock && get().link !== "open" && set({ link: "unauthorized" }),
@@ -651,6 +651,15 @@ function usageOf(events: GolemEvent[] | null | undefined): State["stats"] | null
 type Set = (p: Partial<State>) => void;
 type Get = () => State;
 
+/** Odešle zprávu, která čekala, až Golem skončí. */
+function sendQueued(index: number, set: Set, get: Get) {
+  const q = get().queue[index];
+  get().unqueue(index);
+  if (q.session_id === get().session?.id) set({ items: [...get().items, { kind: "user", id: `pending-${Date.now()}`, text: q.text, images: q.images, pending: true }] });
+  set({ starting: q.session_id });
+  wsSend({ type: "send_message", session_id: q.session_id, text: q.text, voice: !!q.voice, images: (q.images ?? []).map(base64) });
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Listener = (m: any) => void;
 const listeners: Listener[] = [];
@@ -664,6 +673,8 @@ function handle(m: any, set: Set, get: Get) {
     case "hello":
       // čekající schválení pošle démon hned po pozdravu znovu, staré žádosti už neplatí
       set({ running: m.running ?? null, approvals: [] });
+      // telefon mohl konec běhu na pozadí propásnout; co čeká ve frontě, se pošle teď
+      if (phone && !m.running && get().queue.length) sendQueued(0, set, get);
       // jazyk drží konfigurace démona, okno se mu přizpůsobí (první spuštění po instalaci)
       if (m.language && applyLanguage(m.language)) return;
       break;
@@ -810,13 +821,7 @@ function handle(m: any, set: Set, get: Get) {
       else if (mine && stop && stop !== "Completed") set({ notice: tr("Agent skončil předčasně ({0}).", stop) });
       // zprávy napsané během práce; po zastavení nebo chybě čekají na uživatele
       const next = get().queue.findIndex((q) => q.session_id !== m.session_id || stop === "Completed");
-      if (next >= 0) {
-        const q = get().queue[next];
-        get().unqueue(next);
-        if (q.session_id === get().session?.id) set({ items: [...get().items, { kind: "user", id: `pending-${Date.now()}`, text: q.text, images: q.images, pending: true }] });
-        set({ starting: q.session_id });
-        wsSend({ type: "send_message", session_id: q.session_id, text: q.text, voice: !!q.voice, images: (q.images ?? []).map(base64) });
-      }
+      if (next >= 0) sendQueued(next, set, get);
       break;
     }
     case "error":

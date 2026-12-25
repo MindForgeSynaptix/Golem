@@ -208,6 +208,8 @@ fn excluded(cfg: &BackupConfig, rel: &str) -> bool {
         || top == "modules"
         || (top == "logs" && !cfg.include_logs)
         || rel == "auth.token"
+        // klíč, kterým se počítač prokazuje telefonu
+        || rel == "phone/server.key"
         || top.starts_with(ASIDE_PREFIX)
         || backups_rel.as_deref().is_some_and(|b| rel == b || rel.starts_with(&format!("{b}/")))
         || name.ends_with("-wal")

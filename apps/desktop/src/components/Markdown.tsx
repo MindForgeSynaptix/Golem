@@ -1,7 +1,7 @@
 import { memo, useEffect, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { mediaUrl } from "../connection";
+import { mediaUrl, phone } from "../connection";
 import { ChatImages } from "./ChatImages";
 import { openMemory, useMemory } from "../memory";
 import { useGolem } from "../store";
@@ -97,8 +97,10 @@ function Cite({ id, children }: { id: string; children: ReactNode }) {
   const open = useGolem((s) => s.link === "open");
   const known = useMemory((s) => s.cites[id]);
   useEffect(() => {
-    if (open) useMemory.getState().checkCite(id);
+    if (open && !phone) useMemory.getState().checkCite(id);
   }, [id, open]);
+  // paměť telefon neukazuje
+  if (phone) return <span className="text-rock-400">{children}</span>;
   if (known === false) {
     return (
       <span className="cite-missing" title={tr("Taková vzpomínka v paměti není. Golem si ji vymyslel, nebo už byla smazaná.")}>
@@ -118,6 +120,8 @@ const components: Components = {
     const file = mediaFile(src);
     const stored = storedImage(src);
     if (stored) return <ChatImages images={[stored]} size={260} />;
+    // knihovna médií do telefonu nechodí, soubor se otevře na počítači
+    if (file && phone) return <span className="text-rock-400">{tr("[soubor je na počítači: {0}]", alt || file)}</span>;
     if (file && file.endsWith(".png")) return <MediaImage file={file} alt={alt ?? ""} />;
     if (file?.endsWith(".mp4")) return <video controls preload="metadata" src={mediaUrl(file)} className="max-h-[420px] max-w-full rounded-xl" />;
     if (file) return <audio controls src={mediaUrl(file)} className="w-full max-w-[520px]" />;
