@@ -615,7 +615,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-dc-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(golem_store::SqliteStore::open(dir.join("golem.db")).await.unwrap());
-        let hub = Hub::new(golem_app::GolemEnv::load().unwrap(), store);
+        let hub = Hub::new(crate::test_env(&dir), store);
         let cfg = BotConfig {
             project: Some(dir.to_string_lossy().to_string()),
             mode: "ask".into(),

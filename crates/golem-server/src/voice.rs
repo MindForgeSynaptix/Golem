@@ -286,7 +286,8 @@ fn heard(mut v: Value) -> Value {
         return json!({"event": "ready"});
     }
     if matches!(v["event"].as_str(), Some("text" | "partial")) {
-        let said = v["text"].as_str().unwrap_or_default().to_string();
+        let said = spoken::fix_name(v["text"].as_str().unwrap_or_default());
+        v["text"] = json!(said);
         v["command"] = json!(spoken::command(&said));
         v["addressed"] = json!(spoken::addressed(&said));
     }
@@ -308,6 +309,8 @@ mod tests {
         assert!(v.get("id").is_none());
         let v = heard(json!({"id": 3, "event": "text", "text": "Jak se máš?"}));
         assert!(v["command"].is_null() && v["addressed"].is_null());
+        let v = heard(json!({"id": 3, "event": "text", "text": "Voleme, řekni mi příběh."}));
+        assert_eq!((&v["text"], &v["addressed"]), (&json!("Goleme, řekni mi příběh."), &json!("řekni mi příběh.")));
         assert_eq!(
             heard(json!({"id": 1, "event": "listening"})),
             json!({"event": "ready"})

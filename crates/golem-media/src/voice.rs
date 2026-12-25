@@ -54,6 +54,8 @@ pub struct VoiceConfig {
     pub silence_s: f32,
     /// Po jak dlouhé nečinnosti program skončí (0 = nikdy).
     pub idle: Duration,
+    /// Kam si program uloží přepis upravený pro jazyk a nápovědu jména.
+    pub cache: PathBuf,
 }
 
 impl VoiceConfig {
@@ -71,7 +73,8 @@ impl VoiceConfig {
 
     fn init(&self) -> Value {
         json!({"stt": slashes(&self.stt), "vad": slashes(&self.vad), "tts": slashes(&self.tts),
-               "threads": self.threads, "silence_s": self.silence_s})
+               "threads": self.threads, "silence_s": self.silence_s, "language": self.language,
+               "cache": slashes(&self.cache)})
     }
 }
 
@@ -476,6 +479,7 @@ mod tests {
             threads: 1,
             silence_s: 0.5,
             idle: Duration::from_secs(1),
+            cache: "neni".into(),
         });
         let err = e.transcribe(vec![]).await.unwrap_err().to_string();
         assert!(err.contains("neni.exe"), "{err}");

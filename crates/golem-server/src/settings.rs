@@ -283,8 +283,31 @@ impl Hub {
         Ok(json!({"tok_s": speed}))
     }
 
+    /// Přepne na jiný stažený lokální model. Model se načítá se startem Golema, proto následuje restart.
+    pub(crate) async fn model_use(&self, id: &str) -> anyhow::Result<Value> {
+        let m = self.models()?;
+        let item = m["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!(id) && i["model"] == json!(true)));
+        if !item.is_some_and(|i| i["installed"] == json!(true)) {
+            bail!("tenhle model není stažený; stáhni ho v Nastavení, Lokální modely");
+        }
+        let restart = m["running"] != json!(id);
+        if restart {
+            // volbu uložit, až když jde restartovat, ať nečeká na příští spuštění
+            self.can_restart().await?;
+        }
+        self.setting_set("llm.main.preset", json!(id)).await?;
+        if restart { self.restart().await } else { Ok(json!({"restarting": false})) }
+    }
+
     /// Restart démona i s modelem. Když agent pracuje, odmítne.
     pub(crate) async fn restart(&self) -> anyhow::Result<Value> {
+        self.can_restart().await?;
+        self.restart.store(true, Ordering::SeqCst);
+        self.request_shutdown();
+        Ok(json!({"restarting": true}))
+    }
+
+    async fn can_restart(&self) -> anyhow::Result<()> {
         if self.running_session().await.is_some() {
             bail!("Golem právě pracuje; restartuj ho, až skončí");
         }
@@ -294,9 +317,7 @@ impl Hub {
         if self.module_job.busy() {
             bail!("ještě se instaluje modul; počkej, nebo instalaci zastav");
         }
-        self.restart.store(true, Ordering::SeqCst);
-        self.request_shutdown();
-        Ok(json!({"restarting": true}))
+        Ok(())
     }
 
     /// Verze Golema, co je nového a jestli se právě kontroluje nebo instaluje.

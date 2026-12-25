@@ -301,6 +301,32 @@ fn plain(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Opraví jméno, které přepis přeslechl: tvary, které česky nic neznamenají („Voleme“, „Koleme“), kdekoli;
+/// skutečná slova („Voláme“, „Volám“) jen jako oslovení oddělené čárkou nebo tečkou na začátku věty.
+pub fn fix_name(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut first = true;
+    while let Some(start) = rest.find(char::is_alphanumeric) {
+        let (gap, tail) = rest.split_at(start);
+        let end = tail.find(|c: char| !c.is_alphanumeric()).unwrap_or(tail.len());
+        let (word, after) = tail.split_at(end);
+        let p = plain(word);
+        let nonsense = matches!(
+            p.as_str(),
+            "voleme" | "koleme" | "goleme" | "golene" | "golemi" | "golemy" | "golmes" | "golame"
+                | "goulme" | "boleme" | "gholeme"
+        );
+        let called = first && after.starts_with([',', '.', '!']) && matches!(p.as_str(), "volame" | "volam" | "golam" | "golin");
+        out.push_str(gap);
+        out.push_str(if nonsense || called { "Goleme" } else { word });
+        first = first && matches!(p.as_str(), "hej" | "ahoj" | "hey" | "no" | "tak" | "ok");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Oslovení na začátku věty („Goleme, …“): vrátí zbytek věty. `None` = Golema nikdo neoslovil.
 pub fn addressed(text: &str) -> Option<&str> {
     let mut rest = text.trim_start();
@@ -553,6 +579,25 @@ mod tests {
             "Vím z paměti, že máš kočku."
         );
         assert_eq!(spoken("---"), "");
+    }
+
+    #[test]
+    fn misheard_name_is_fixed() {
+        for (heard, right) in [
+            ("Voleme, řekni mi příběh.", "Goleme, řekni mi příběh."),
+            ("Voláme, slyšíme se.", "Goleme, slyšíme se."),
+            ("Goláme. Slyšíme se.", "Goleme. Slyšíme se."),
+            ("Hej, voleme, vypni mikrofon!", "Hej, Goleme, vypni mikrofon!"),
+            ("Říkal jsem koleme.", "Říkal jsem Goleme."),
+            // skutečná slova zůstanou
+            ("Voláme záchranku.", "Voláme záchranku."),
+            ("Zítra voláme, dnes ne.", "Zítra voláme, dnes ne."),
+            ("Kolem domu, vole, nechoď.", "Kolem domu, vole, nechoď."),
+            ("O golemovi", "O golemovi"),
+        ] {
+            assert_eq!(fix_name(heard), right);
+        }
+        assert_eq!(addressed(&fix_name("Volám, nový chat.")), Some("nový chat."));
     }
 
     #[test]

@@ -29,3 +29,5 @@ node_modules/
 /.claude/settings.local.json
 # osobní zadání autora (jen místně)
 /prompt.txt
+# vlastní projekty uživatele ve složce Golema
+/Projekty/

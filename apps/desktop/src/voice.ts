@@ -234,7 +234,8 @@ function openSocket(): Promise<void> {
 async function openMic() {
   const mine = turn;
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: !useVoice.getState().headphones, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+    // potlačení šumu ukrajuje souhlásky a přepis pak slyší hůř (docs: eval/reports/F9-hlas-prepis.md)
+    audio: { echoCancellation: !useVoice.getState().headphones, noiseSuppression: false, autoGainControl: true, channelCount: 1 },
   });
   const ctx = new AudioContext({ sampleRate: 16000 });
   await ctx.audioWorklet.addModule("/mic.js");

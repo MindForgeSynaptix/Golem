@@ -334,6 +334,28 @@ async fn client(socket: WebSocket, hub: Arc<Hub>) {
     hub.client_disconnected();
 }
 
+/// Prostředí testů: kopie nastavení a promptů v dočasné složce `dir`. Propojení telefonu zapisuje do
+/// `config/local.toml`, takže test nikdy nesmí běžet nad skutečnou složkou Golema.
+#[cfg(test)]
+pub(crate) fn test_env(dir: &std::path::Path) -> golem_app::GolemEnv {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap().flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if e.path().is_dir() {
+                copy(&e.path(), &to.join(&name));
+            } else if name != "local.toml" && !name.contains(".local.") && !name.starts_with("mcp") {
+                std::fs::copy(e.path(), to.join(&name)).unwrap();
+            }
+        }
+    }
+    let repo = golem_app::GolemEnv::load().unwrap().root;
+    for d in ["config", "prompts"] {
+        copy(&repo.join(d), &dir.join(d));
+    }
+    golem_app::GolemEnv::load_from(dir.to_path_buf()).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

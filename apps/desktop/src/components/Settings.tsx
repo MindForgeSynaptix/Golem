@@ -3,6 +3,7 @@ import { panel, usePanel, type ChatApp, type CloudState, type ModelItem, type Mo
 import { gb } from "../format";
 import { useGolem } from "../store";
 import { enConfig } from "../en-config";
+import { FolderPicker } from "./FolderPicker";
 import { ModelSearch } from "./ModelSearch";
 import { ChatSetup } from "./ChatSetup";
 import { TuneCard } from "./TuneCard";
@@ -14,7 +15,7 @@ const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hove
 const usd = (n: number) => `${(n || 0).toLocaleString(LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`;
 
 type Save = (path: string, value: unknown) => void;
-type Row = { path: string; label: string; hint?: string; options?: { value: string; label: string }[]; unit?: string; min?: number; max?: number };
+type Row = { path: string; label: string; hint?: string; options?: { value: string; label: string }[]; unit?: string; min?: number; max?: number; folder?: boolean };
 
 const MODE_OPTIONS = [
   { value: "ask", label: tr("Ptát se před změnami") },
@@ -158,6 +159,7 @@ function Control({ f, row, save }: { f: SettingField; row: Row; save: Save }) {
         ))}
       </select>
     );
+  if (row.folder) return <FolderControl f={f} row={row} save={save} />;
   const commit = () => {
     let v = parse(f, text);
     if (typeof v === "number") v = Math.min(row.max ?? Infinity, Math.max(row.min ?? -Infinity, v));
@@ -183,6 +185,29 @@ function Control({ f, row, save }: { f: SettingField; row: Row; save: Save }) {
     </span>
   );
 }
+
+/** Volba složky: cesta a výběr ze složek v počítači. */
+function FolderControl({ f, row, save }: { f: SettingField; row: Row; save: Save }) {
+  const [picking, setPicking] = useState(false);
+  const value = String(f.value ?? "");
+  return (
+    <span className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1">
+      <span className={`max-w-[340px] text-[13px] break-all ${value ? "font-mono" : "text-chalk-dim"}`}>{value || tr("Zatím nevybraná")}</span>
+      <button type="button" onClick={() => setPicking(true)} aria-label={`${tr("Vybrat složku")}: ${row.label}`} className={quiet}>
+        {tr("Vybrat složku")}
+      </button>
+      {picking && (
+        <FolderPicker
+          onClose={() => setPicking(false)}
+          choice={{ title: row.label, hint: tr("Vyber složku v počítači, nebo založ novou."), action: tr("Použít"), onChoose: (path) => save(f.path, path) }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** Složky, které se i v Pokročilých vybírají, ne píšou. */
+const isFolder = (path: string) => /^connectors\.\w+\.project$|^backup\.sync_dir$/.test(path);
 
 function Line({ label, hint, children, note }: { label: ReactNode; hint?: ReactNode; children?: ReactNode; note?: ReactNode }) {
   return (
@@ -624,7 +649,7 @@ function Personality({ fields, save }: { fields: Map<string, SettingField>; save
 
 const chatRows = (app: ChatApp, name: string): Row[] => [
   { path: `connectors.${app}.enabled`, label: tr("{0} zapnutý", name) },
-  { path: `connectors.${app}.project`, label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt") },
+  { path: `connectors.${app}.project`, label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt"), folder: true },
   { path: `connectors.${app}.mode`, label: tr("Kdy se ptá na svolení"), options: MODE_OPTIONS },
   { path: `connectors.${app}.approvals`, label: tr("Posílat žádosti o svolení"), hint: tr("I z práce, kterou jsi zadal v tomhle okně") },
   { path: `connectors.${app}.notify_tasks`, label: tr("Posílat výsledky rutin") },
@@ -709,7 +734,7 @@ function Advanced({ fields, save }: { fields: SettingField[]; save: Save }) {
                   )
                 }
               >
-                <Control f={f} row={{ path: f.path, label: f.path }} save={save} />
+                <Control f={f} row={{ path: f.path, label: f.path, folder: isFolder(f.path) }} save={save} />
               </Line>
             ))}
           </ul>

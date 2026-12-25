@@ -30,6 +30,12 @@ export interface Persona {
   /** osobnost nových chatů podle Nastavení */
   default?: boolean;
 }
+export interface LocalModel {
+  id: string;
+  name: string;
+  ram_gb: number;
+  running: boolean;
+}
 export interface SessionView {
   id: string;
   project: string;
@@ -182,7 +188,10 @@ interface State {
   cancel: () => void;
   setMode: (mode: string) => void;
   /** Modely na výběr u zprávy: název lokálního a připojené cloudové. */
-  models: { local: string | null; cloud: CloudModel[] };
+  models: { local: string | null; installed: LocalModel[]; ram_gb: number | null; cloud: CloudModel[] };
+  /** Lokální model, na který se právě přepíná. */
+  switching: { id: string; name: string } | null;
+  chooseLocal: (id: string) => void;
   loadModels: () => void;
   setModel: (id: string | null) => void;
   settingsTab: SettingsTab;
@@ -465,6 +474,18 @@ export const useGolem = create<State>((set, get) => ({
   },
 
   selectPersona: (id) => {
+    const s = get().session;
+    if (s) {
+      const to = id ?? get().personas.find((p) => p.default)?.id;
+      if (!to || to === s.persona?.id) return;
+      panel<SessionView>({ op: "set_persona", session_id: s.id, persona: to })
+        .then((v) => {
+          const now = get().session;
+          if (now?.id === v.id) set({ session: { ...now, persona: v.persona }, notice: null });
+        })
+        .catch((e: Error) => set({ notice: td(e.message) }));
+      return;
+    }
     if (id) localStorage.setItem("golem.persona", id);
     else localStorage.removeItem("golem.persona");
     set({ persona: id });
@@ -550,7 +571,8 @@ export const useGolem = create<State>((set, get) => ({
     if (s) wsSend({ type: "set_mode", session_id: s.id, mode });
   },
 
-  models: { local: null, cloud: [] },
+  models: { local: null, installed: [], ram_gb: null, cloud: [] },
+  switching: null,
   loadModels: () => {
     panel<ModelsState>({ op: "models" })
       .then((m) => {
@@ -558,9 +580,23 @@ export const useGolem = create<State>((set, get) => ({
         const draft = get().draft;
         // odpojený účet: nový chat zpátky na lokální model
         const gone = draft.model && !m.cloud.some((c) => c.id === draft.model);
-        set({ models: { local, cloud: m.cloud }, ...(gone ? { draft: { ...draft, model: null } } : {}) });
+        const installed = m.items.filter((i) => i.model && i.installed).map((i) => ({ id: i.id, name: i.name, ram_gb: i.ram_gb, running: i.id === m.running }));
+        if (get().switching?.id === m.running) set({ switching: null });
+        set({ models: { local, installed, ram_gb: m.ram_gb, cloud: m.cloud }, ...(gone ? { draft: { ...draft, model: null } } : {}) });
       })
       .catch(() => {});
+  },
+  chooseLocal: (id) => {
+    const target = get().models.installed.find((m) => m.id === id);
+    if (!target) return;
+    // chat s cloudovým modelem se vrací na lokální
+    if (get().session ? get().session!.model : get().draft.model) get().setModel(null);
+    if (target.running) return;
+    set({ switching: { id, name: target.name }, notice: null });
+    panel({ op: "model_use", id }).catch((e: Error) => {
+      // spojení se restartem přeruší, to není chyba
+      if (get().link === "open") set({ switching: null, notice: td(e.message) });
+    });
   },
   setModel: (id) => {
     const s = get().session;

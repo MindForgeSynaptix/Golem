@@ -173,7 +173,7 @@ impl Hub {
                 let Ok(s) = hs.session.try_lock() else { return Ok(None) };
                 let (messages, id) = (s.messages.clone(), s.id.clone());
                 drop(s);
-                (hs.project.clone(), hs.persona.clone(), messages, Some(id))
+                (hs.project.clone(), hs.persona(), messages, Some(id))
             }
             None => {
                 let project = golem_app::setup::clean_abs(Path::new(&said.project))?;

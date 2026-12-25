@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { modelState, useGolem } from "../store";
+import { modelState, useGolem, type LocalModel } from "../store";
 import { imageFiles } from "../images";
 import { ChatImages } from "./ChatImages";
 import { kilo } from "./Dock";
@@ -44,33 +44,41 @@ const chip = "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px]
 
 /** Kdo v tomhle chatu odpovídá: lokální model, nebo některý z připojených cloudových. */
 function ModelPicker({ disabled }: { disabled: boolean }) {
-  const { session, draft, models, loadModels, setModel, setView } = useGolem();
+  const { session, draft, models, loadModels, setModel, setView, switching, chooseLocal, running } = useGolem();
   const current = session ? session.model : draft.model;
   const cloud = models.cloud.find((m) => m.id === current);
   const local = models.local ?? tr("Lokální model");
   const price = (m: (typeof models.cloud)[number]) => (m.input_usd === null ? m.provider : tr("{0}, {1} / {2} USD za milion tokenů", m.provider, m.input_usd.toLocaleString(LOCALE), (m.output_usd ?? 0).toLocaleString(LOCALE)));
+  const localHint = (m: LocalModel) => {
+    if (m.running) return tr("Běží na tomhle počítači");
+    if (running) return tr("Přepneš, až Golem skončí");
+    if (models.ram_gb && m.ram_gb > models.ram_gb + 1) return tr("Potřebuje {0} GB paměti RAM, počítač má {1} GB", m.ram_gb, Math.round(models.ram_gb));
+    return tr("Přepne model pro všechny chaty, načtení chvíli trvá");
+  };
   const settings = (tab: "models" | "cloud") => {
     useGolem.setState({ settingsTab: tab });
     setView("settings");
   };
+  const shown = switching ? tr("Načítá se {0}", td(switching.name)) : (cloud?.name ?? current?.split("/").pop() ?? local);
   return (
     <Menu
       place="above"
-      disabled={disabled}
+      disabled={disabled || switching !== null}
       title={tr("Model")}
       label={tr("Model: {0}", cloud?.name ?? current ?? local)}
       className={chip}
       panelClass="max-h-[60vh] max-w-[340px] overflow-y-auto"
       onOpenChange={(open) => open && loadModels()}
       items={[
-        { id: "local", label: local, hint: tr("Běží na tomhle počítači"), icon: <Icon name="chip" size={17} />, selected: !current, onSelect: () => setModel(null) },
+        ...(models.installed.some((m) => m.running) ? [] : [{ id: "local", label: local, hint: tr("Běží na tomhle počítači"), icon: <Icon name="chip" size={17} />, selected: !current, onSelect: () => setModel(null) }]),
+        ...models.installed.map((m) => ({ id: m.id, label: td(m.name), hint: localHint(m), icon: <Icon name="chip" size={17} />, selected: !current && m.running, onSelect: () => chooseLocal(m.id) })),
         ...models.cloud.map((m) => ({ id: m.id, label: m.name, hint: price(m), icon: <Icon name="cloud" size={17} />, selected: m.id === current, onSelect: () => setModel(m.id) })),
-        { id: "+local", label: tr("Jiný lokální model"), icon: <Icon name="sliders" size={17} />, onSelect: () => settings("models") },
+        { id: "+local", label: tr("Stáhnout další model"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("models") },
         { id: "+cloud", label: models.cloud.length ? tr("Spravovat účty") : tr("Připojit Claude nebo OpenAI"), icon: <Icon name="plus" size={17} />, onSelect: () => settings("cloud") },
       ]}
     >
       <Icon name={current ? "cloud" : "chip"} size={16} className={current ? "text-brass" : ""} />
-      <span className="hidden truncate min-[560px]:block">{cloud?.name ?? current?.split("/").pop() ?? local}</span>
+      <span className="hidden truncate min-[560px]:block">{shown}</span>
       <Icon name="down" size={13} className="text-rock-500" />
     </Menu>
   );
@@ -246,19 +254,20 @@ export function Composer() {
                 <Icon name="down" size={13} className="text-rock-500" />
               </Menu>
             )}
-            {!session && personas.length > 1 && (
+            {personas.length > 1 && (
               <span className="hidden min-[560px]:block">
                 <Menu
                   place="above"
-                  label={tr("Osobnost nového chatu")}
+                  disabled={busy || link !== "open"}
+                  label={session ? tr("Osobnost chatu") : tr("Osobnost nového chatu")}
                   className={chip}
                   panelClass="max-w-[320px] max-h-[50vh] overflow-y-auto *:whitespace-normal"
                   items={[
-                    { id: "", label: tr("Výchozí osobnost"), hint: tr("Podle Nastavení"), selected: !persona, onSelect: () => selectPersona(null) },
-                    ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === persona, onSelect: () => selectPersona(p.id) })),
+                    ...(session ? [] : [{ id: "", label: tr("Výchozí osobnost"), hint: tr("Podle Nastavení"), selected: !persona, onSelect: () => selectPersona(null) }]),
+                    ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === (session ? session.persona?.id : persona), onSelect: () => selectPersona(p.id) })),
                   ]}
                 >
-                  <span className="truncate">{personas.find((p) => p.id === persona)?.name ?? tr("Výchozí osobnost")}</span>
+                  <span className="truncate">{td(session ? (session.persona?.name ?? "") : (personas.find((p) => p.id === persona)?.name ?? "")) || tr("Výchozí osobnost")}</span>
                   <Icon name="down" size={13} className="text-rock-500" />
                 </Menu>
               </span>

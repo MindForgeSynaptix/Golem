@@ -377,6 +377,9 @@ uvažování.
 - WhatsApp zatím ne (rozhodnutí uživatele)
 - ✅ okno: Zpět na podstránkách, logo vede na úvodní stránku, odkaz na bota otevře rovnou nainstalovaný
   Telegram, Start bez kódu potvrdí uživatel v okně, místo pro zálohy se vybírá v Monitoringu
+- ✅ chat: stažené lokální modely se přepínají přímo u pole zprávy (Golem se sám restartuje a chat znovu otevře),
+  osobnost jde změnit i v rozdělaném chatu; složka bota se vybírá, nepíše
+- ✅ hlas: přepis drží češtinu a zná jméno Goleme (chybných slov 37 → 29 %, `eval/reports/F9-hlas-prepis.md`)
 
 ## Průběžně ve všech fázích
 

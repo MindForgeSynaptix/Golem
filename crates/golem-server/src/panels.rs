@@ -209,6 +209,15 @@ pub enum PanelRequest {
         #[serde(default)]
         model: Option<String>,
     },
+    /// Osobnost rozdělaného chatu.
+    SetPersona {
+        session_id: String,
+        persona: String,
+    },
+    /// Vymění lokální model a hned Golema restartuje, aby se načetl.
+    ModelUse {
+        id: String,
+    },
     /// Nastavení podle počítače: sestava, návrh a jestli se už použil.
     Tune,
     TuneApply,
@@ -286,6 +295,8 @@ impl Hub {
             ModelSearch { query } => json!({"models": golem_app::hf::search(golem_app::hf::HOST, &query).await?}),
             ModelQuants { repo } => serde_json::to_value(golem_app::hf::detail(golem_app::hf::HOST, &self.env().root, &repo).await?)?,
             ModelAdd { repo, quant } => self.model_add(&repo, &quant).await?,
+            SetPersona { session_id, persona } => self.set_persona(&session_id, &persona).await?,
+            ModelUse { id } => self.model_use(&id).await?,
             SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
             Tune => self.tune().await?,
             TuneApply => self.tune_apply().await?,
@@ -462,7 +473,7 @@ impl Hub {
             .await
             .context("relace není otevřená")?;
         // může čekat na načtení modelu → dřív, než se relace zamkne (jinak stojí i její otevření)
-        let rt = self.project_rt(&hs.project, hs.persona.as_ref(), hs.variant.as_deref(), hs.model().as_deref()).await?;
+        let rt = self.project_rt(&hs.project, hs.persona().as_ref(), hs.variant.as_deref(), hs.model().as_deref()).await?;
         let Ok(s) = hs.session.try_lock() else {
             // relaci drží běh; UI nechá poslední rozpad
             return Ok(json!({"busy": true}));

@@ -115,9 +115,118 @@ fn text(v: &Value, key: &str) -> Option<String> {
     v[key].as_str().map(str::to_string)
 }
 
+/// Jméno, na které Golem slyší, s váhou nápovědy. Vyšší už si jméno vymýšlela („Volám kvůli…“ → „Golem…“).
+const HOTWORDS: &str = "Goleme :4.5\ngoleme :4.5\nGolem :1.5\ngolem :1.5\n";
+/// Písmena, která může mít česky mluvená věta (i s cizími slovy bez diakritiky).
+const CZECH: &str = "aábcčdďeéěfghiíjklmnňoópqrřsštťuúůvwxyýzž";
+/// Výstupy za slovníkem: délky kroku modelu TDT.
+const DURATIONS: usize = 5;
+
+/// Může být kousek slova z české věty? Řídicí značky a interpunkce projdou, polské spřežky ne („Dobrze“).
+/// Samotné „rz“ zůstává, model z něj skládá „mrzí“.
+fn czech_token(t: &str) -> bool {
+    let low = t.to_lowercase();
+    t.starts_with('<')
+        || low == "rz"
+        || low.chars().filter(|c| c.is_alphabetic()).all(|c| CZECH.contains(c))
+            && !["rz", "cz", "sz"].iter().any(|p| low.contains(p))
+}
+
+/// Model si jazyk krátké věty tipuje sám a „Řekni“ pak vyšlo azbukou. Ve výstupní vrstvě se proto srazí
+/// kousky slov s cizími písmeny; velikost souboru ani rychlost se nemění.
+fn czech_joiner(joiner: &[u8], tokens: &str) -> Option<Vec<u8>> {
+    // „Ř 123“: číslo řádku je pořadí ve výstupu
+    let tokens: Vec<&str> = tokens
+        .lines()
+        .filter_map(|l| l.rsplit_once(' ').map(|(t, _)| t))
+        .collect();
+    let bytes = (tokens.len() + DURATIONS) * 4;
+    // pole `raw_data` (ONNX TensorProto č. 9) o velikosti posunů výstupní vrstvy
+    let mut head = vec![0x4a];
+    let mut n = bytes;
+    while n >= 128 {
+        head.push((n % 128) as u8 | 128);
+        n /= 128;
+    }
+    head.push(n as u8);
+    let mut found = joiner
+        .windows(head.len())
+        .enumerate()
+        .filter(|(i, w)| *w == head && i + head.len() + bytes <= joiner.len())
+        .map(|(i, _)| i + head.len())
+        .filter(|&at| {
+            joiner[at..at + bytes].as_chunks::<4>().0.iter().all(|b| f32::from_le_bytes(*b).abs() < 1000.0)
+        });
+    let at = found.next()?;
+    if found.next().is_some() {
+        return None; // jiný model, než čekáme
+    }
+    let mut out = joiner.to_vec();
+    for (i, _) in tokens.iter().enumerate().filter(|(_, t)| !czech_token(t)) {
+        let b = &mut out[at + i * 4..at + i * 4 + 4];
+        let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]) - 50.0;
+        b.copy_from_slice(&v.to_le_bytes());
+    }
+    Some(out)
+}
+
+/// Uloží soubor, jen když se liší, a vrátí jeho cestu.
+fn keep(dir: &str, name: &str, data: &[u8]) -> io::Result<String> {
+    let path = format!("{dir}/{name}");
+    if std::fs::read(&path).ok().as_deref() != Some(data) {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&path, data)?;
+    }
+    Ok(path)
+}
+
+/// Přepis. `mic` = řeč uživatele: zná jméno Golema a v češtině nepíše cizími písmeny. Bez něj je to
+/// nahrávka v libovolném jazyce (zvuk videa).
+fn recognizer(cfg: &Value, mic: bool) -> Result<OfflineRecognizer, String> {
+    let dir = text(cfg, "stt").ok_or("chybí cesta k modelu přepisu")?;
+    let f = |n: &str| Some(format!("{dir}/{n}"));
+    let mut c = OfflineRecognizerConfig::default();
+    let mut joiner = f("joiner.int8.onnx");
+    if let Some(cache) = text(cfg, "cache").filter(|_| mic) {
+        if cfg["language"] == "cs" {
+            let made = std::fs::read(format!("{dir}/joiner.int8.onnx"))
+                .ok()
+                .zip(std::fs::read_to_string(format!("{dir}/tokens.txt")).ok())
+                .and_then(|(j, t)| czech_joiner(&j, &t))
+                .and_then(|j| keep(&cache, "joiner-cs.onnx", &j).ok());
+            match made {
+                Some(p) => joiner = Some(p),
+                None => eprintln!("přepis běží bez úpravy pro češtinu"),
+            }
+        }
+        match keep(&cache, "hotwords.txt", HOTWORDS.as_bytes()) {
+            Ok(p) => {
+                c.decoding_method = Some("modified_beam_search".into());
+                c.hotwords_file = Some(p);
+                c.hotwords_score = 3.0;
+                c.model_config.modeling_unit = Some("bpe".into());
+                c.model_config.bpe_vocab = f("bpe.vocab");
+            }
+            Err(e) => eprintln!("přepis běží bez nápovědy jména: {e}"),
+        }
+    }
+    c.model_config.transducer = OfflineTransducerModelConfig {
+        encoder: f("encoder.int8.onnx"),
+        decoder: f("decoder.int8.onnx"),
+        joiner,
+    };
+    c.model_config.tokens = f("tokens.txt");
+    c.model_config.model_type = Some("nemo_transducer".into());
+    c.model_config.num_threads = cfg["threads"].as_i64().unwrap_or(3) as i32;
+    OfflineRecognizer::create(&c).ok_or("model přepisu nejde načíst".into())
+}
+
 /// Uši: přepis a detekce řeči (jedno vlákno, aby se přepisy nepraly o jádra).
 struct Ears {
     stt: OfflineRecognizer,
+    /// Přepis nahrávek ve všech jazycích; načte se, až je potřeba.
+    files: Option<OfflineRecognizer>,
+    cfg: Value,
     vad: VadModelConfig,
     /// Ticho po hotové větě; po větě bez tečky se čeká dvakrát tak dlouho.
     silence: usize,
@@ -147,19 +256,7 @@ struct Held {
 
 impl Ears {
     fn new(cfg: &Value, out: Out) -> Result<Self, String> {
-        let threads = cfg["threads"].as_i64().unwrap_or(3) as i32;
-        let dir = text(cfg, "stt").ok_or("chybí cesta k modelu přepisu")?;
-        let f = |n: &str| Some(format!("{dir}/{n}"));
-        let mut c = OfflineRecognizerConfig::default();
-        c.model_config.transducer = OfflineTransducerModelConfig {
-            encoder: f("encoder.int8.onnx"),
-            decoder: f("decoder.int8.onnx"),
-            joiner: f("joiner.int8.onnx"),
-        };
-        c.model_config.tokens = f("tokens.txt");
-        c.model_config.model_type = Some("nemo_transducer".into());
-        c.model_config.num_threads = threads;
-        let stt = OfflineRecognizer::create(&c).ok_or("model přepisu nejde načíst")?;
+        let stt = recognizer(cfg, true)?;
         let vad = VadModelConfig {
             silero_vad: SileroVadModelConfig {
                 model: text(cfg, "vad"),
@@ -176,6 +273,8 @@ impl Ears {
         let silence = (cfg["silence_s"].as_f64().unwrap_or(0.5) * f64::from(RATE)) as usize;
         Ok(Self {
             stt,
+            files: None,
+            cfg: cfg.clone(),
             vad,
             silence,
             streams: HashMap::new(),
@@ -184,9 +283,13 @@ impl Ears {
     }
 
     fn decode(&self, samples: &[f32]) -> String {
-        let s = self.stt.create_stream();
+        Self::decode_with(&self.stt, samples)
+    }
+
+    fn decode_with(stt: &OfflineRecognizer, samples: &[f32]) -> String {
+        let s = stt.create_stream();
         s.accept_waveform(RATE, samples);
-        self.stt.decode(&s);
+        stt.decode(&s);
         s.get_result()
             .map(|r| r.text.trim().to_string())
             .unwrap_or_default()
@@ -197,7 +300,10 @@ impl Ears {
         match v["op"].as_str().unwrap_or_default() {
             "transcribe" => {
                 let t = Instant::now();
-                let text = self.decode(&to_f32(data));
+                if self.files.is_none() {
+                    self.files = recognizer(&self.cfg, false).ok();
+                }
+                let text = Self::decode_with(self.files.as_ref().unwrap_or(&self.stt), &to_f32(data));
                 self.out.send(
                     json!({"id": id, "text": text, "ms": t.elapsed().as_millis() as u64}),
                     &[],
@@ -514,6 +620,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn foreign_letters_are_pushed_down() {
+        assert!(czech_token("▁Řek") && czech_token("rz") && czech_token("<blk>") && czech_token("▁web") && czech_token("?"));
+        assert!(!czech_token("rze") && !czech_token("▁п") && !czech_token("▁ł") && !czech_token("Œ"));
+        let tokens = "a 0\n▁п 1\nř 2\n";
+        let mut file = vec![7, 7, 0x4a, 32];
+        file.extend((0..8).flat_map(|i| (i as f32).to_le_bytes()));
+        file.push(9);
+        let out = czech_joiner(&file, tokens).unwrap();
+        let v = |i: usize| f32::from_le_bytes(out[4 + i * 4..8 + i * 4].try_into().unwrap());
+        assert_eq!((v(0), v(1), v(2), v(7)), (0.0, -49.0, 2.0, 7.0));
+        assert_eq!(out.len(), file.len());
+        assert!(czech_joiner(&[1, 2, 3], tokens).is_none(), "jiný model se nechá být");
+    }
 
     #[test]
     fn silence_around_speech_is_cut() {

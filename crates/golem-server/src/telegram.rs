@@ -301,7 +301,7 @@ mod tests {
 
     /// Prostředí testu: data v dočasné složce, model na nedosažitelném portu (testy ho nevolají).
     fn test_env(dir: &Path) -> golem_app::GolemEnv {
-        let mut env = golem_app::GolemEnv::load().unwrap();
+        let mut env = crate::test_env(dir);
         let t = env.config.as_table_mut().unwrap();
         let app = t.entry("app").or_insert(toml::Value::Table(Default::default()));
         app.as_table_mut().unwrap().insert("data_dir".into(), toml::Value::String(dir.to_string_lossy().to_string()));
@@ -451,6 +451,9 @@ mod tests {
         let calls = mock.calls.lock().unwrap().clone();
         assert!(calls.iter().any(|(_, b)| b["chat_id"] == 777 && b["text"].as_str().is_some_and(|t| t.starts_with("Hotovo"))), "{calls:?}");
         assert!(bot.is_owner("777"));
+        // přístup se zapsal do nastavení testu, ne do skutečného
+        assert!(hub.env().root.starts_with(std::env::temp_dir()));
+        assert_eq!(hub.link_users(ChatApp::Telegram), ["777"]);
         stop.send(true).unwrap();
     }
 
@@ -508,7 +511,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-tg-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(golem_store::SqliteStore::open(dir.join("golem.db")).await.unwrap());
-        let hub = Hub::new(golem_app::GolemEnv::load().unwrap(), store);
+        let hub = Hub::new(test_env(&dir), store);
         let cfg = BotConfig {
             owners: vec![OWNER.to_string()], notify_all: false, project: None, mode: "ask".into(),
             modes: vec!["ask".into()], approvals: true, notify_tasks: false, max_age_s: 300,

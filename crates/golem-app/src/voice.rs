@@ -92,6 +92,7 @@ pub fn config(env: &GolemEnv) -> anyhow::Result<Option<VoiceConfig>> {
         threads: s.threads.clamp(1, 32),
         silence_s: s.silence_s.clamp(0.2, 3.0),
         idle: Duration::from_secs(s.idle_s),
+        cache: env.data_dir().join("cache").join("stt"),
     }))
 }
 

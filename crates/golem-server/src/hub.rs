@@ -191,7 +191,7 @@ struct LiveRun {
 pub struct HubSession {
     pub id: String,
     pub project: PathBuf,
-    pub persona: Option<Arc<Persona>>,
+    persona: std::sync::Mutex<Option<Arc<Persona>>>,
     /// Zkoušená varianta sebezlepšování, se kterou chat začal.
     pub(crate) variant: Option<String>,
     /// Cloudový model chatu (`anthropic/claude-opus-5-6`); `None` = lokální.
@@ -206,6 +206,11 @@ pub struct HubSession {
 impl HubSession {
     pub(crate) fn model(&self) -> Option<String> {
         self.model.lock().ok().and_then(|m| m.clone())
+    }
+
+    /// Osobnost chatu; jde změnit i v rozdělaném chatu (`Hub::set_persona`).
+    pub(crate) fn persona(&self) -> Option<Arc<Persona>> {
+        self.persona.lock().ok().and_then(|p| p.clone())
     }
 }
 
@@ -638,7 +643,7 @@ impl Hub {
             None => None,
         };
         // veřejná persona (cizí lidé): nikoho se neptá, co by se ptalo, se zamítne
-        if hs.as_ref().and_then(|h| h.persona.as_ref()).is_some_and(|p| p.is_public()) {
+        if hs.as_ref().and_then(|h| h.persona()).is_some_and(|p| p.is_public()) {
             return false;
         }
         let key = approval_key(req);
@@ -772,7 +777,7 @@ impl Hub {
         if let Some(id) = model {
             golem_app::cloud::find(&self.env, id)?;
         }
-        if hs.persona.as_ref().is_some_and(|p| p.is_public()) && model.is_some() {
+        if hs.persona().is_some_and(|p| p.is_public()) && model.is_some() {
             anyhow::bail!("veřejná persona běží jen na lokálním modelu");
         }
         {
@@ -780,12 +785,7 @@ impl Hub {
             let mut record = hs.record.lock().await;
             // každý druh modelu má svoje pokyny a dovednosti; nový model stejně čte chat od začátku
             if record.state.get("model").and_then(Value::as_str) != model {
-                let variant = record.state.get("variant").and_then(Value::as_str);
-                let mut env = self.env.with_persona(hs.persona.as_ref().map(|p| (**p).clone())).with_model(model);
-                if let Some(v) = variant.and_then(|id| golem_app::evolve::find(&env, id).ok()) {
-                    env = v.env(&env)?;
-                }
-                s.set_system_prompt(env.system_prompt(&hs.project, "ask")?);
+                s.set_system_prompt(self.chat_prompt(&hs, hs.persona().as_deref(), model)?);
             }
             match model {
                 Some(id) => record.state["model"] = json!(id),
@@ -800,6 +800,45 @@ impl Hub {
         }
         if let Ok(mut m) = hs.model.lock() {
             *m = model.map(String::from);
+        }
+        Ok(self.view(&hs).await)
+    }
+
+    /// Systémový prompt chatu pro danou osobnost a model.
+    fn chat_prompt(&self, hs: &HubSession, persona: Option<&Persona>, model: Option<&str>) -> anyhow::Result<String> {
+        let mut env = self.env.with_persona(persona.cloned()).with_model(model);
+        if let Some(v) = hs.variant.as_deref().and_then(|id| golem_app::evolve::find(&env, id).ok()) {
+            env = v.env(&env)?;
+        }
+        env.system_prompt(&hs.project, "ask")
+    }
+
+    /// Změní osobnost rozdělaného chatu: pokyny, nástroje a hlas platí od další zprávy, historie zůstává.
+    pub(crate) async fn set_persona(&self, session_id: &str, id: &str) -> anyhow::Result<Value> {
+        let hs = self.get(session_id).await?;
+        if self.running_session().await.as_deref() == Some(session_id) {
+            anyhow::bail!("Golem v tomhle chatu právě pracuje, osobnost přepneš, až skončí");
+        }
+        // rozhovor s cizím člověkem nesmí dostat osobnost s přístupem k souborům a příkazům
+        let strangers = golem_app::setup::clean_abs(&self.env.data_dir().join("personas"));
+        if strangers.is_ok_and(|d| hs.project.starts_with(d)) {
+            anyhow::bail!("v rozhovoru s cizími lidmi se osobnost přepnout nedá");
+        }
+        let persona = self.env.find_persona(Some(id))?;
+        let model = hs.model();
+        if persona.is_public() && model.is_some() {
+            anyhow::bail!("{} běží jen na lokálním modelu, nejdřív ho v chatu vyber", persona.name);
+        }
+        if hs.persona().is_none_or(|p| p.id != persona.id) {
+            let mut s = hs.session.lock().await;
+            let mut record = hs.record.lock().await;
+            s.set_system_prompt(self.chat_prompt(&hs, Some(&persona), model.as_deref())?);
+            s.persona = Some(persona.id.clone());
+            let llm = self.env.llm_client(&self.llm_url, &[])?;
+            session::persist(&llm, &self.store, &s, &mut record, false).await?;
+            if let Ok(mut p) = hs.persona.lock() {
+                *p = Some(Arc::new(persona));
+            }
         }
         Ok(self.view(&hs).await)
     }
@@ -989,7 +1028,7 @@ impl Hub {
         let hs = Arc::new(HubSession {
             id: id.clone(),
             project,
-            persona,
+            persona: std::sync::Mutex::new(persona),
             variant,
             model: std::sync::Mutex::new(record.state.get("model").and_then(Value::as_str).map(String::from)),
             live: std::sync::Mutex::new(None),
@@ -1033,7 +1072,7 @@ impl Hub {
         json!({
             "id": hs.id,
             "project": hs.project.to_string_lossy(),
-            "persona": hs.persona.as_ref().map(|p| json!({
+            "persona": hs.persona().map(|p| json!({
                 "id": p.id, "name": p.name, "public": p.is_public(),
                 "default": self.env.find_persona(None).is_ok_and(|d| d.id == p.id),
             })),
@@ -1129,8 +1168,9 @@ impl Hub {
         if model.is_none() && self.status.get().is_some_and(|s| s.borrow()["llm"]["state"] == "missing") {
             anyhow::bail!("lokální model není stažený; stáhni ho v Nastavení, Lokální modely, nebo vyber cloudový");
         }
+        let persona = hs.persona();
         let rt = self
-            .project_rt(&hs.project, hs.persona.as_ref(), hs.variant.as_deref(), model.as_deref())
+            .project_rt(&hs.project, persona.as_ref(), hs.variant.as_deref(), model.as_deref())
             .await?;
         let (llm, limits) = self.chat_model(model.as_deref()).await?;
         // sloty a uložené stavy se týkají jen lokálního modelu
@@ -1147,9 +1187,8 @@ impl Hub {
         let mode = hs.mode.lock().map(|m| *m).unwrap_or(PermissionMode::Ask);
         let cfg = RunConfig {
             mode,
-            max_turns: hs.persona.as_ref().map(|p| p.max_turns()).unwrap_or(40),
-            profile: hs
-                .persona
+            max_turns: persona.as_ref().map(|p| p.max_turns()).unwrap_or(40),
+            profile: persona
                 .as_ref()
                 .filter(|_| !voice)
                 .map(|p| p.profile().to_string())
@@ -1246,7 +1285,7 @@ impl Hub {
             let plan_ready = golem_agent::plan::plan_ready(cfg.mode, &out);
             let completed = matches!(out.stop, golem_agent::StopReason::Completed);
             // jen práce s nástroji; odpověď na otázku nic o postupu neříká
-            if out.tool_calls > 0 && !hs.persona.as_ref().is_some_and(|p| p.is_public()) {
+            if out.tool_calls > 0 && !hs.persona().is_some_and(|p| p.is_public()) {
                 hub.count_canary(hs.variant.as_deref(), completed && out.tool_errors < 3).await;
             }
             if out.elapsed_s as f64 >= hub.notifier.cfg.min_run_s || !completed || plan_ready {
@@ -1483,6 +1522,52 @@ pub fn ui_messages(messages: &[Message]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Osobnost rozdělaného chatu: pokyny se vymění, historie zůstane a volba přežije restart.
+    #[tokio::test]
+    async fn persona_switches_in_a_running_chat() {
+        let dir = std::env::temp_dir().join(format!("golem-persona-{}", ulid::Ulid::new()));
+        let project = dir.join("projekt");
+        std::fs::create_dir_all(&project).unwrap();
+        let store = Arc::new(SqliteStore::open(dir.join("golem.db")).await.unwrap());
+        let hub = Hub::new(crate::test_env(&dir), store.clone());
+        let project = project.to_string_lossy().to_string();
+        let v = hub.open(&project, None, Some("stoik")).await.unwrap();
+        let id = v["id"].as_str().unwrap().to_string();
+        let prompt = async |hub: &Hub| {
+            let hs = hub.get(&id).await.unwrap();
+            let s = hs.session.lock().await;
+            (serde_json::to_string(&s.messages[0]).unwrap(), s.messages.len())
+        };
+        {
+            let hs = hub.get(&id).await.unwrap();
+            let mut s = hs.session.lock().await;
+            let hello = serde_json::from_value(json!({"role": "user", "content": [{"type": "text", "text": "Ahoj"}]})).unwrap();
+            s.messages.push(hello);
+        }
+        assert!(prompt(&hub).await.0.contains("stoika"));
+        let v = hub.set_persona(&id, "vypravec").await.unwrap();
+        assert_eq!(v["persona"]["id"], "vypravec");
+        let (text, n) = prompt(&hub).await;
+        assert!(!text.contains("stoika") && text.contains("Piš živě a obrazně"), "{text}");
+        assert_eq!(n, 2, "historie zůstává");
+        assert!(hub.set_persona(&id, "neni").await.is_err());
+        assert_eq!(hub.get(&id).await.unwrap().persona().unwrap().id, "vypravec");
+
+        // po restartu Golema
+        let again = Hub::new(golem_app::GolemEnv::load_from(dir.clone()).unwrap(), store);
+        let v = again.open(&project, Some(&id), None).await.unwrap();
+        assert_eq!(v["persona"]["id"], "vypravec");
+        assert!(prompt(&again).await.0.contains("Piš živě a obrazně"));
+
+        // rozhovor s cizími lidmi plná oprávnění nedostane
+        let public = again.persona_workspace("vypravec").unwrap();
+        let v = again.open(&public.to_string_lossy(), None, Some("vypravec")).await.unwrap();
+        let e = again.set_persona(v["id"].as_str().unwrap(), "golem").await.unwrap_err().to_string();
+        assert!(e.contains("s cizími lidmi"), "{e}");
+        assert!(again.model_use("neni").await.is_err());
+        assert!(!again.restart_requested());
+    }
 
     #[test]
     fn protocol_roundtrip() {

@@ -43,7 +43,7 @@
 
 | Obrazovka | Obsah |
 |---|---|
-| Chat / relace | streamovaný Markdown, sbalitelné přemýšlení, karty nástrojů (vstup, výstup, čas, stav), inline diffy, přílohy (obrázky, audio přehrávač), větve, editace, regenerace, citace vzpomínek `[m:id]` (klik = detail) – ✅ u zprávy „Upravit“ a „Zkusit znovu“ (nová větev, původní chat zůstane; volitelně se vrátí i soubory), u odpovědi „Pokračovat odsud“, panel „Změny“ se soubory upravenými v chatu |
+| Chat / relace | streamovaný Markdown, sbalitelné přemýšlení, karty nástrojů (vstup, výstup, čas, stav), inline diffy, přílohy (obrázky, audio přehrávač), větve, editace, regenerace, citace vzpomínek `[m:id]` (klik = detail) – ✅ u zprávy „Upravit“ a „Zkusit znovu“ (nová větev, původní chat zůstane; volitelně se vrátí i soubory), u odpovědi „Pokračovat odsud“, panel „Změny“ se soubory upravenými v chatu Model (lokální i cloudový) a osobnost se mění u pole zprávy i v rozdělaném chatu; rozhovor s cizími lidmi osobnost změnit nedovolí. |
 | Schvalovací dialog | co, kde, proč, riziko, diff/příkaz; „povolit jednou / v této relaci / vždy (pravidlo)“ |
 | Projekty | seznam, instrukce `GOLEM.md`, backlog, relace, paměť projektu, index |
 | Dokumenty | ✅ knowledge base: přidání souborů, složek a stránek, hledání stejné jako u agenta, odebrání |

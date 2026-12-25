@@ -27,6 +27,7 @@ mikrofon v UI (16 kHz mono) ──/api/voice──► démon ──► golem-voi
 | Potvrzení akcí hlasem | „Mám smazat 3 soubory? Řekni ano nebo ne.“ – rizikové akce vyžadují jasné „ano“ |
 | Hlasy person | každá persona má vlastní hlas (klon z ukázky uživatele jen se souhlasem) |
 | Latence – cíl | konec řeči → první zvuk < 1,5 s (STT ~200 ms, LLM první věta ~0,8 s, TTS ~150 ms); změřeno 4,0 s (3,1–5,9) |
+| Čeština a jméno | přepis z mikrofonu v češtině nepíše cizími písmeny a má napovězené „Goleme“; přeslechnuté jméno se opraví (`eval/reports/F9-hlas-prepis.md`) |
 | Příprava odpovědi | model čte pokyn a jistou část přepisu už během mluvení (`golem-server/src/prepare.rs`), po konci věty jen zbytek |
 | Hlášky při čekání | než model odpoví, zazní předem namluvené „Hmm.“ nebo „Jdu na to.“ (za 0,8–1,2 s); `[voice] fillers` = fun / plain / off, znění `[voice.phrases.<jazyk>]`, pro jeden hlas `[voice.phrases.<jazyk>-<hlas>]` (`golem-app/src/fillers.rs`) |
 
