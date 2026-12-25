@@ -104,6 +104,12 @@ pub enum ClientMsg {
         persona: Option<String>,
         text: String,
     },
+    /// Kde a s jakou osobností začne příští nový chat; model si jeho začátek přečte předem.
+    NextChat {
+        project: String,
+        #[serde(default)]
+        persona: Option<String>,
+    },
     /// Panely a správa v UI (procesy, kontext, konektory, rutiny, složky); odpověď `panel`.
     Panel { req: u64, request: crate::panels::PanelRequest },
     SetMode { session_id: String, mode: String },
@@ -132,6 +138,8 @@ pub enum ServerMsg {
     Sessions { project: String, sessions: Vec<Value> },
     Session { session: Value },
     Event { event: golem_types::Event },
+    /// Model čte zadání nebo rozhovor: (přečteno, celkem) tokenů; `total` 0 = už nečte.
+    Reading { done: u32, total: u32 },
     ApprovalRequest {
         request_id: String,
         session_id: Option<String>,
@@ -254,7 +262,38 @@ pub struct Hub {
     /// Stav démona (`/status`): UI podle něj pozná, že se model teprve načítá.
     pub(crate) status: std::sync::OnceLock<tokio::sync::watch::Receiver<Value>>,
     pub(crate) prepare: crate::prepare::Prepare,
+    /// Projekt a osobnost příštího nového chatu, jak je má vybrané okno.
+    next_chat: std::sync::Mutex<Option<(PathBuf, Option<String>)>>,
+    /// Začátek chatu, který model právě čte (soubor), a jak čtení přerušit.
+    reading: std::sync::Mutex<Option<(String, Arc<tokio::sync::Notify>)>>,
     me: Weak<Hub>,
+}
+
+/// Čtení začátku chatu ustoupilo jinému.
+#[derive(Debug)]
+struct GaveWay;
+
+impl std::fmt::Display for GaveWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("přednost dostal jiný chat")
+    }
+}
+
+impl std::error::Error for GaveWay {}
+
+/// Kratší čtení je hned hotové, okno ho neukazuje.
+const SHOW_READING_TOKENS: u32 = 1500;
+
+/// Úklid po čtení začátku, i když ho zruší Zastavit.
+struct ReadingGuard<'a>(&'a Hub);
+
+impl Drop for ReadingGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut r) = self.0.reading.lock() {
+            *r = None;
+        }
+        let _ = self.0.out.send(ServerMsg::Reading { done: 0, total: 0 });
+    }
 }
 
 /// Po každém startu modelu (nové PID) jednou připraví začátek chatů.
@@ -274,7 +313,7 @@ async fn warm_on_start(hub: Weak<Hub>, mut status: tokio::sync::watch::Receiver<
         {
             done = pid;
             let Some(hub) = hub.upgrade() else { return };
-            if let Err(e) = hub.warm().await {
+            if let Err(e) = hub.warm(false).await {
                 tracing::warn!("začátek chatů se nepřipravil: {e:#}");
             }
         }
@@ -350,6 +389,8 @@ impl Hub {
             gpu: Default::default(),
             status: Default::default(),
             prepare: Default::default(),
+            next_chat: Default::default(),
+            reading: Default::default(),
             me: me.clone(),
         })
     }
@@ -364,8 +405,7 @@ impl Hub {
 
     pub fn set_status(&self, status: tokio::sync::watch::Receiver<Value>) {
         let _ = self.status.set(status.clone());
-        let warm = self.env.get(&["supervisor", "warm_prompt"]).and_then(|v| v.as_bool()).unwrap_or(true);
-        if warm {
+        if self.warm_prompt() {
             tokio::spawn(warm_on_start(self.me.clone(), status));
         }
     }
@@ -378,20 +418,41 @@ impl Hub {
         format!("{}{}.bin", golem_app::kvslots::PREFIX, &blake3::hash(text.as_bytes()).to_hex()[..16])
     }
 
+    /// Uvolní slot 0, když v něm model čte začátek jiného chatu než `need`.
+    pub(crate) fn yield_slot(&self, need: Option<&str>) {
+        if let Ok(r) = self.reading.lock()
+            && let Some((file, stop)) = &*r
+            && Some(file.as_str()) != need
+        {
+            stop.notify_one();
+        }
+    }
+
+    /// Začátek, který potřebuje chat bez uloženého stavu a bez historie.
+    pub(crate) fn needed_prefix(&self, saved: bool, messages: &[Message], rt: &ProjectRt) -> Option<String> {
+        (!saved && messages.len() == 1).then(|| self.prefix_file(&messages[0], &rt.runtime.tools.openai_schemas()))
+    }
+
     /// Do slotu 0 nahraje začátek chatu z disku; když tam není, nechá ho model přečíst a uloží.
+    /// `true` = četl ho model (jeho váhy jsou tedy v paměti).
     async fn load_prefix(
         &self,
         llm: &OpenAiClient,
         system: &Message,
         rt: &ProjectRt,
         profile: &str,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<(String, bool)> {
         use futures::StreamExt;
         let tools = rt.runtime.tools.openai_schemas();
         let file = self.prefix_file(system, &tools);
         if llm.slot_restore(0, &file).await.is_ok() {
-            return Ok(file);
+            return Ok((file, false));
         }
+        let stop = Arc::new(tokio::sync::Notify::new());
+        if let Ok(mut r) = self.reading.lock() {
+            *r = Some((file.clone(), stop.clone()));
+        }
+        let _guard = ReadingGuard(self);
         let start = golem_agent::text_message(Role::User, ".");
         let req = golem_llm::ChatRequest {
             messages: vec![system.clone(), start],
@@ -401,9 +462,15 @@ impl Hub {
             json_schema: None,
         };
         // první kousek odpovědi = začátek je přečtený; zbytek netřeba
-        llm.chat_stream(req).await?.next().await;
+        let read = async { Ok::<_, golem_llm::LlmError>(llm.chat_stream(req).await?.next().await) };
+        tokio::select! {
+            r = read => if let Some(Err(e)) = r? {
+                return Err(e.into());
+            },
+            _ = stop.notified() => return Err(GaveWay.into()),
+        }
         llm.slot_save(0, &file).await?;
-        Ok(file)
+        Ok((file, true))
     }
 
     /// Do slotu 0 dostane KV chatu (id, uložený stav), pokud tam je něco jiného. Bez chatu jen
@@ -429,6 +496,10 @@ impl Hub {
                 && let Err(e) = self.load_prefix(llm, &messages[0], rt, profile).await
             {
                 tracing::debug!("začátek chatu se nepřipravil: {e:#}");
+                if e.is::<GaveWay>() {
+                    *owner = None;
+                    return;
+                }
             }
             if id.is_none() {
                 *owner = Some(prefix);
@@ -438,40 +509,102 @@ impl Hub {
         *owner = id;
     }
 
-    /// Model po startu zpracuje společný začátek nových chatů (pokyny a nástroje posledního
-    /// projektu), takže první zpráva nečeká desítky vteřin na jeho přečtení.
-    async fn warm(&self) -> anyhow::Result<()> {
+    /// Okno si vybralo projekt nebo osobnost příštího chatu: model si jeho začátek přečte předem.
+    fn choose_next_chat(&self, project: &str, persona: Option<String>) {
+        let Ok(project) = golem_app::setup::clean_abs(Path::new(project)) else { return };
+        let next = Some((project, persona));
+        let Ok(mut now) = self.next_chat.lock() else { return };
+        if *now == next {
+            return;
+        }
+        *now = next;
+        drop(now);
+        // před načtením modelu stačí si volbu zapamatovat, použije ji příprava po startu
+        let ready = self.status.get().is_some_and(|s| s.borrow()["llm"]["state"] == "ready");
+        if let Some(hub) = self.me.upgrade().filter(|h| ready && h.warm_prompt()) {
+            tokio::spawn(async move {
+                if let Err(e) = hub.warm(true).await {
+                    tracing::debug!("začátek chatů se nepřipravil: {e:#}");
+                }
+            });
+        }
+    }
+
+    fn warm_prompt(&self) -> bool {
+        self.env.get(&["supervisor", "warm_prompt"]).and_then(|v| v.as_bool()).unwrap_or(true)
+    }
+
+    /// Kde a s kým nejspíš začne příští chat: podle volby v okně, jinak podle posledního chatu.
+    async fn next_chat(&self) -> anyhow::Result<Option<(PathBuf, Arc<Persona>)>> {
+        let chosen = self.next_chat.lock().ok().and_then(|n| n.clone());
+        if let Some((project, persona)) = chosen
+            && project.is_dir()
+            && let Ok(persona) = self.env.find_persona(persona.as_deref())
+        {
+            return Ok(Some((project, Arc::new(persona))));
+        }
         let personas = golem_app::setup::clean_abs(&self.env.data_dir().join("personas")).ok();
-        let Some(project) = self
+        let Some((saved, project)) = self
             .store
             .list_projects()
             .await?
             .into_iter()
-            .filter_map(|(p, _, _)| golem_app::setup::clean_abs(Path::new(&p)).ok())
-            .find(|p| p.is_dir() && !personas.as_ref().is_some_and(|d| p.starts_with(d)))
+            .filter_map(|(p, _, _)| golem_app::setup::clean_abs(Path::new(&p)).ok().map(|dir| (p, dir)))
+            .find(|(_, p)| p.is_dir() && !personas.as_ref().is_some_and(|d| p.starts_with(d)))
         else {
+            return Ok(None);
+        };
+        let last = self.store.last_persona(&saved).await?;
+        let persona = match last.and_then(|id| self.env.find_persona(Some(&id)).ok()).filter(|p| !p.is_public()) {
+            Some(p) => p,
+            None => self.env.find_persona(None)?,
+        };
+        Ok(Some((project, Arc::new(persona))))
+    }
+
+    /// Model předem zpracuje začátek příštího chatu (pokyny a nástroje), takže první zpráva nečeká
+    /// desítky vteřin na jeho přečtení. `chosen` = volbu změnilo okno, model už běží.
+    async fn warm(&self, chosen: bool) -> anyhow::Result<()> {
+        let Some((project, persona)) = self.next_chat().await? else {
             return Ok(());
         };
-        let persona = Arc::new(self.env.find_persona(None)?);
         let rt = self.project_rt(&project, Some(&persona), None, None).await?;
         let (llm, _) = self.llm().await?;
         let env = self.env.with_persona(Some((*persona).clone()));
         let opened = session::open(&env, llm.as_ref(), &project, None, "ask", None).await?;
-        // zámek po celou dobu: zpráva, která přijde během přípravy, na ni počká a využije ji
+        let need = self.needed_prefix(false, &opened.session.messages, &rt);
+        if self.running.lock().await.is_none() {
+            self.yield_slot(need.as_deref());
+        }
+        // zámek po celou dobu: zpráva, která začátek potřebuje, na přípravu počká a využije ji;
+        // jiná ji přeruší (`yield_slot`)
         let mut owner = self.slot_owner.lock().await;
         if self.running.lock().await.is_some() {
             return Ok(()); // uživatel byl rychlejší
         }
-        if owner.is_some() {
+        if chosen && *owner == need {
+            return Ok(());
+        }
+        if owner.is_some() && !chosen {
             // model se vrátil po úloze na GPU; rozdělaný chat už ve slotu má
             drop(owner);
             return self.heat(&llm, &opened.session.messages[0]).await;
         }
         let started = std::time::Instant::now();
-        let file = self.load_prefix(&llm, &opened.session.messages[0], &rt, persona.profile()).await?;
-        *owner = Some(file);
+        *owner = None;
+        let read = match self.load_prefix(&llm, &opened.session.messages[0], &rt, persona.profile()).await {
+            Ok((file, read)) => {
+                *owner = Some(file);
+                read
+            }
+            Err(e) if e.is::<GaveWay>() => return Ok(()),
+            Err(e) => return Err(e),
+        };
         drop(owner);
         tracing::info!("začátek chatů je připravený ({:.1} s)", started.elapsed().as_secs_f32());
+        if read || chosen {
+            return Ok(()); // čtením se model načetl celý, prohřívat není co
+        }
         self.heat(&llm, &opened.session.messages[0]).await
     }
 
@@ -733,7 +866,12 @@ impl Hub {
             return Ok((l.clone(), c.clone()));
         }
         let profiles = ["think", "think-deep", "fast", "precise", "voice"];
-        let llm = self.env.llm(&self.llm_url, &profiles).await?;
+        let out = self.out.clone();
+        let llm = self.env.llm(&self.llm_url, &profiles).await?.with_progress(Arc::new(move |done, total| {
+            if total >= SHOW_READING_TOKENS {
+                let _ = out.send(ServerMsg::Reading { done, total });
+            }
+        }));
         let limits = self.env.context_limits(&llm).await;
         let llm = Arc::new(llm);
         *g = Some((llm.clone(), limits.clone()));
@@ -1265,8 +1403,9 @@ impl Hub {
             let mut s = hs.session.lock().await;
             // KV relace do slotu 0, pokud tam je jiná
             if let Some(llm) = &local {
-                let mut owner = hub.slot_owner.lock().await;
                 let file = hs.record.lock().await.kv_slot_file.clone();
+                hub.yield_slot(hub.needed_prefix(file.is_some(), &s.messages, &rt).as_deref());
+                let mut owner = hub.slot_owner.lock().await;
                 hub.claim_slot(&mut owner, llm, Some((&id, file)), &s.messages, &rt, &cfg.profile).await;
             }
             let out = rt.runtime.run(&mut s, &user, &cfg).await;
@@ -1458,6 +1597,10 @@ impl Hub {
                     self.prepare_soon(crate::prepare::Said { session_id, project, persona, text });
                     None
                 }
+                ClientMsg::NextChat { project, persona } => {
+                    self.choose_next_chat(&project, persona);
+                    None
+                }
                 ClientMsg::Cancel { session_id } => {
                     self.cancel(&session_id).await?;
                     None
@@ -1567,6 +1710,63 @@ mod tests {
         assert!(e.contains("s cizími lidmi"), "{e}");
         assert!(again.model_use("neni").await.is_err());
         assert!(!again.restart_requested());
+    }
+
+    /// Příprava začátku chatu ustoupí jinému chatu, stejnému ne; volba okna má přednost
+    /// před posledním chatem.
+    #[tokio::test]
+    async fn reading_gives_way_to_another_chat() {
+        use axum::{Router, routing::{get, post}};
+        let dir = std::env::temp_dir().join(format!("golem-cteni-{}", ulid::Ulid::new()));
+        std::fs::create_dir_all(dir.join("projekt")).unwrap();
+        let project = golem_app::setup::clean_abs(&dir.join("projekt")).unwrap();
+        // server, který čte donekonečna a uložené stavy nemá
+        let app = Router::new()
+            .route("/health", get(|| async { "ok" }))
+            .route("/slots/{id}", post(|| async { axum::http::StatusCode::BAD_REQUEST }))
+            .route("/v1/chat/completions", post(|| async {
+                use futures::StreamExt;
+                let line = "data: {\"choices\":[{\"delta\":{}}],\"prompt_progress\":{\"total\":13000,\"cache\":0,\"processed\":2048}}\n\n";
+                let first = futures::stream::once(async move { Ok::<_, std::convert::Infallible>(line) });
+                axum::body::Body::from_stream(first.chain(futures::stream::pending()))
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        crate::test_env(&dir);
+        std::fs::write(dir.join("config/local.toml"), format!("[llm.main]\nport = {port}\n")).unwrap();
+        let store = Arc::new(SqliteStore::open(dir.join("golem.db")).await.unwrap());
+        let hub = Hub::new(golem_app::GolemEnv::load_from(dir.clone()).unwrap(), store.clone());
+
+        assert!(hub.next_chat().await.unwrap().is_none());
+        let path = project.to_string_lossy().to_string();
+        hub.open(&path, None, Some("stoik")).await.unwrap();
+        assert_eq!(hub.next_chat().await.unwrap().unwrap().1.id, "stoik", "osobnost posledního chatu");
+        hub.choose_next_chat(&path, Some("vypravec".into()));
+        let (dir_next, persona) = hub.next_chat().await.unwrap().unwrap();
+        assert_eq!((dir_next, persona.id.as_str()), (project.clone(), "vypravec"));
+
+        let told = Arc::new(tokio::sync::Notify::new());
+        let tell = told.clone();
+        let llm = hub.env.llm_client(&hub.llm_url, &[]).unwrap().with_progress(Arc::new(move |done, total| {
+            assert_eq!((done, total), (2048, 13000));
+            tell.notify_one();
+        }));
+        let rt = hub.project_rt(&project, Some(&persona), None, None).await.unwrap();
+        let system = golem_agent::text_message(Role::System, "Jsi Golem.");
+        let need = hub.needed_prefix(false, std::slice::from_ref(&system), &rt).unwrap();
+        assert!(hub.needed_prefix(true, std::slice::from_ref(&system), &rt).is_none(), "uložený chat začátek nepotřebuje");
+        let mut read = Box::pin(hub.load_prefix(&llm, &system, &rt, "think"));
+        tokio::select! {
+            _ = &mut read => panic!("čtení nemělo skončit"),
+            _ = told.notified() => {}
+        }
+        hub.yield_slot(Some(&need));
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut read).await.is_err(), "stejný začátek počká");
+        hub.yield_slot(None);
+        let e = tokio::time::timeout(std::time::Duration::from_secs(5), read).await.unwrap().unwrap_err();
+        assert!(e.is::<GaveWay>(), "{e:#}");
+        assert!(hub.reading.lock().unwrap().is_none());
     }
 
     #[test]

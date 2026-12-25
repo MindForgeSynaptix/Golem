@@ -93,7 +93,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { path: "media.video.enabled", label: tr("Video") },
       { path: "voice.enabled", label: tr("Hlas"), hint: tr("Diktování, hovor a čtení odpovědí") },
       { path: "voice.barge_in", label: tr("Golema jde v hovoru přerušit") },
-      { path: "voice.fillers", label: tr("Hlášky při čekání"), hint: tr("„Hmm.“ nebo „Jdu na to.“, než začne odpověď. Znění změníš v Pokročilých."), options: FILLERS },
+      { path: "voice.fillers", label: tr("Hlášky při čekání"), hint: tr("„Hmm.“ nebo „Jdu na to.“, než začne odpověď, a „Ještě na tom pracuju.“, když to trvá déle. Znění změníš v Pokročilých."), options: FILLERS },
       { path: "voice.push_to_talk", label: tr("Klávesa pro mluvení") },
     ],
   },

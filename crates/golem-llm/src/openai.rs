@@ -218,6 +218,7 @@ pub struct SseDecoder {
     usage: Option<Usage>,
     finish_reason: Option<String>,
     done: bool,
+    progress: Option<(u32, u32)>,
 }
 
 impl SseDecoder {
@@ -227,6 +228,11 @@ impl SseDecoder {
 
     pub fn is_done(&self) -> bool {
         self.done
+    }
+
+    /// Poslední nevyzvednutý postup čtení promptu: (přečteno, celkem) bez toho, co už bylo v cache.
+    pub fn take_progress(&mut self) -> Option<(u32, u32)> {
+        self.progress.take()
     }
 
     /// Zpracuje další kus bajtů, vrátí hotové delty.
@@ -294,6 +300,11 @@ impl SseDecoder {
             return;
         }
         self.read_usage(&chunk);
+        if let Some(p) = chunk.get("prompt_progress") {
+            let n = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let (total, cached, done) = (n("total"), n("cache"), n("processed"));
+            self.progress = Some((done.saturating_sub(cached) as u32, total.saturating_sub(cached) as u32));
+        }
         let Some(choice) = chunk.get("choices").and_then(|c| c.get(0)) else {
             return;
         };
@@ -409,6 +420,9 @@ impl SseDecoder {
     }
 }
 
+/// Komu hlásit postup čtení promptu: (přečteno, celkem) tokenů.
+pub type OnProgress = Arc<dyn Fn(u32, u32) + Send + Sync>;
+
 /// Klient OpenAI-kompatibilního serveru (`base_url` bez `/v1`, např. `http://127.0.0.1:7701`).
 pub struct OpenAiClient {
     name: String,
@@ -420,6 +434,7 @@ pub struct OpenAiClient {
     /// Úložiště blobů s obrázky ze zpráv.
     blobs: Option<std::path::PathBuf>,
     gate: Option<Arc<dyn Gate>>,
+    progress: Option<OnProgress>,
     /// Cizí tokeny načteného modelu a soubor, ze kterého jsou.
     foreign: std::sync::Mutex<Option<(String, Arc<ForeignTokens>)>>,
 }
@@ -443,6 +458,7 @@ impl OpenAiClient {
             http,
             blobs: None,
             gate: None,
+            progress: None,
             foreign: std::sync::Mutex::default(),
         })
     }
@@ -465,6 +481,12 @@ impl OpenAiClient {
     /// Když server neodpovídá, počká na model odložený GPU arbitrem.
     pub fn with_gate(mut self, gate: Arc<dyn Gate>) -> Self {
         self.gate = Some(gate);
+        self
+    }
+
+    /// Hlásí postup čtení promptu ve slotu 0 (rozhovor s uživatelem).
+    pub fn with_progress(mut self, progress: OnProgress) -> Self {
+        self.progress = Some(progress);
         self
     }
 
@@ -656,6 +678,10 @@ impl LlmBackend for OpenAiClient {
                 body["logit_bias"] = ban.into_iter().map(|id| json!([id, false])).collect();
             }
         }
+        let progress = self.progress.clone().filter(|_| req.slot == Some(0));
+        if progress.is_some() {
+            body["return_progress"] = json!(true);
+        }
         let resp = self.send("/v1/chat/completions", &body).await?;
         let status = resp.status();
         if !status.is_success() {
@@ -671,12 +697,14 @@ impl LlmBackend for OpenAiClient {
             decoder: SseDecoder,
             queue: VecDeque<Result<Delta, LlmError>>,
             ended: bool,
+            progress: Option<OnProgress>,
         }
         let state = State {
             bytes: resp.bytes_stream().boxed(),
             decoder: SseDecoder::new(),
             queue: VecDeque::new(),
             ended: false,
+            progress,
         };
         let stream = futures::stream::unfold(state, |mut st| async move {
             loop {
@@ -689,6 +717,9 @@ impl LlmBackend for OpenAiClient {
                 match st.bytes.next().await {
                     Some(Ok(chunk)) => {
                         st.queue.extend(st.decoder.feed(&chunk));
+                        if let (Some((done, total)), Some(tell)) = (st.decoder.take_progress(), &st.progress) {
+                            tell(done, total);
+                        }
                         // Po [DONE] už nic nečteme – stream skončí, i když server drží spojení.
                         st.ended = st.decoder.is_done();
                     }
@@ -827,6 +858,15 @@ mod tests {
             assert!(matches!(deltas[deltas.len() - 2], Delta::Finish(ref r) if r == "stop"));
             assert!(matches!(deltas.last(), Some(Delta::Done)));
         }
+    }
+
+    #[test]
+    fn reading_progress_leaves_out_cached_tokens() {
+        let mut dec = SseDecoder::new();
+        let line = "data: {\"choices\":[{\"delta\":{}}],\"prompt_progress\":{\"total\":13000,\"cache\":1000,\"processed\":3048,\"time_ms\":9}}\n\n";
+        assert!(dec.feed(line.as_bytes()).is_empty());
+        assert_eq!(dec.take_progress(), Some((2048, 12000)));
+        assert_eq!(dec.take_progress(), None);
     }
 
     #[test]

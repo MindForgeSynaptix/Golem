@@ -2,7 +2,7 @@
 //! (PCM s16le mono, z mikrofonu 16 kHz), všechno ostatní jako JSON.
 //!
 //! Klient: `listen {voice}`, zvuk…, `finish` / `stop`, `say {text, done}` (proud odpovědi), `read {text}`,
-//! `filler {text}` (hláška k větě uživatele, než model odpoví; přijde jako `audio` s `filler: true`), `hush`. Server: `ready`, `speech`, `partial` a `text` (`{text, command, addressed}`), `closed`,
+//! `filler {text}` (hláška k větě uživatele, než model odpoví; `wait` = `think`/`reading`/`still` k delšímu tichu; přijde jako `audio` s `filler: true`), `hush`. Server: `ready`, `speech`, `partial` a `text` (`{text, command, addressed}`), `closed`,
 //! `audio {rate, text}` + binární rámec, `spoken` (dořečeno), `error`.
 
 use std::sync::Arc;
@@ -91,7 +91,11 @@ enum Op {
         voice: Option<String>,
     },
     Filler {
+        #[serde(default)]
         text: String,
+        /// Delší čekání místo reakce na větu.
+        #[serde(default)]
+        wait: Option<golem_app::fillers::Wait>,
         #[serde(default)]
         voice: Option<String>,
     },
@@ -234,9 +238,13 @@ async fn client(socket: WebSocket, engine: VoiceEngine, fillers: Option<Arc<Fill
                         .await;
                 }
             },
-            Op::Filler { text: said, voice } => {
+            Op::Filler { text: said, wait, voice } => {
                 let Some(f) = &fillers else { continue };
-                if let Some((words, s)) = f.pick(&said, voice.as_deref()) {
+                let picked = f.pick(&said, wait, voice.as_deref());
+                // osobnost se během hovoru změnila: namluvit i hlášky jejího hlasu
+                let (f, v) = (f.clone(), voice);
+                tokio::spawn(async move { f.record(v.as_deref()).await });
+                if let Some((words, s)) = picked {
                     golem_app::memory::voice_active();
                     let _ = out
                         .send(vec![

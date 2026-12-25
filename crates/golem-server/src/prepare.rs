@@ -199,17 +199,21 @@ impl Hub {
             *s = Some(start.clone());
         }
         let user = message(&messages, &project, start.at, true, sure(&said.text));
+        let file = match &hs {
+            Some(h) => h.record.lock().await.kv_slot_file.clone(),
+            None => None,
+        };
+        self.yield_slot(self.needed_prefix(file.is_some(), &messages, &rt).as_deref());
         // zámek i během čtení: zpráva, která mezitím přijde, na něj počká a využije ho
         let mut owner = self.slot_owner.lock().await;
         if self.is_busy().await {
             return Ok(None);
         }
-        let file = match &hs {
-            Some(h) => h.record.lock().await.kv_slot_file.clone(),
-            None => None,
-        };
         let chat = chat.as_ref().map(|id| (id.0.as_str(), file));
         self.claim_slot(&mut owner, &llm, chat, &messages, &rt, "voice").await;
+        if owner.is_none() {
+            return Ok(None); // přednost dostal jiný chat
+        }
         let mut messages = messages;
         messages.push(golem_agent::text_message(Role::User, user.clone()));
         let req = golem_llm::ChatRequest {

@@ -80,6 +80,15 @@ const FILLER_MS = 250;
 let fillerTimer: ReturnType<typeof setTimeout> | undefined;
 /** Hláška v tomto běhu a kdy dohraje. */
 let filler: { text: string; until: number } | null = null;
+/**
+ * Hlídání ticha: na hlasovou zprávu se čeká a nic nezní. `since` = poslední zvuk nebo slovo modelu,
+ * `said` = kolikrát už Golem ujistil, že pracuje, `hinted` a `read` = už řekl, že přemýšlí nebo čte zadání.
+ */
+let quiet: { since: number; said: number; hinted: boolean; read: boolean } | null = null;
+/** Krátké čekání nic neříká; po téhle době ticha se Golem ozve i na „Slyšíme se.“ */
+const QUIET_MS = 2_500;
+/** Další ujištění mají čím dál delší rozestupy a pak už Golem mlčí. */
+const STILL_MS = [12_000, 25_000, 50_000, 90_000];
 let openUntil = 0;
 /** Další běh je odpověď na hlas, i když už je mikrofon zavřený (držená zkratka). */
 let wantReply = false;
@@ -199,6 +208,7 @@ export const useVoice = create<VoiceState>((set, get) => ({
 
   hush: () => {
     reading = false;
+    quiet = null;
     send({ op: "hush" });
     silence();
   },
@@ -299,6 +309,7 @@ function play(pcm: ArrayBuffer) {
   const at = Math.max(ctx.currentTime + 0.02, playUntil);
   playUntil = at + buf.duration + 0.12;
   playing.add(src);
+  if (quiet) quiet.since = Date.now() + (playUntil - ctx.currentTime) * 1000;
   // přepis dorazí až chvíli po dohrání
   if (filler?.until === Infinity) filler.until = Date.now() + (playUntil - ctx.currentTime) * 1000 + 3000;
   const show = setTimeout(() => playing.has(src) && useVoice.setState({ saying: text }), (at - ctx.currentTime) * 1000);
@@ -492,12 +503,40 @@ function sentence(text: string, command: Command | null, addressed: string | nul
   if (busy) return;
   filler = null;
   began = false;
+  quiet = { since: Date.now(), said: 0, hinted: false, read: false };
   fillerTimer = setTimeout(() => {
     if (began || playing.size) return;
     openOut();
     send({ op: "filler", text: said, voice: voiceName() });
   }, FILLER_MS);
 }
+
+/** Dlouhé ticho Golem přeruší: řekne, že čte zadání, přemýšlí, nebo že pořád pracuje. */
+function breakSilence() {
+  const g = useGolem.getState();
+  if (!quiet || playing.size) return;
+  // mluví uživatel, nebo se čeká na jeho souhlas
+  if (useVoice.getState().hearing || g.approvals.length) {
+    quiet.since = Date.now();
+    return;
+  }
+  const ms = Date.now() - quiet.since;
+  let wait: "think" | "reading" | "still";
+  if (g.reading && !quiet.read && ms > QUIET_MS) {
+    wait = "reading";
+    quiet.read = true;
+  } else if (!began && !filler && !quiet.said && !quiet.read && !quiet.hinted && ms > QUIET_MS) {
+    wait = "think";
+    quiet.hinted = true;
+  } else if (ms > STILL_MS[quiet.said]) {
+    wait = "still";
+    quiet.said++;
+  } else return;
+  quiet.since = Date.now();
+  openOut();
+  send({ op: "filler", text: "", wait, voice: voiceName() });
+}
+setInterval(breakSilence, 500);
 
 const plain = (s: string) =>
   s
@@ -530,6 +569,7 @@ onServer((m: any) => {
       openOut();
       const text = String((ev.payload as { text?: string }).text ?? "");
       began ||= !!text.trim();
+      if (quiet) quiet.since = Date.now();
       say(text);
     }
     // konec tahu: poslední větu říct hned, nečekat na uložení chatu
@@ -544,11 +584,14 @@ onServer((m: any) => {
     reading = m.session_id === current && (v.mode === "talk" || wantReply);
     wantReply = false;
     began = false;
+    if (reading) quiet ??= { since: Date.now(), said: 0, hinted: false, read: false };
   } else if (m.type === "error") {
     clearTimeout(fillerTimer);
+    quiet = null;
   } else if (m.type === "run_finished") {
     if (reading) say("", true);
     reading = false;
+    quiet = null;
   } else if (m.type === "approval_request" && (reading || v.mode === "talk")) {
     say(tr("\n{0} Řekni povoluji, nebo zamítám.\n", askAloud(m.tool, m.args, m.reason)), !reading);
   }

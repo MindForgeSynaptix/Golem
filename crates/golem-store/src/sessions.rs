@@ -199,6 +199,20 @@ impl SqliteStore {
             .collect())
     }
 
+    /// Osobnost posledního chatu projektu.
+    pub async fn last_persona(&self, project: &str) -> Result<Option<String>, StoreError> {
+        let state: Option<String> = sqlx::query_scalar(
+            "SELECT state FROM sessions WHERE project = ? AND status != 'archived' ORDER BY updated_at DESC, id DESC LIMIT 1",
+        )
+        .bind(project)
+        .fetch_optional(self.pool())
+        .await
+        .map_err(backend)?;
+        Ok(state
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["persona"].as_str().map(String::from)))
+    }
+
     /// Přejmenuje relaci (čas poslední změny zůstane, pořadí v seznamu se nemění).
     pub async fn rename_session(&self, id: &str, title: &str) -> Result<bool, StoreError> {
         let r = sqlx::query("UPDATE sessions SET title = ? WHERE id = ?")

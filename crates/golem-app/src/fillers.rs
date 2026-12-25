@@ -24,12 +24,33 @@ pub struct Phrases {
     pub task: Vec<String>,
     #[serde(default)]
     pub fun: Vec<String>,
+    /// Model si před odpovědí čte dlouhé zadání.
+    #[serde(default)]
+    pub reading: Vec<String>,
+    /// Práce trvá a je dlouho ticho.
+    #[serde(default)]
+    pub still: Vec<String>,
+}
+
+/// Na co se čeká, když už nejde jen o reakci na větu.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wait {
+    Think,
+    Reading,
+    Still,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Said(Reply),
+    Wait(Wait),
 }
 
 impl Phrases {
     /// Od každého druhu nejdřív první, ať je brzy z čeho vybírat.
     fn all(&self) -> Vec<&String> {
-        let lists = [&self.think, &self.task, &self.fun];
+        let lists = [&self.think, &self.task, &self.reading, &self.still, &self.fun];
         let longest = lists.iter().map(|l| l.len()).max().unwrap_or(0);
         (0..longest).flat_map(|i| lists.iter().filter_map(move |l| l.get(i))).collect()
     }
@@ -44,6 +65,8 @@ pub struct Fillers {
     /// (hlas, hláška) → nahrávka
     ready: Mutex<HashMap<(String, String), Speech>>,
     last: Mutex<String>,
+    /// Namlouvá vždy jen jeden.
+    recording: tokio::sync::Mutex<()>,
 }
 
 impl Fillers {
@@ -71,6 +94,7 @@ impl Fillers {
             own,
             ready: Mutex::default(),
             last: Mutex::default(),
+            recording: Default::default(),
         })
     }
 
@@ -93,6 +117,7 @@ impl Fillers {
 
     /// Načte nahrávky hlasu a chybějící namluví; když někdo mluví, počká.
     pub async fn record(&self, voice: Option<&str>) {
+        let Ok(_one) = self.recording.try_lock() else { return };
         let voice = self.voice(voice);
         for text in self.phrases(&voice).all() {
             let key = (voice.clone(), text.clone());
@@ -137,13 +162,18 @@ impl Fillers {
         None
     }
 
-    /// Hláška k větě uživatele; `None` = k téhle se nehodí nebo ještě není namluvená.
-    pub fn pick(&self, said: &str, voice: Option<&str>) -> Option<(String, Speech)> {
+    /// Hláška k větě uživatele, s `wait` k delšímu čekání; `None` = k větě se nehodí nebo ještě
+    /// není namluvená.
+    pub fn pick(&self, said: &str, wait: Option<Wait>, voice: Option<&str>) -> Option<(String, Speech)> {
         let voice = self.voice(voice);
         let ready = self.ready.lock().ok()?;
         let mut last = self.last.lock().ok()?;
         let has = |t: &&String| ready.contains_key(&(voice.clone(), (*t).clone()));
-        let text = choose(self.phrases(&voice), golem_media::spoken::reply(said)?, &last, has, |n| {
+        let kind = match wait {
+            Some(w) => Kind::Wait(w),
+            None => Kind::Said(golem_media::spoken::reply(said)?),
+        };
+        let text = choose(self.phrases(&voice), kind, &last, has, |n| {
             (ulid::Ulid::new().random() % n as u128) as usize
         })?;
         *last = text.clone();
@@ -155,15 +185,17 @@ impl Fillers {
 /// Náhodná hláška daného druhu, nikdy dvakrát po sobě stejná ani dvě vtipné za sebou.
 fn choose(
     p: &Phrases,
-    kind: Reply,
+    kind: Kind,
     last: &str,
     has: impl Fn(&&String) -> bool,
     random: impl Fn(usize) -> usize,
 ) -> Option<String> {
     let fit = |l: &'_ [String]| -> Vec<String> { l.iter().filter(|t| *t != last && has(t)).cloned().collect() };
     let pool = match kind {
-        Reply::Think => fit(&p.think),
-        Reply::Task => {
+        Kind::Said(Reply::Think) | Kind::Wait(Wait::Think) => fit(&p.think),
+        Kind::Wait(Wait::Reading) => fit(&p.reading),
+        Kind::Wait(Wait::Still) => fit(&p.still),
+        Kind::Said(Reply::Task) => {
             let fun = fit(&p.fun);
             if !fun.is_empty() && !p.fun.iter().any(|t| t == last) && random(FUN_ONE_IN) == 0 {
                 fun
@@ -193,7 +225,7 @@ mod tests {
 
     fn phrases() -> Phrases {
         let list = |t: &[&str]| t.iter().map(|t| t.to_string()).collect();
-        Phrases { think: list(&["Hmm.", "Moment."]), task: list(&["Jdu na to.", "Provedu."]), fun: list(&["Zase práce?", "Ha ha."]) }
+        Phrases { think: list(&["Hmm.", "Moment."]), task: list(&["Jdu na to.", "Provedu."]), fun: list(&["Zase práce?", "Ha ha."]), reading: list(&["Čtu zadání."]), still: list(&["Ještě pracuju."]) }
     }
 
     #[test]
@@ -201,12 +233,12 @@ mod tests {
         let p = phrases();
         let mut last = String::new();
         for i in 0..200 {
-            let kind = if i % 3 == 0 { Reply::Think } else { Reply::Task };
+            let kind = Kind::Said(if i % 3 == 0 { Reply::Think } else { Reply::Task });
             // „náhoda“, která chce vtipkovat pokaždé
             let t = choose(&p, kind, &last, |_| true, |_| 0).unwrap();
             assert_ne!(t, last);
             if p.fun.contains(&t) {
-                assert_eq!(kind, Reply::Task);
+                assert_eq!(kind, Kind::Said(Reply::Task));
                 assert!(!p.fun.contains(&last), "dvě vtipné za sebou");
             }
             last = t;
@@ -216,9 +248,12 @@ mod tests {
     #[test]
     fn says_only_what_is_recorded() {
         let p = phrases();
-        assert_eq!(choose(&p, Reply::Think, "", |t| *t == "Moment.", |_| 0).unwrap(), "Moment.");
-        assert!(choose(&p, Reply::Think, "Moment.", |t| *t == "Moment.", |_| 0).is_none());
-        assert_eq!(p.all()[..3], ["Hmm.", "Jdu na to.", "Zase práce?"]);
+        let think = Kind::Said(Reply::Think);
+        assert_eq!(choose(&p, think, "", |t| *t == "Moment.", |_| 0).unwrap(), "Moment.");
+        assert!(choose(&p, think, "Moment.", |t| *t == "Moment.", |_| 0).is_none());
+        assert_eq!(choose(&p, Kind::Wait(Wait::Reading), "", |_| true, |_| 0).unwrap(), "Čtu zadání.");
+        assert_eq!(choose(&p, Kind::Wait(Wait::Still), "", |_| true, |_| 0).unwrap(), "Ještě pracuju.");
+        assert_eq!(p.all()[..5], ["Hmm.", "Jdu na to.", "Čtu zadání.", "Ještě pracuju.", "Zase práce?"]);
     }
 
     #[test]

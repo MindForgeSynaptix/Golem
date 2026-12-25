@@ -71,7 +71,7 @@ ukládají sloučené (šetří zápisy).
 | `/api/projects`, `/api/memory`, `/api/skills`, `/api/models`, `/api/train`, `/api/evolve`, `/api/tasks` | správa modulů |
 | `GET /api/media`, `GET`/`DELETE /api/media/{měsíc}/{soubor}` | knihovna médií (F4 ✅): seznam s popisy, soubor (i po částech, `Range`), smazání |
 | `GET /api/image/{hash}` | obrázek z chatu nebo projektu, který model viděl (F4 ✅); stačí prvních 12 znaků adresy |
-| `WS /api/voice` | hlas (F4 ✅): zvuk z mikrofonu dovnitř, přepis, řeč a události ven; `filler {text}` vrátí hlášku k větě uživatele |
+| `WS /api/voice` | hlas (F4 ✅): zvuk z mikrofonu dovnitř, přepis, řeč a události ven; `filler {text, wait}` vrátí hlášku k větě uživatele nebo k delšímu tichu |
 | `POST /v1/chat/completions`, `GET /v1/models` | OpenAI-kompatibilní (F2 ✅, `golem-server/src/openai.rs`): model `golem` = agent GOLEMu v projektu, `golem/<persona>` = s personou (veřejná persona vždy ve své složce) (`X-Golem-Project` / `[api] project`, režim `X-Golem-Mode` jen z `[api] modes`), navázání na předchozí odpověď ve stejné relaci, stream SSE (`reasoning_content` = přemýšlení a kroky nástrojů), odchod klienta = zastavení běhu; jiné modely = průchod na llama-server (i klientské nástroje) s auditem `api.passthrough` |
 | `POST /v1/responses`, `/v1/responses/input_tokens` | OpenAI Responses (Codex a novější klienti) – F2 ✅ průchod na llama-server, doplnění streamu (`output`, `sequence_number`) |
 | `POST /v1/messages`, `/v1/messages/count_tokens` | Anthropic Messages – Claude Code a další na lokálním modelu (`golem connect`, docs/04 kap. 13) – F2 ✅ průchod, klíč i v `x-api-key`, chyby ve formátu Anthropicu |

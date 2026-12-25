@@ -460,29 +460,37 @@ default_voice = "golem"
 wake_word = "golem"                    # oslovení v režimu poslechu („Goleme, …“)
 push_to_talk = "Ctrl+F9"               # musí být volná v celých Windows
 barge_in = true                        # skočení do řeči Golema umlčí
-fillers = "fun"                        # hláška, než model odpoví: fun = občas i vtipná, plain = jen vážné, off = žádné
+fillers = "fun"                        # hlášky při čekání na odpověď: fun = občas i vtipná, plain = jen vážné, off = žádné
 
 # Namluví se jednou při prvním hovoru a uloží do data/cache/voice. Krátké, ať nezdrží odpověď.
 [voice.phrases.cs]
 think = ["Hmm.", "Hmm, moment.", "Vydrž, přemýšlím.", "Moment, zamyslím se."]   # po otázce
 task = ["Jdu na to.", "Podívám se na to.", "Dobře, jdeme na to.", "To zní dobře, jdu na to.", "Provedu."]   # po úkolu
 fun = ["Aj aj, kapitáne!", "Zase práce? Tak já teda jdu.", "Ha ha ha, jdeme na to!", "Ehm, no, tak jdeme na to."]   # občas po úkolu
+reading = ["Vydrž, čtu si zadání.", "Chvilku, jen si všechno přečtu.", "Moment, nejdřív si projdu pokyny."]   # model čte dlouhé zadání
+still = ["Ještě na tom pracuju.", "Pořád jsem tady, dej mi chvilku.", "Chce to ještě moment."]   # dlouhé ticho při práci
 
 [voice.phrases.en]
 think = ["Hmm.", "Hmm, one moment.", "Hold on, I'm thinking.", "Let me think."]   # po otázce
 task = ["On it.", "I'll take a look.", "Okay, let's do this.", "Sounds good, I'm on it.", "Will do."]   # po úkolu
 fun = ["Aye aye, captain!", "Work again? Fine, I'm going.", "Ha ha ha, here we go!", "Uhm, well, here we go."]   # občas po úkolu
+reading = ["Hold on, I'm reading the instructions.", "One moment, let me read everything first."]   # model čte dlouhé zadání
+still = ["I'm still working on it.", "Still here, give me a moment.", "This needs a bit more time."]   # dlouhé ticho při práci
 
 # Vlastní hlášky jednoho hlasu: [voice.phrases.<jazyk>-<hlas>]; bez nich platí společné.
 [voice.phrases.cs-stoik]
 think = ["Hmm.", "Dej mi chvíli.", "Rozvážím to.", "Podívejme se na to v klidu."]   # po otázce
 task = ["Dobře.", "Pustím se do toho.", "Udělám, co je třeba.", "Krok za krokem."]   # po úkolu
 fun = ["Překážka? Tak tudy vede cesta."]   # občas po úkolu
+reading = ["Nejdřív si v klidu všechno přečtu.", "Dej mi chvíli, čtu zadání."]   # model čte dlouhé zadání
+still = ["Ještě na tom pracuji.", "Trpělivost, jsem tady.", "Potřebuji ještě chvíli."]   # dlouhé ticho při práci
 
 [voice.phrases.en-stoik]
 think = ["Hmm.", "Give me a moment.", "Let me weigh that.", "Let's look at it calmly."]   # po otázce
 task = ["Very well.", "I'll begin.", "I'll do what is needed.", "Step by step."]   # po úkolu
 fun = ["An obstacle? Then that is the way."]   # občas po úkolu
+reading = ["First, let me read everything calmly.", "Give me a while, I'm reading."]   # model čte dlouhé zadání
+still = ["I'm still working on it.", "Patience, I am here.", "I need a little longer."]   # dlouhé ticho při práci
 
 [voice.voices]
 golem = { sid = 6, about = "hluboký mužský" }

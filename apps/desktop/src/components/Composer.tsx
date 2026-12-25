@@ -8,6 +8,24 @@ import { Menu } from "./Menu";
 import { VoiceButtons, VoiceStrip } from "./Voice";
 import { LOCALE, td, tr } from "../i18n";
 
+/** První odpověď čeká, než si model přečte zadání; ať je vidět, že se něco děje. */
+function Reading() {
+  const reading = useGolem((s) => s.reading);
+  if (!reading) return null;
+  const pct = Math.min(100, Math.round((100 * reading.done) / reading.total));
+  return (
+    <div className="unfold border-b border-rock-700 px-4 py-2 text-[13.5px] text-chalk-dim" title={tr("Model si před odpovědí čte pokyny, nástroje a rozhovor. U nového chatu se to dělá jen jednou pro každý model a osobnost.")}>
+      <div className="flex justify-between">
+        <span role="status">{tr("Golem si čte zadání…")}</span>
+        <span className="tabular-nums">{pct} %</span>
+      </div>
+      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-rock-700">
+        <div className="h-full rounded-full bg-glow transition-[width] duration-500" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
 export const MODES: { id: string; label: string; hint: string; icon: IconName }[] = [
   { id: "ask", label: tr("Ptát se"), hint: tr("Před změnami a příkazy si vyžádá souhlas"), icon: "shield" },
   { id: "accept-edits", label: tr("Úpravy bez ptaní"), hint: tr("Soubory mění sám, na příkazy se ptá"), icon: "pencil" },
@@ -191,6 +209,7 @@ export function Composer() {
         <MissingModel />
         <div className={`composer ${busy ? "working" : ""} ${dropping ? "dropping" : ""}`}>
           <VoiceStrip />
+          {busy && <Reading />}
           {dropping && <p className="px-4 pt-3.5 text-[15px] text-glow">{tr("Pusť obrázek a Golem se na něj podívá")}</p>}
           {attached.length > 0 && (
             <div className="px-4 pt-3.5">

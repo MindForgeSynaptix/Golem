@@ -380,6 +380,9 @@ uvažování.
 - ✅ chat: stažené lokální modely se přepínají přímo u pole zprávy (Golem se sám restartuje a chat znovu otevře),
   osobnost jde změnit i v rozdělaném chatu; složka bota se vybírá, nepíše
 - ✅ hlas: přepis drží češtinu a zná jméno Goleme (chybných slov 37 → 29 %, `eval/reports/F9-hlas-prepis.md`)
+- ✅ první odpověď po startu: předem se čte začátek chatu s osobností zvolenou v okně, zpráva jiného chatu
+  přípravu přeruší a čtení zadání má ukazatel postupu
+- ✅ hlášky v hovoru podle délky ticha: krátká věta, čtení zadání i dlouhá práce
 
 ## Průběžně ve všech fázích
 

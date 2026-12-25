@@ -176,6 +176,10 @@ interface State {
   openSession: (id: string, project?: string) => void;
   /** `voice` = řečeno nahlas; odpověď bude krátká a přečte se. */
   send: (text: string, voice?: boolean, images?: string[]) => void;
+  /** Model si začátek příštího chatu (projekt a osobnost) přečte předem. */
+  announceNext: () => void;
+  /** Kolik tokenů zadání nebo rozhovoru už model přečetl; null = nic delšího nečte. */
+  reading: { done: number; total: number } | null;
   /** Uživatel ještě mluví: lokální model si začne číst, co zatím zaznělo. */
   prepare: (text: string) => void;
   /**
@@ -438,6 +442,7 @@ export const useGolem = create<State>((set, get) => ({
       reportFocus();
       if (get().view === "memory") useMemory.getState().refresh();
       const { project, session } = get();
+      get().announceNext();
       if (project) get().toggleProject(project, true);
       for (const p of get().expanded) if (!samePath(p, project)) wsSend({ type: "list_sessions", project: p });
       const last = localStorage.getItem("golem.session");
@@ -447,7 +452,7 @@ export const useGolem = create<State>((set, get) => ({
     sock.onclose = () => {
       if (ws !== sock) return;
       // odmítnutý token a vypnutý démon vypadají pro WebSocket stejně → zeptat se, jestli port žije
-      set({ starting: null });
+      set({ starting: null, reading: null });
       if (opened) set({ link: "closed" });
       else
         fetch(conn.url.replace(/^ws/, "http").replace(/\/ws$/, "/health"), { mode: "no-cors" }).then(
@@ -465,6 +470,7 @@ export const useGolem = create<State>((set, get) => ({
     localStorage.setItem("golem.project", path);
     set({ project: path });
     get().toggleProject(path, true);
+    get().announceNext();
   },
 
   newSession: (project) => {
@@ -489,6 +495,13 @@ export const useGolem = create<State>((set, get) => ({
     if (id) localStorage.setItem("golem.persona", id);
     else localStorage.removeItem("golem.persona");
     set({ persona: id });
+    get().announceNext();
+  },
+
+  reading: null,
+  announceNext: () => {
+    const { project, persona, draft } = get();
+    if (project && !draft.model) wsSend({ type: "next_chat", project, persona: persona ?? undefined });
   },
 
   openSession: (id, project) => {
@@ -751,9 +764,13 @@ function handle(m: any, set: Set, get: Get) {
       wsSend({ type: "list_sessions", project: s.project });
       break;
     }
+    case "reading":
+      set({ reading: m.total > 0 ? { done: m.done, total: m.total } : null });
+      break;
     case "event": {
       const ev: GolemEvent = m.event;
       if (ev.session_id !== get().session?.id) break;
+      if (get().reading && ev.kind.endsWith(".delta")) set({ reading: null });
       if (ev.kind === "model.usage" && !(ev.agent_id ?? "main").startsWith("sub:")) {
         set({ stats: usageOf([ev]) ?? get().stats });
       }
@@ -783,7 +800,7 @@ function handle(m: any, set: Set, get: Get) {
       break;
     case "run_finished": {
       const mine = m.session_id === get().session?.id;
-      set({ running: null, starting: null, planReady: mine && !!m.outcome?.plan_ready });
+      set({ running: null, starting: null, reading: null, planReady: mine && !!m.outcome?.plan_ready });
       const s = get().session;
       wsSend({ type: "list_projects" });
       // po běhu načíst uložený stav (sjednotí stream s historií)
