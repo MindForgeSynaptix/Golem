@@ -50,25 +50,41 @@ def supports(help_text: str, flag: str) -> bool:
     return False
 
 
-def auto_moe_cache(cfg: dict, need: dict, ctx: int, model: Path) -> int:
-    """Velikost cache expertů podle počítače, 0 = nechat `--fit`. Stejný výpočet má golem-daemon (`auto_moe_cache`)."""
+def card_free_mib() -> float | None:
+    """Volná paměť karty; `None` = karta není, nebo je jich víc (neověřeno)."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=5).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
-        return 0
-    ram = mem_gb()
-    if ram is None or len(out) != 1:       # víc karet nemáme ověřených
-        return 0
-    embed = cfg["llm"].get("embed", {})
+        return None
+    if len(out) != 1:
+        return None
     total, used = map(float, out[0].split(","))
-    room = total - used - (1060 if embed.get("enabled") and "none" not in embed.get("args", []) else 0)
+    return total - used
+
+
+def embed_on_card(cfg: dict, free: float) -> bool:
+    e = cfg["llm"].get("embed", {})
+    given = e.get("args", [])
+    if not e.get("enabled"):
+        return False
+    if {"--device", "-dev", "--n-gpu-layers", "--gpu-layers", "-ngl"} & set(given):
+        return "none" not in given
+    return {"gpu": True, "cpu": False}.get(e.get("device", "auto"), free >= 11_000)
+
+
+def auto_moe_cache(cfg: dict, need: dict, ctx: int, model: Path, least: int) -> int:
+    """Velikost cache expertů podle počítače, 0 = nevejde se. Stejný výpočet má golem-daemon (`auto_moe_cache`)."""
+    ram, free = mem_gb(), card_free_mib()
+    if ram is None or free is None:
+        return 0
+    room = free - (1060 if embed_on_card(cfg, free) else 0)
     need_mib = need["base_mib"] + need["per_1k_ctx_mib"] * ctx / 1024
     size = model.stat().st_size / 2**20
     if room >= need_mib + size or ram[0] * 1024 < size + 6000:
         return 0
-    cache = room - need_mib - 250
-    return int(cache // 100 * 100) if cache >= 500 else 0
+    cache = room - need_mib - 400
+    return int(cache // 100 * 100) if cache >= least else 0
 
 
 def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[str]]:
@@ -102,17 +118,27 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
     opt("--threads", m.get("threads", 8))
     opt("--threads-batch", m.get("threads_batch", m.get("threads", 8)))
     opt("--batch-size", m.get("batch_size", 2048))
-    opt("--ubatch-size", m.get("ubatch_size", 1024))
     opt("--flash-attn", m.get("flash_attn", "on"))
     opt("--cache-type-k", m.get("cache_type_k", "q8_0"))
     opt("--cache-type-v", m.get("cache_type_v", "q8_0"))
-    # cache expertů (F8-enginy.md): jen u modelů s ověřenou volbou `moe_cache` a jen když ji llama-server zná
-    moe_mib = m.get("moe_cache_mib", -1) if m.get("moe_cache") else 0
-    if moe_mib < 0:
-        moe_mib = auto_moe_cache(cfg, m["moe_cache"], ctx, model)
+    # cache expertů: jen u modelů se změřenou spotřebou karty (`moe_cache`, rychlejší sestava s MTP `moe_fast`,
+    # F8-nova-llamacpp.md); předvídání umí využít až llama.cpp b13710
+    new_llama = not help_text or supports(help_text, "--moe-cache-fit")
+    plain = m.get("moe_cache")
+    tuned = m.get("moe_fast", {}) if plain and new_llama and m.get("mtp", True) else {}
+    moe_mib = m.get("moe_cache_mib", -1) if plain else 0
+    if moe_mib > 0:         # ruční velikost: rychlejší sestava, jen když se vedle ní vejde
+        tuned = tuned if tuned and auto_moe_cache(cfg, tuned, ctx, model, moe_mib) else {}
+    elif moe_mib < 0:
+        moe_mib = auto_moe_cache(cfg, tuned, ctx, model, 700) if tuned else 0
+        if not moe_mib:
+            tuned, moe_mib = {}, auto_moe_cache(cfg, plain, ctx, model, 500)
     if moe_mib > 0 and help_text and not supports(help_text, "--moe-cache-mib"):
         skipped.append("--moe-cache-mib")
         moe_mib = 0
+    if not moe_mib:
+        tuned = {}
+    opt("--ubatch-size", tuned.get("ubatch_size", m.get("ubatch_size", 1024)))
     opt("--fit", "off" if moe_mib > 0 else m.get("fit", "on"))
     opt("--fit-target", m.get("fit_target_mib", 1024))
     opt("--fit-ctx", ctx)
@@ -120,7 +146,16 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
         opt("--n-gpu-layers", 99)
         opt("--cpu-moe")
         opt("--moe-cache-mib", moe_mib)
-    opt("--load-mode", m.get("load_mode", "mmap"))
+    if tuned.get("mtp"):
+        opt("--spec-type", "draft-mtp")
+        opt("--spec-draft-n-max", tuned["mtp"])
+        opt("--spec-draft-n-ubatch", 64)
+    load = m.get("load_mode", "auto")
+    if load == "auto":      # experty hledá na kartě jen s modelem celým v RAM; ten se tam musí vejít
+        ram = mem_gb()
+        fits = ram is not None and ram[1] * 1024 >= model.stat().st_size / 2**20 + 4000
+        load = "none" if fits and moe_mib > 0 and new_llama else "mmap"
+    opt("--load-mode", load)
     opt("--lazy-mode", m.get("lazy_mode", "auto"))
     if m.get("jinja", True):
         opt("--jinja")

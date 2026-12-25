@@ -57,7 +57,7 @@ function ImportState({ i }: { i: NonNullable<KbData["import"]> }) {
     <section aria-live="polite" className="mb-6 text-[13.5px]">
       <p className="flex items-center gap-3 text-chalk-dim">
         <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${running ? "animate-pulse bg-glow" : "bg-rock-500"}`} />
-        <span className="min-w-0 truncate">{running ? (i.page ? tr("Čte se {0}, naskenovaná strana {1} z {2}", i.now, ...i.page) : tr("Čte se {0}", i.now)) : tr("Hotovo: {0}.", done || tr("nic nového"))}</span>
+        <span className="min-w-0 truncate">{running ? (i.indexing ? tr("Text je přidaný, připravuje se hledání podle významu") : i.page ? tr("Čte se {0}, naskenovaná strana {1} z {2}", i.now, ...i.page) : tr("Čte se {0}", i.now)) : tr("Hotovo: {0}.", done || tr("nic nového"))}</span>
       </p>
       {i.problems.length > 0 && (
         <details className="mt-1 pl-5 text-rock-400">

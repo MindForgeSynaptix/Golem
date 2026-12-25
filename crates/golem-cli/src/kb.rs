@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use clap::Subcommand;
 use golem_app::GolemEnv;
-use golem_app::kb::{KbSettings, import_path, import_url};
+use golem_app::kb::{KbSettings, fill_vectors, import_path, import_url};
 use golem_app::memory::project_scope;
 use golem_app::scan::{Scans, may_be_scan};
 use golem_memory::{AddOutcome, KnowledgeBase};
@@ -161,6 +161,9 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
                     ok = false;
                 }
             }
+            if let Err(e) = fill_vectors(&env, &settings, &kb, usize::MAX >> 1).await {
+                eprintln!("vektory se nepodařilo dopočítat: {e:#}");
+            }
             let missing = kb.missing_vectors().await.map_err(kb_err)?;
             if missing > 0 {
                 println!(
@@ -265,7 +268,7 @@ pub async fn cmd(action: Option<&KbAction>) -> anyhow::Result<bool> {
             Ok(true)
         }
         KbAction::Reembed => {
-            let n = kb.reembed_missing(100_000).await.map_err(kb_err)?;
+            let n = fill_vectors(&env, &settings, &kb, 100_000).await?;
             println!(
                 "Doplněno vektorů: {n}, chybí: {}",
                 kb.missing_vectors().await.map_err(kb_err)?

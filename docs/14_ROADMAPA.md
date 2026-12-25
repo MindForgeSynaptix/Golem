@@ -363,6 +363,13 @@ test-time training, distilace do menšího rychlého modelu, model routing mezi 
 modely, video generování, LittleBit/sub-bit runtime, active inference, neuro-symbolické
 uvažování.
 
+**Inferenční engine na míru (návrh 25. 12. 2026, [18](18_ENGINE_GOLEM.md), ADR-021):**
+
+- ✅ E0 měření: kde llama.cpp a qwen4_fast ztrácejí čas ([F8-profil-enginu](../eval/reports/F8-profil-enginu.md))
+- ✅ E1 nová laťka: llama.cpp b13710 + MTP, ostrá sestava 28/22 → 55/60 tok/s ([F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)); doporučení engine nestavět
+- ✅ Přechod Golema na b13710 (verze 1.3.0): sestavu volí sám při startu (cache expertů, MTP, načtení modelu, kde běží embedding), docs/03 kap. 2
+- E2–E8 (vlastní engine) odložené, brána E1 nevyšla
+
 ## Průběžně ve všech fázích
 
 Bezpečnostní sada v CI, benchmark po každé větší změně (regrese rychlosti i kvality),

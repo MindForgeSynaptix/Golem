@@ -1022,7 +1022,7 @@ pub async fn run_consolidation(
         && let Some(ks) = crate::kb::KbSettings::from_env(env)
         && let Some(kb) = ks.open().await
     {
-        match kb.reembed_missing(5000).await {
+        match crate::kb::fill_vectors(env, &ks, &kb, 5000).await {
             Ok(n) => rep.reembedded += n,
             Err(e) => rep.errors.push(format!("re-embedding kb: {e}")),
         }

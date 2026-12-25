@@ -27,7 +27,8 @@ use crate::anyhow_like::Result;
 use crate::index::{VectorIndex, from_blob, to_blob};
 use crate::recall::{fts_query, short_id};
 
-const EMBED_BATCH: usize = 16;
+/// Malá dávka: na procesoru trvá úsek i dvě vteřiny a dotaz paměti čeká, až dávka doběhne.
+const EMBED_BATCH: usize = 4;
 /// RRF: skóre = Σ 1 / (K + pořadí).
 const RRF_K: f64 = 60.0;
 /// Kolik dotazů najednou nejvýš (každý stojí jedno čtení rerankerem).
@@ -267,6 +268,19 @@ impl KnowledgeBase {
     /// Vektory se počítají hned; nedostupný embedding server přidání nezastaví (doplní je
     /// [`reembed_missing`](Self::reembed_missing)).
     pub async fn add(&self, doc: NewDocument) -> Result<AddOutcome> {
+        let (out, pairs) = self.store(doc).await?;
+        // výpadek embeddingu: úseky zůstanou bez vektoru, najde je fulltext
+        let _ = self.embed_and_store(&pairs, self.embedder.as_ref()).await;
+        Ok(out)
+    }
+
+    /// Jako [`add`](Self::add), ale bez vektorů: při importu se dopočítají najednou.
+    pub async fn add_text(&self, doc: NewDocument) -> Result<AddOutcome> {
+        Ok(self.store(doc).await?.0)
+    }
+
+    /// Uloží text; vrátí i úseky, které potřebují vektor.
+    async fn store(&self, doc: NewDocument) -> Result<(AddOutcome, Vec<(String, String)>)> {
         // změna dělení (algoritmus, velikost úseku) = nová verze, i když text zůstal
         let mut h = blake3::Hasher::new();
         h.update(format!("{}:{}\n", chunk::CHUNKER_VERSION, self.cfg.chunk_tokens).as_bytes());
@@ -283,7 +297,7 @@ impl KnowledgeBase {
             && r.get::<String, _>(1) == hash
             && r.get::<String, _>(3) == "active"
         {
-            return Ok(AddOutcome::Unchanged { id: r.get(0) });
+            return Ok((AddOutcome::Unchanged { id: r.get(0) }, vec![]));
         }
         let text = golem_types::redact::redact(&doc.text);
         let chunks = chunk::chunk(&text, &doc.format, self.cfg.chunk_tokens);
@@ -374,9 +388,7 @@ impl KnowledgeBase {
             .cloned()
             .zip(chunks.iter().map(|c| embed_text(&doc.title, c)))
             .collect();
-        // výpadek embeddingu: úseky zůstanou bez vektoru, najde je fulltext
-        let _ = self.embed_and_store(&pairs).await;
-        Ok(if existing.is_some() {
+        let out = if existing.is_some() {
             AddOutcome::Updated {
                 id: doc_id,
                 version,
@@ -387,11 +399,12 @@ impl KnowledgeBase {
                 id: doc_id,
                 chunks: ids.len(),
             }
-        })
+        };
+        Ok((out, pairs))
     }
 
-    async fn embed_and_store(&self, pairs: &[(String, String)]) -> Result<usize> {
-        let Some(e) = self.embedder.clone() else {
+    async fn embed_and_store(&self, pairs: &[(String, String)], embedder: Option<&Arc<dyn Embedder>>) -> Result<usize> {
+        let Some(e) = embedder else {
             return Ok(0);
         };
         let model = e.model_id();
@@ -437,7 +450,12 @@ impl KnowledgeBase {
 
     /// Doplní chybějící vektory (výpadek embeddingu, změna modelu).
     pub async fn reembed_missing(&self, max: usize) -> Result<usize> {
-        let Some(e) = &self.embedder else {
+        self.reembed_with(self.embedder.as_ref(), max).await
+    }
+
+    /// Jako [`reembed_missing`](Self::reembed_missing), ale přes jiný server se stejným modelem.
+    pub async fn reembed_with(&self, embedder: Option<&Arc<dyn Embedder>>, max: usize) -> Result<usize> {
+        let Some(e) = embedder else {
             return Ok(0);
         };
         let rows = sqlx::query(
@@ -463,7 +481,7 @@ impl KnowledgeBase {
                 (r.get(0), embed_text(&r.get::<String, _>(1), &c))
             })
             .collect();
-        self.embed_and_store(&pairs).await
+        self.embed_and_store(&pairs, embedder).await
     }
 
     /// Odebere dokument (úseky, vektory i fulltext se smažou s ním).

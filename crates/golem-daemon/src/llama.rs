@@ -21,26 +21,71 @@ pub struct Overrides {
 pub struct Hardware {
     pub vram_free_mib: u64,
     pub ram_total_mib: u64,
+    pub ram_free_mib: u64,
 }
 
-/// Volná paměť karty, která zůstane jako rezerva.
-const VRAM_RESERVE_MIB: f64 = 250.0;
+/// Volná paměť karty, která zůstane jako rezerva, i pro uspaný reranker (93 MiB). S menší začne ovladač
+/// odkládat do RAM a čtení promptu zpomalí na polovinu.
+const VRAM_RESERVE_MIB: f64 = 400.0;
 /// Embedding model paměti na kartě (`[llm.embed]`, naměřeno 1 056 MiB).
 const EMBED_MIB: f64 = 1060.0;
 /// Menší cache nestojí za vypnutí `--fit`.
 const MIN_CACHE_MIB: f64 = 500.0;
+/// S menší je rychlejší vynechat předvídání a dát jeho místo cache.
+const MIN_FAST_MIB: f64 = 700.0;
+/// Volná paměť karty, od které se embedding vejde vedle hlavního modelu i jeho cache.
+const EMBED_ON_CARD_MIB: u64 = 11_000;
 /// RAM navíc k souboru modelu, aby se experti nečetli z disku.
 const RAM_EXTRA_MIB: f64 = 6000.0;
+/// Volná RAM navíc k souboru modelu, aby šel celý načíst a zbylo i na ostatní programy.
+const RAM_LOAD_EXTRA_MIB: f64 = 4000.0;
+/// Tuhle volbu zná llama.cpp od verze, která hledá experty rovnou na kartě (b13710). Se starší platí původní nastavení.
+const NEW_LLAMA: &str = "--moe-cache-fit";
 
 /// Velikost cache expertů podle počítače; `None` = zůstat u `--fit`. Stejný výpočet má `scripts/start_llm.py`.
-fn auto_moe_cache(hw: Hardware, need_mib: f64, embed: bool, model_mib: f64) -> Option<i64> {
+fn auto_moe_cache(hw: Hardware, need_mib: f64, embed: bool, model_mib: f64, min_mib: f64) -> Option<i64> {
     let room = hw.vram_free_mib as f64 - if embed { EMBED_MIB } else { 0.0 };
     // celý model se vejde na kartu: nejrychlejší je bez cache
-    if room >= need_mib + model_mib || (hw.ram_total_mib as f64) < model_mib + RAM_EXTRA_MIB {
+    if (model_mib > 0.0 && room >= need_mib + model_mib) || (hw.ram_total_mib as f64) < model_mib + RAM_EXTRA_MIB {
         return None;
     }
     let cache = room - need_mib - VRAM_RESERVE_MIB;
-    (cache >= MIN_CACHE_MIB).then(|| (cache / 100.0).floor() as i64 * 100)
+    (cache >= min_mib).then(|| (cache / 100.0).floor() as i64 * 100)
+}
+
+/// Poběží embedding (`[llm.embed]`) na grafické kartě? `device` = `auto` | `gpu` | `cpu`; vlastní volby v `args`
+/// mají přednost. Na 8GB kartě je rychlejší dát jeho místo hlavnímu modelu.
+pub fn embed_on_card(cfg: &Value, hw: Option<Hardware>) -> bool {
+    let Some(e) = cfg.get("llm").and_then(|l| l.get("embed")) else { return false };
+    if get(e, "enabled").and_then(Value::as_bool) != Some(true) {
+        return false;
+    }
+    let args: Vec<&str> = get(e, "args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    if args.iter().any(|a| matches!(*a, "--device" | "-dev" | "--n-gpu-layers" | "--gpu-layers" | "-ngl")) {
+        return !args.contains(&"none");
+    }
+    match get(e, "device").and_then(Value::as_str) {
+        Some("gpu") => true,
+        Some("cpu") => false,
+        _ => hw.is_none_or(|h| h.vram_free_mib >= EMBED_ON_CARD_MIB),
+    }
+}
+
+/// Kde má embedding běžet a s kolika vlákny; na procesoru jen na výkonných jádrech, dotaz je pak o třetinu rychlejší.
+fn embed_place(on_card: bool) -> Vec<String> {
+    let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    if on_card {
+        return v(&["--n-gpu-layers", "99", "--threads", "4"]);
+    }
+    let mut out = v(&["--device", "none"]);
+    match golem_gpu::telemetry::fast_cpus() {
+        Some(mask) => out.extend(["--threads".into(), mask.count_ones().min(8).to_string(), "--cpu-mask".into(), format!("{mask:X}")]),
+        None => {
+            let n = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+            out.extend(["--threads".into(), n.to_string()]);
+        }
+    }
+    out
 }
 
 /// Sestavený příkaz.
@@ -55,6 +100,8 @@ pub struct LlamaCommand {
     pub notes: Vec<String>,
     pub host: String,
     pub port: u16,
+    /// Kolik karty zabere, když je to změřené.
+    pub vram_mib: Option<u32>,
 }
 
 impl LlamaCommand {
@@ -196,39 +243,49 @@ pub fn build(
         &[get(m, "threads_batch").map(num).unwrap_or(threads)],
     );
     opt("--batch-size", &[val("batch_size", "2048")]);
-    opt("--ubatch-size", &[val("ubatch_size", "1024")]);
     opt("--flash-attn", &[val("flash_attn", "on")]);
     opt("--cache-type-k", &[val("cache_type_k", "q8_0")]);
     opt("--cache-type-v", &[val("cache_type_v", "q8_0")]);
-    // cache expertů (F8-enginy.md): jen u modelů s ověřenou volbou `moe_cache`, a jen když ji llama-server zná
-    let known = help.is_none_or(|h| h.trim().is_empty() || supports(h, "--moe-cache-mib"));
+    // cache expertů: jen u modelů se změřenou spotřebou karty (`moe_cache`, rychlejší sestava s MTP `moe_fast`,
+    // F8-nova-llamacpp.md), a jen když ji llama-server zná
+    let knows = |flag| help.is_none_or(|h| h.trim().is_empty() || supports(h, flag));
     let float = |v: Option<&Value>| v.and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)));
-    let moe_mib = get(m, "moe_cache").and_then(|need| {
-        let wanted = get(m, "moe_cache_mib").and_then(Value::as_integer).unwrap_or(-1);
-        if wanted >= 0 {
-            return (wanted > 0).then_some(wanted);
-        }
-        let ctx_k = ctx.parse::<f64>().ok()? / 1024.0;
-        let need_mib = float(need.get("base_mib"))? + float(need.get("per_1k_ctx_mib"))? * ctx_k;
-        let embed = cfg.get("llm").and_then(|l| l.get("embed"));
-        // embedding na procesoru (`--device none`) kartu nebere
-        let on_cpu = |e: &Value| e.get("args").is_some_and(|a| a.to_string().contains("\"none\""));
-        let embed = embed.is_some_and(|e| e.get("enabled").and_then(Value::as_bool) == Some(true) && !on_cpu(e));
-        let model_mib = std::fs::metadata(&model).ok()?.len() as f64 / 1_048_576.0;
-        let hw = ov.hardware?;
-        let n = auto_moe_cache(hw, need_mib, embed, model_mib);
+    let new_llama = knows(NEW_LLAMA);
+    let model_mib = std::fs::metadata(&model).map_or(0.0, |f| f.len() as f64 / 1_048_576.0);
+    let ctx_k = ctx.parse::<f64>().unwrap_or(131_072.0) / 1024.0;
+    let embed = embed_on_card(cfg, ov.hardware);
+    let need = |t: &Value| Some(float(t.get("base_mib"))? + float(t.get("per_1k_ctx_mib"))? * ctx_k);
+    let plain = get(m, "moe_cache");
+    let fast = get(m, "moe_fast").filter(|_| plain.is_some() && new_llama && flag("mtp", true));
+    let wanted = get(m, "moe_cache_mib").and_then(Value::as_integer).unwrap_or(-1);
+    let room = |t: &Value, min: f64| auto_moe_cache(ov.hardware?, need(t)?, embed, model_mib, min);
+    let (moe_mib, tuned) = if wanted >= 0 {
+        // ruční velikost: rychlejší sestava, jen když se vedle ní vejde
+        let fits = |t: &&Value| ov.hardware.is_none() || room(t, wanted as f64).is_some();
+        (plain.and((wanted > 0).then_some(wanted)), fast.filter(fits))
+    } else if let Some(n) = fast.and_then(|t| room(t, MIN_FAST_MIB)) {
+        (Some(n), fast)
+    } else {
+        (plain.and_then(|t| room(t, MIN_CACHE_MIB)), None)
+    };
+    if let (Some(hw), Some(_), true) = (ov.hardware, plain, wanted < 0) {
         notes.push(format!(
-            "cache expertů: {} (volná paměť karty {} MiB, RAM {} MiB)",
-            n.map_or("vypnutá, na tomhle počítači by nepomohla".into(), |n| format!("{n} MiB")),
+            "cache expertů: {}{} (volná paměť karty {} MiB, RAM {} z {} MiB)",
+            moe_mib.map_or("vypnutá, na tomhle počítači by nepomohla".into(), |n| format!("{n} MiB")),
+            if tuned.is_some() { ", s předvídáním" } else { "" },
             hw.vram_free_mib,
+            hw.ram_free_mib,
             hw.ram_total_mib
         ));
-        n
-    });
+    }
+    let known = knows("--moe-cache-mib");
     if moe_mib.is_some() && !known {
         opt("--moe-cache-mib", &[]); // jen zápis mezi přeskočené volby
     }
     let moe_mib = moe_mib.filter(|_| known);
+    let tuned = tuned.filter(|_| moe_mib.is_some());
+    let vram_mib = moe_mib.and_then(|n| Some((need(tuned.or(plain)?)? + n as f64) as u32));
+    opt("--ubatch-size", &[tuned.and_then(|t| t.get("ubatch_size")).map(num).unwrap_or_else(|| val("ubatch_size", "1024"))]);
     let fit = if moe_mib.is_some() { "off".into() } else { val("fit", "on") };
     opt("--fit", &[fit]);
     opt("--fit-target", &[val("fit_target_mib", "1024")]);
@@ -238,7 +295,20 @@ pub fn build(
         opt("--cpu-moe", &[]);
         opt("--moe-cache-mib", &[n.to_string()]);
     }
-    opt("--load-mode", &[val("load_mode", "mmap")]);
+    // MTP: model navrhuje pár tokenů dopředu a hned je ověří, odpověď zůstává stejná
+    if let Some(n) = tuned.and_then(|t| t.get("mtp")) {
+        opt("--spec-type", &["draft-mtp".into()]);
+        opt("--spec-draft-n-max", &[num(n)]);
+        opt("--spec-draft-n-ubatch", &["64".into()]);
+    }
+    opt("--load-mode", &[match val("load_mode", "auto").as_str() {
+        // experty hledá na kartě jen s modelem celým v RAM (F8-nova-llamacpp.md); ten se tam musí vejít
+        "auto" => {
+            let fits = ov.hardware.is_some_and(|hw| hw.ram_free_mib as f64 >= model_mib + RAM_LOAD_EXTRA_MIB);
+            if fits && moe_mib.is_some() && new_llama { "none" } else { "mmap" }.into()
+        }
+        chosen => chosen.to_string(),
+    }]);
     opt("--lazy-mode", &[val("lazy_mode", "auto")]);
     if flag("jinja", true) {
         opt("--jinja", &[]);
@@ -321,12 +391,13 @@ pub fn build(
         notes,
         host,
         port,
+        vram_mib,
     })
 }
 
 /// Pomocný server z `[llm.<section>]` (`embed`, `rerank`): `None` = vypnutý. Argumenty jdou
 /// z `args` beze změny (malé modely, bez autodetekce voleb); model musí existovat.
-pub fn build_aux(cfg: &Value, root: &Path, section: &str) -> Result<Option<LlamaCommand>, String> {
+pub fn build_aux(cfg: &Value, root: &Path, section: &str, hw: Option<Hardware>) -> Result<Option<LlamaCommand>, String> {
     let Some(m) = cfg.get("llm").and_then(|l| l.get(section)) else {
         return Ok(None);
     };
@@ -371,9 +442,11 @@ pub fn build_aux(cfg: &Value, root: &Path, section: &str) -> Result<Option<Llama
         port.to_string(),
         "--no-webui".into(),
     ];
-    if let Some(extra) = get(m, "args").and_then(Value::as_array) {
-        args.extend(extra.iter().map(num));
+    let extra: Vec<String> = get(m, "args").and_then(Value::as_array).into_iter().flatten().map(num).collect();
+    if get(m, "device").is_some() && !extra.iter().any(|a| matches!(a.as_str(), "--device" | "-dev" | "--n-gpu-layers" | "--gpu-layers" | "-ngl")) {
+        args.extend(embed_place(embed_on_card(cfg, hw)));
     }
+    args.extend(extra);
     Ok(Some(LlamaCommand {
         program: resolve(root, dir).join(exe),
         args,
@@ -382,6 +455,7 @@ pub fn build_aux(cfg: &Value, root: &Path, section: &str) -> Result<Option<Llama
         notes: vec![],
         host,
         port,
+        vram_mib: None,
     }))
 }
 
@@ -408,7 +482,7 @@ mod tests {
             "#,
         )
         .unwrap();
-        let c = build_aux(&cfg, &dir, "embed").unwrap().unwrap();
+        let c = build_aux(&cfg, &dir, "embed", None).unwrap().unwrap();
         assert_eq!(c.health_url(), "http://127.0.0.1:7702/health");
         assert!(c.args.ends_with(&[
             "--pooling".into(),
@@ -416,12 +490,12 @@ mod tests {
             "--threads".into(),
             "4".into()
         ]));
-        assert!(build_aux(&cfg, &dir, "rerank").unwrap().is_none());
-        assert!(build_aux(&cfg, &dir, "chybi").unwrap().is_none());
+        assert!(build_aux(&cfg, &dir, "rerank", None).unwrap().is_none());
+        assert!(build_aux(&cfg, &dir, "chybi", None).unwrap().is_none());
         let mut bad = cfg.clone();
         bad["llm"]["embed"]["model"] = Value::String("model/neni.gguf".into());
         assert!(
-            build_aux(&bad, &dir, "embed")
+            build_aux(&bad, &dir, "embed", None)
                 .unwrap_err()
                 .contains("nenalezen")
         );
@@ -522,18 +596,82 @@ extra_args = ["--spec-type", "ngram-mod"]
     }
 
     #[test]
+    fn measured_settings_need_the_cache_and_a_new_llama_server() {
+        let mut cfg: Value = toml::from_str(CFG).unwrap();
+        let main = cfg["llm"]["main"].as_table_mut().unwrap();
+        main.remove("extra_args");
+        main.insert("moe_cache".into(), toml::from_str("base_mib = 3750\nper_1k_ctx_mib = 16.8").unwrap());
+        main.insert("moe_fast".into(), toml::from_str("base_mib = 4220\nper_1k_ctx_mib = 20.8\nubatch_size = 2048\nmtp = 2").unwrap());
+        let command = |cfg: &Value, ram_free_mib, help: Option<&str>| {
+            let hardware = Some(Hardware { vram_free_mib: 8188, ram_total_mib: 32_454, ram_free_mib });
+            build(cfg, Path::new("C:/golem"), &Overrides { hardware, ..Default::default() }, help).unwrap()
+        };
+        let args = |cfg: &Value, ram_free_mib, help: Option<&str>| command(cfg, ram_free_mib, help).args.join(" ");
+        let a = args(&cfg, 24_000, None);
+        assert!(a.contains("--ubatch-size 2048") && a.contains("--load-mode none"), "{a}");
+        assert!(a.contains("--moe-cache-mib 900 --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-n-ubatch 64"), "{a}");
+        assert_eq!(command(&cfg, 24_000, None).vram_mib, Some(7782));
+        // plná RAM: model se čte ze souboru
+        assert!(args(&cfg, 3_000, None).contains("--load-mode mmap"));
+
+        // embedding na kartě: na předvídání nezbude místo, na cache ano
+        let mut on_card = cfg.clone();
+        on_card["llm"].as_table_mut().unwrap().insert("embed".into(), toml::from_str("enabled = true\ndevice = \"gpu\"").unwrap());
+        let a = args(&on_card, 24_000, None);
+        assert!(a.contains("--moe-cache-mib 800 --load-mode none") && a.contains("--ubatch-size 1024"), "{a}");
+        // ruční velikost má přednost před předvídáním
+        let mut by_hand = cfg.clone();
+        by_hand["llm"]["main"].as_table_mut().unwrap().insert("moe_cache_mib".into(), 1500.into());
+        let a = args(&by_hand, 24_000, None);
+        assert!(a.contains("--moe-cache-mib 1500 --load-mode none") && !a.contains("--spec-type"), "{a}");
+
+        // starší llama-server: cache ano, zbytek jako dřív
+        let old = "--cpu-moe\n--n-gpu-layers N\n--moe-cache-mib N\n--ubatch-size N\n--load-mode MODE\n--spec-type T\n--spec-draft-n-max N";
+        let a = args(&cfg, 24_000, Some(old));
+        assert!(a.contains("--moe-cache-mib 1800 --load-mode mmap") && a.contains("--ubatch-size 1024"), "{a}");
+        assert!(!a.contains("--spec-type"), "{a}");
+
+        // vypnuto uživatelem
+        cfg["llm"]["main"].as_table_mut().unwrap().insert("mtp".into(), false.into());
+        cfg["llm"]["main"].as_table_mut().unwrap().insert("load_mode".into(), "mlock".into());
+        let a = args(&cfg, 24_000, None);
+        assert!(!a.contains("--spec-type") && a.contains("--load-mode mlock"), "{a}");
+        cfg["llm"]["main"].as_table_mut().unwrap().insert("moe_cache_mib".into(), 0.into());
+        cfg["llm"]["main"].as_table_mut().unwrap().remove("mtp");
+        let a = args(&cfg, 24_000, None);
+        assert!(!a.contains("--spec-type") && a.contains("--ubatch-size 1024"), "bez cache nezměřeno: {a}");
+    }
+
+    #[test]
     fn auto_expert_cache_follows_the_computer() {
         let auto = |vram, ram, ctx_k: f64, embed| {
-            let hw = Hardware { vram_free_mib: vram, ram_total_mib: ram };
-            auto_moe_cache(hw, 4650.0 + 9.2 * ctx_k, embed, 15_413.0)
+            let hw = Hardware { vram_free_mib: vram, ram_total_mib: ram, ram_free_mib: ram };
+            auto_moe_cache(hw, 3750.0 + 16.8 * ctx_k, embed, 15_413.0, MIN_CACHE_MIB)
         };
-        // RTX 4060 8 GB a 32 GB RAM: stejné hodnoty, jaké vyšly měřením (F8-enginy.md)
-        assert_eq!(auto(8188, 32_454, 128.0, true), Some(1000));
-        assert_eq!(auto(8188, 32_454, 64.0, true), Some(1600));
+        // RTX 4060 8 GB a 32 GB RAM (F8-nova-llamacpp.md)
+        assert_eq!(auto(8188, 32_454, 128.0, true), Some(800));
+        assert_eq!(auto(8188, 32_454, 64.0, true), Some(1900));
+        assert_eq!(auto(8188, 32_454, 128.0, false), Some(1800));
         assert_eq!(auto(6144, 32_454, 128.0, true), None, "6GB karta");
         assert_eq!(auto(7200, 32_454, 128.0, true), None, "na kartě běží něco jiného");
         assert_eq!(auto(8188, 16_100, 128.0, true), None, "experti by se četli z disku");
         assert_eq!(auto(24_564, 65_000, 128.0, true), None, "celý model se vejde na kartu");
         assert!(auto(12_282, 32_454, 128.0, true) > Some(4000));
+    }
+
+    #[test]
+    fn embedding_leaves_a_small_card_to_the_main_model() {
+        let on = |embed: &str, vram: Option<u64>| {
+            let cfg: Value = toml::from_str(&format!("[llm.embed]\n{embed}")).unwrap();
+            embed_on_card(&cfg, vram.map(|v| Hardware { vram_free_mib: v, ram_total_mib: 32_000, ram_free_mib: 24_000 }))
+        };
+        let auto = "enabled = true\ndevice = \"auto\"\nargs = [\"--embedding\"]";
+        assert!(!on(auto, Some(8188)) && on(auto, Some(12_000)) && on(auto, None));
+        assert!(on("enabled = true\ndevice = \"gpu\"", Some(8188)) && !on("enabled = true\ndevice = \"cpu\"", Some(24_000)));
+        // vlastní volby v args rozhodují
+        assert!(on("enabled = true\ndevice = \"cpu\"\nargs = [\"--n-gpu-layers\", \"99\"]", Some(8188)));
+        assert!(!on("enabled = true\ndevice = \"gpu\"\nargs = [\"--device\", \"none\"]", Some(8188)));
+        assert!(!on("enabled = false", Some(24_000)) && !embed_on_card(&toml::from_str("[llm.main]").unwrap(), None));
+        assert!(embed_place(false).join(" ").starts_with("--device none --threads "));
     }
 }

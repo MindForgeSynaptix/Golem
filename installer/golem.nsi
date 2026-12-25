@@ -203,10 +203,10 @@ Section "-download"
     ${EndIf}
   ${EndIf}
   ${If} $Update = 1
-    ; nová verze může chtít novější llama.cpp; stáhne se, jen když chybí a místní modely se používají
+    ; nová verze může chtít novější llama.cpp (0,4 GB); stáhne se, jen když chybí a místní modely se používají.
+    ; Okno s průběhem je vidět schválně: Golem je zavřený a stahování může trvat minuty.
     ${If} ${FileExists} "$INSTDIR\model\bin\llamacpp\*.*"
-      nsExec::Exec '"$INSTDIR\golem.exe" models install llama'
-      Pop $0
+      ExecWait '"$INSTDIR\golem.exe" models install llama' $0
     ${EndIf}
     SetOutPath "$INSTDIR"
     Exec '"$INSTDIR\golem-desktop.exe"'

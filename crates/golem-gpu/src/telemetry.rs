@@ -153,6 +153,38 @@ pub fn ram_total_mib() -> Option<u64> {
     ram_mib().map(|(_, total)| total)
 }
 
+/// Maska výkonných jader procesoru, který má dva druhy (Intel od 12. generace); jinak `None`.
+#[cfg(windows)]
+pub fn fast_cpus() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION};
+    let mut len = 0u32;
+    // SAFETY: první volání jen zjistí potřebnou velikost.
+    unsafe { GetSystemCpuSetInformation(std::ptr::null_mut(), 0, &mut len, std::ptr::null_mut(), 0) };
+    let step = std::mem::size_of::<SYSTEM_CPU_SET_INFORMATION>();
+    let mut buf = vec![SYSTEM_CPU_SET_INFORMATION::default(); (len as usize).div_ceil(step)];
+    // SAFETY: buffer má aspoň `len` bajtů a správné zarovnání.
+    if buf.is_empty() || unsafe { GetSystemCpuSetInformation(buf.as_mut_ptr(), len, &mut len, std::ptr::null_mut(), 0) } == 0 {
+        return None;
+    }
+    // SAFETY: systém vyplnil položky typu CpuSet (jiný typ neexistuje).
+    let cpus: Vec<(u8, u8)> = buf.iter().take(len as usize / step).map(|c| unsafe { (c.Anonymous.CpuSet.LogicalProcessorIndex, c.Anonymous.CpuSet.EfficiencyClass) }).collect();
+    let best = cpus.iter().map(|c| c.1).max()?;
+    if cpus.iter().all(|c| c.1 == best) {
+        return None;
+    }
+    Some(cpus.iter().filter(|c| c.1 == best && c.0 < 64).fold(0, |m, c| m | 1 << c.0))
+}
+
+#[cfg(not(windows))]
+pub fn fast_cpus() -> Option<u64> {
+    None
+}
+
+/// Volná RAM v MB.
+pub fn ram_free_mib() -> Option<u64> {
+    ram_mib().map(|(used, total)| total - used)
+}
+
 #[cfg(windows)]
 fn ram_mib() -> Option<(u64, u64)> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

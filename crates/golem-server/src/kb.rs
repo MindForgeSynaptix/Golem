@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, anyhow, bail};
-use golem_app::kb::{KbSettings, import_path, import_url, kb_scopes};
+use golem_app::kb::{KbSettings, fill_vectors, import_path, import_url, kb_scopes};
 use golem_app::memory::project_scope;
 use golem_app::scan::{Scans, may_be_scan};
 use golem_memory::{AddOutcome, KnowledgeBase};
@@ -23,6 +23,8 @@ struct Import {
     state: &'static str,
     /// Co se právě přidává.
     now: String,
+    /// Text je uložený, počítají se vektory.
+    indexing: bool,
     /// Kolikátá naskenovaná strana z kolika se čte.
     page: Option<(usize, usize)>,
     added: usize,
@@ -159,6 +161,10 @@ impl Hub {
                     }
                     Err(e) => i.problems.push((t.clone(), format!("{e:#}"))),
                 });
+            }
+            with(|i| (i.indexing, i.page) = (true, None));
+            if let Err(e) = fill_vectors(&env, &settings, &kb, 100_000).await {
+                tracing::warn!("kb: vektory se nepodařilo dopočítat: {e:#}");
             }
             drop(end);
             let done = IMPORT.lock().unwrap().clone();

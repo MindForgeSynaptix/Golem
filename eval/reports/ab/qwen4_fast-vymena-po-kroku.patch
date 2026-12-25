@@ -1,0 +1,28 @@
+# Pokusná záplata pro qwen4_fast (Apache-2.0), commit d0e0fcf: výměna expertů v cache po každém kroku.
+# Použití: SW_N=1 SW_M=64 SD_N=1 QWEN4_GPU_COLD_PCT=100 QWEN4_GPU_UVA_MIN=1. SW_A (kopírování na pozadí) NEZAPÍNAT, kazí výstup.
+--- a/csrc/engine_iq.cu
++++ b/csrc/engine_iq.cu
+@@ -3486,8 +3486,12 @@
+                 CUDA_CHECK(cudaStreamSynchronize(stream));
+             }
+             ns_steps++;
+-            if (hybrid_offload && (ns_steps % 8 == 0)) {
+-                maybe_adapt_vram_cache(48, 0.92f, false, false);
++            static const int sw_n = std::getenv("SW_N") ? std::atoi(std::getenv("SW_N")) : 8;
++            static const int sw_m = std::getenv("SW_M") ? std::atoi(std::getenv("SW_M")) : 48;
++            static const float sw_d = std::getenv("SW_D") ? (float)std::atof(std::getenv("SW_D")) : 0.92f;
++            static const bool sw_a = std::getenv("SW_A") != nullptr;
++            if (hybrid_offload && (ns_steps % sw_n == 0)) {
++                maybe_adapt_vram_cache(sw_m, sw_d, false, sw_a);
+             }
+             cur_pos += 1;
+             out.push_back(tok);
+@@ -3885,7 +3889,7 @@
+             if (has_dflash) df_ctx_len = cur_pos;
+             steps++;
+             total_acc += n_acc;
+-            if (hybrid_offload && ((steps <= 12 && (steps & 1) == 0) || (steps > 12 && (steps % 4 == 0)))) {
++            if (hybrid_offload && (std::getenv("SD_N") ? (steps % std::atoi(std::getenv("SD_N")) == 0) : ((steps <= 12 && (steps & 1) == 0) || (steps > 12 && (steps % 4 == 0))))) {
+                 maybe_adapt_vram_cache((steps <= 12) ? 128 : 64, (steps <= 12) ? 0.90f : 0.92f, false, true);
+             }
+ 

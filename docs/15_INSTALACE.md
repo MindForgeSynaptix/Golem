@@ -8,7 +8,7 @@
 | Node 24 + npm | ✅ | UI |
 | git, ffmpeg | ✅ | verze, média |
 | NVIDIA driver 621.47, RTX 4060 8 GB | ✅ | CUDA inference |
-| llama.cpp b13141 (CUDA 12.4) v `model/bin/llamacpp` | ✅ | Qwen4 |
+| llama.cpp b13710 (CUDA 12.4) v `model/bin/llamacpp` | ✅ | Qwen4 |
 | Rust (rustup, cargo) | ✅ 1.100.1 (14. 12. 2026) | jádro – **F1** |
 | MSVC Build Tools 2022 (C++) | ✅ | Rust na Windows, Tauri |
 | pnpm | ❌ | UI – F2 |
@@ -78,6 +78,10 @@ podle `config/downloads.toml`, s kontrolou SHA-256 a navázáním po přerušen�
 **Aktualizace z aplikace** stáhne instalátor nového vydání do `data/update`, ověří SHA-256 a spustí ho s
 `/S /UPDATE /LANG=… /GROUPS=none /D=<složka>`: zavře Golema, vymění programy, nesahá na `config/local.toml`,
 data, modely ani zástupce na ploše, a nakonec Golema spustí. Tlačítko je od verze 1.2.0.
+
+Když nová verze Golema chce i novější llama.cpp (poprvé 1.3.0, asi 0,4 GB), otevře se před spuštěním okno s průběhem
+stahování. Bez internetu nebo po jeho zavření běží Golem dál se starou llama.cpp a tu novou nabídne Nastavení, Lokální
+modely. Vlastní llama.cpp, kterou si do `model/bin/llamacpp` dal uživatel sám, Golem nepřepisuje.
 
 ## 1b3. Podpis instalátoru
 

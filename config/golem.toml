@@ -10,7 +10,7 @@ language = "cs"            # jazyk UI, hlasu a výchozích odpovědí
 data_dir = "data"
 
 [paths]
-llamacpp_dir  = "model/bin/llamacpp"          # b13141+, CUDA 12.4
+llamacpp_dir  = "model/bin/llamacpp"          # b13710, CUDA 12.4; starší od b13141 poběží také, ale pomaleji
 models_dir    = "model"
 
 [server]
@@ -65,8 +65,9 @@ cache_type_k = "q8_0"
 cache_type_v = "q8_0"
 fit = "on"
 fit_target_mib = 1024      # rezerva VRAM
-moe_cache_mib = -1         # cache expertů na grafické kartě v MiB: -1 = při každém startu zvolí Golem podle volné paměti karty a RAM, 0 = vypnuto. Generování až o 80 % rychlejší, karta je pak ale skoro plná. Platí jen u modelů, kde je ověřená (Qwen4 Q2)
-load_mode = "mmap"
+moe_cache_mib = -1         # cache expertů na grafické kartě v MiB: -1 = při každém startu zvolí Golem podle volné paměti karty a RAM, 0 = vypnuto. Model pak píše až dvakrát rychleji, karta je ale skoro plná. Platí jen u modelů, kde je ověřená (Qwen4 Q2 a Q4)
+mtp = true                 # model navrhuje pár slov dopředu a hned je ověří (MTP): píše rychleji a odpovědi se nemění. Běží jen s cache expertů
+load_mode = "auto"         # jak se model načte: "auto" = s cache expertů celý do RAM, když se tam vejde ("none"), jinak se čte ze souboru ("mmap")
 lazy_mode = "auto"
 jinja = true
 reasoning = "auto"
@@ -180,13 +181,11 @@ enabled = true
 # Qwen/Qwen3-Embedding-0.6B-GGUF, Q8_0, 639 MB, 1024 dimenzí, SHA-256 06507c7b…c3e439
 model = "model/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
 port = 7702
-# GPU s malým kontextem (~1 GB VRAM). Dotaz po chvíli klidu trvá ~95 ms, při generování hlavního
-# modelu ~20 ms; hlavní model se nezpomalí (eval/reports/F3-blok6). Démon ho spouští před hlavním
-# modelem, aby s ním `--fit` počítal. Bez místa ve VRAM: "--device", "none" místo "--n-gpu-layers",
-# "99" → čisté CPU, 190–290 ms. Pozor: "--n-gpu-layers", "0" u CUDA buildu GPU stejně používá
-# a po klidu čeká na její probuzení (až 530 ms).
-args = ["--embedding", "--pooling", "last", "--n-gpu-layers", "99", "--ctx-size", "2048",
-        "--ubatch-size", "512", "--batch-size", "512", "--parallel", "1", "--threads", "4"]
+device = "auto"            # kde poběží: "gpu" = na grafické kartě (asi 1 GB paměti), "cpu" = na procesoru, "auto" = na kartě, jen když má aspoň 11 GB volných; jinak její paměť víc pomůže hlavnímu modelu
+# Dotaz trvá na kartě 20–95 ms, na procesoru asi 170–200 ms (eval/reports/F3-blok6, F8-nova-llamacpp). Velký import dokumentů
+# si na počítání vektorů kartu na chvíli půjčí. Démon ho spouští před hlavním modelem, aby s ním počítal.
+# Pozor při ručním nastavení v args: "--n-gpu-layers", "0" u CUDA buildu kartu stejně používá; na procesor patří "--device", "none".
+args = ["--embedding", "--pooling", "last", "--ctx-size", "2048", "--ubatch-size", "512", "--batch-size", "512", "--parallel", "1"]
 # Qwen3-Embedding je asymetrický: dotaz s instrukcí, dokument bez ní.
 query_instruction = "Given a question or situation from an AI coding agent's work, retrieve memories that help with it"
 dims = 0                   # 0 = plný rozměr; menší (např. 512) = Matryoshka zkrácení, menší RAM index

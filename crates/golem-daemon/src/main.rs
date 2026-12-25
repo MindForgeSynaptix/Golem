@@ -155,9 +155,8 @@ async fn run() -> anyhow::Result<()> {
         && backend == "llama.cpp";
     // před startem modelů: kolik je volno na kartě, rozhoduje o cache expertů (jen s jednou kartou)
     let hardware = match golem_gpu::telemetry::gpus().await.as_slice() {
-        [g] => golem_gpu::telemetry::ram_total_mib().map(|ram_total_mib| llama::Hardware {
-            vram_free_mib: g.vram_total_mib.saturating_sub(g.vram_used_mib),
-            ram_total_mib,
+        [g] => golem_gpu::telemetry::ram_total_mib().zip(golem_gpu::telemetry::ram_free_mib()).map(|(ram_total_mib, ram_free_mib)| {
+            llama::Hardware { vram_free_mib: g.vram_total_mib.saturating_sub(g.vram_used_mib), ram_total_mib, ram_free_mib }
         }),
         _ => None,
     };
@@ -332,7 +331,7 @@ async fn run() -> anyhow::Result<()> {
         if args.no_llm {
             return None;
         }
-        match llama::build_aux(&cfg, &root, section) {
+        match llama::build_aux(&cfg, &root, section, hardware) {
             Ok(Some(c)) => {
                 let date = chrono::Local::now().format("%Y-%m-%d");
                 tracing::info!("{section} server: {}", c.display());
@@ -373,7 +372,10 @@ async fn run() -> anyhow::Result<()> {
     let (embed_task, embed_state) =
         start_aux("embed", 950, "paměť pojede jen přes fulltext").unzip();
     let embed_state = embed_state.map(|(state, resident)| {
-        residents.push(resident);
+        // na procesoru kartu nebere, odkládat ho nemá smysl
+        if llama::embed_on_card(&cfg, hardware) {
+            residents.push(resident);
+        }
         state
     });
     // reranker knowledge base ([llm.rerank]): uspává se, startuje po embeddingu
@@ -427,7 +429,7 @@ async fn run() -> anyhow::Result<()> {
             idle_wait: gpu_wait,
         };
         hold(&sup.control(), "llama-main");
-        let main_mib = golem_app::gpu::LeaseKind::LlmMain.vram_mib();
+        let main_mib = c.vram_mib.unwrap_or(golem_app::gpu::LeaseKind::LlmMain.vram_mib());
         residents.push(Arc::new(gpu::ProcResident::new(
             "llama-main", main_mib, format!("http://{}:{}", c.host, c.port), sup.control(), Some(kv), start_timeout,
         )));

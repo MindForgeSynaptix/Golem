@@ -132,3 +132,18 @@ označit „nahrazeno“.
 - **Důsledky:** základní nabídka modelů je v `config/downloads.toml`, vlastní modely uživatele
   v `config/models.local.toml`. Podpis přes SignPath Foundation je připravený a čeká na schválení projektu
   (docs/15 kap. 1b3), do té doby SmartScreen varuje. Trenažér se neinstaluje, potřebuje Python a uv.
+
+## ADR-021 Vlastní engine: řízení v Rustu, jádra z qwen4_fast (25. 12. 2026) – odloženo, místo něj nová llama.cpp
+- **Kontext:** uživatel chce engine na míru Golemovi a Qwen4, rychlejší než llama.cpp i qwen4_fast. Měření
+  ([F8-profil-enginu](../eval/reports/F8-profil-enginu.md)): qwen4_fast má rychlejší krok na kartě (14,0 ms proti asi 19–22), llama.cpp
+  lepší zacházení s cache expertů, předvídání přes MTP a všechny funkce, které Golem potřebuje.
+- **Návrh:** samostatný proces s řízením v Rustu a výpočetními jádry převzatými z qwen4_fast; llama.cpp zůstává výchozí, záložní a
+  kontrolní engine. Postup po etapách s podmínkou zastavení: [docs/18](18_ENGINE_GOLEM.md). Upřesnilo by ADR-003 a ADR-015.
+- **Alternativy:** engine od nuly; přenesení flact z Linuxu; trvalý fork llama.cpp; zůstat u llama.cpp s novou verzí a MTP – ta
+  poslední platí, když v etapě E1 dá aspoň 60 tok/s česky a 80 v kódu.
+- **Výsledek E1** ([F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)): llama.cpp b13710 dá 61 tok/s česky (MTP) a 89 v kódu (DFlash2), v ostré
+  sestavě 55 / 60. Vypočtený náskok enginu je jen 1,07–1,26× a 0,91–1,15×, podmínka 1,2× tedy splněná není. Doporučení: engine nestavět,
+  přejít na novou llama.cpp.
+- **Rozhodnutí:** uživatel 25. 12. 2026 zvolil přechod na llama.cpp b13710 (verze 1.3.0, [docs/03](03_MODEL_A_INFERENCE.md) kap. 2). Návrh enginu
+  zůstává v dokumentaci pro případ, že se vývoj llama.cpp pro Qwen4 zastaví.
+- **Důsledky (kdyby se stavěl):** engine slouží jedinému modelu, převzatá jádra jsou CUDA C++ a každá změna musí projít testem shody výstupu.

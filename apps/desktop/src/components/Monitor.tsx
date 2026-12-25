@@ -307,6 +307,7 @@ const LEASE: Record<string, string> = {
   music: tr("generování hudby"),
   sfx: tr("generování zvuku"),
   stt_gpu: tr("přepis řeči"),
+  embed: tr("zpracování dokumentů"),
   train_local: tr("trénink"),
 };
 

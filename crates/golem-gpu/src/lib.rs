@@ -24,6 +24,8 @@ pub enum LeaseKind {
     Music,
     Sfx,
     SttGpu,
+    /// Vektory velkého importu dokumentů, když embedding jinak běží na procesoru.
+    Embed,
     TrainLocal,
 }
 
@@ -31,11 +33,12 @@ impl LeaseKind {
     /// Odhad VRAM v MiB, když ho žadatel neřekne (kalibrovat měřením).
     pub fn vram_mib(self) -> u32 {
         match self {
-            Self::LlmMain => 6000, // naměřeno 5 986–6 131 (Q2, 131k kontext)
+            Self::LlmMain => 6000, // bez cache expertů; s ní spotřebu počítá démon
             Self::Diffusion => 6000,
             Self::Music => 7000,
             Self::Sfx => 5000,
             Self::SttGpu => 1000,
+            Self::Embed => 1100,
             Self::TrainLocal => 7500,
         }
     }
@@ -52,6 +55,7 @@ impl LeaseKind {
             Self::Music => "generování hudby",
             Self::Sfx => "generování zvuku",
             Self::SttGpu => "přepis řeči",
+            Self::Embed => "zpracování dokumentů",
             Self::TrainLocal => "trénink",
         }
     }

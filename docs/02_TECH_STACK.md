@@ -69,8 +69,8 @@ aktuální); kde je verze kritická, je to uvedeno.
 
 | Úloha | Engine | Model (výchozí → upgrade) |
 |---|---|---|
-| Chat, agent, vision | llama.cpp `llama-server` b13141+ (CUDA 12.4) **nebo Strata 0.2.31+** (`strata-q4-lite` / `strata`, MIT) – rozhodne A/B benchmark F0 ([17](17_STRATA_A_UNSLOTH.md)) | **Qwen4-35B-A3B UD-Q2_K_XL** + `mmproj-F16` (llama.cpp); Strata Compact / GSQ-RCO-IQ2_S + naše PLE tabulka (Strata) |
-| Embeddings | llama-server `--embedding --pooling last` (GPU, ctx 2048) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
+| Chat, agent, vision | llama.cpp `llama-server` b13710 (CUDA 12.4) **nebo Strata 0.2.31+** (`strata-q4-lite` / `strata`, MIT) – rozhodne A/B benchmark F0 ([17](17_STRATA_A_UNSLOTH.md)) | **Qwen4-35B-A3B UD-Q2_K_XL** + `mmproj-F16` (llama.cpp); Strata Compact / GSQ-RCO-IQ2_S + naše PLE tabulka (Strata) |
+| Embeddings | llama-server `--embedding --pooling last` (ctx 2048; na 8GB kartě procesor, na větší GPU) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
 | Reranking | llama-server `--rerank` | bge-reranker-v2-m3 Q4_K_M |
 | Obrázky | stable-diffusion.cpp `sd-cli` | FLUX.2 klein 4B, Z-Image Turbo (GGUF) |
 | STT | sherpa-onnx | Parakeet TDT 0.6B v3 (25 evropských jazyků) |

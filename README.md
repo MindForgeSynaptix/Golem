@@ -174,9 +174,9 @@ hardwaru se budou lišit.
 
 | Úloha | Výsledek | Podrobnosti |
 |---|---|---|
-| Generování textu, Qwen4-35B-A3B | 25–26 tokenů/s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
-| Totéž se zapnutou cache expertů | 40–44 tokenů/s | [srovnání enginů](eval/reports/F8-enginy.md) |
-| Čtení dlouhého zadání, 25 000 tokenů | 894 tokenů/s, s cache a větší dávkou až 1 190 | [srovnání backendů](eval/reports/F0-backend-ab.md), [srovnání modelů](eval/reports/F8-modely.md) |
+| Generování textu, Qwen4 35B Q2 v plné sestavě | 44 tokenů/s česky, 43 v kódu (Golem 1.2: 27 a 22) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| Totéž s Qwen4 35B Q4 | 23 a 22 tokenů/s (dřív 12,5) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| Čtení dlouhého zadání, 7 700 tokenů | 8,2 s do prvního slova | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
 | První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
 | Obrázek 1024 × 1024, FLUX.2 klein | 10–12 s | [obrázky](eval/reports/F4-obrazky.md) |
 | Píseň dlouhá 60 s, s textem | 24 s | [zvuk](eval/reports/F4-zvuk.md) |
@@ -196,19 +196,26 @@ Které modely na tomto notebooku obstály (stejný program, 31 hlavních a 9 bez
 |---|---|---|---|---|
 | Qwen4 35B Q2 (výchozí) | 25/31 | 9/9 | 45 tokenů/s | 48 min |
 | Qwen4 35B ISTA IQ3_XXS | 25/31 | 9/9 | 47 tokenů/s | 47 min |
+| totéž na llama.cpp z Golema 1.3 | 26/31 | 9/9 | 60 tokenů/s | 33 min |
 | Nemotron Cascade 3 30B Q4 | 17/31 | 7/9 | 33 tokenů/s | 253 min |
 | Ternary Bonsai 27B | neúplné, 4 z 5 | neměřeno | 12 tokenů/s | neměřeno |
 
-Úlohy běžely bez stropu na přemýšlení, který Golem běžně má. Nemotron tím ztratil nejvíc, jeho výsledek je orientační.
+Rychlost je z krátkého kontextu, v plné sestavě je nižší. Úlohy běžely bez stropu na přemýšlení, který Golem běžně má.
+Nemotron tím ztratil nejvíc, jeho výsledek je orientační.
 Úplné statistiky: [srovnání modelů](eval/reports/F8-modely.md).
 
 Rychlost nejvíc ovlivňuje volná operační paměť. Na stejném notebooku s 16 GB RAM, z nichž zbýval volný asi 1 GB,
 kleslo generování na 7–11 tokenů/s ([základní měření](eval/reports/F0-baseline.md)).
 
-**Cache expertů** drží nejpoužívanější části modelu Qwen4 Q2 na grafické kartě. V plné sestavě Golema (kontext
-131 000 tokenů, paměť a čtení obrázků zapnuté) zvedla generování ze 17 na 30 tokenů/s. Golem při každém startu
-sám zvolí její velikost podle volné paměti karty a RAM, a když by nepomohla, nechá ji vypnutou. Ručně se mění
-v Nastavení, Pokročilé: `moe_cache_mib` (-1 automaticky, 0 vypnuto).
+Plná sestava znamená kontext 131 000 tokenů se zapnutou pamětí a čtením obrázků. Za rychlostí jsou tři věci, které Golem
+nastaví sám při každém startu podle volné paměti karty a RAM:
+
+- **cache expertů** drží nejpoužívanější části modelu na grafické kartě,
+- **předvídání (MTP)** navrhne pár slov dopředu a model je naráz ověří, odpovědi se tím nemění,
+- **načtení celého modelu do RAM**, když se tam vejde; start pak trvá asi 20 s.
+
+Když by na daném počítači nepomohly, zůstanou vypnuté. Ručně se mění v Nastavení, Pokročilé: `moe_cache_mib`, `mtp`,
+`load_mode`. Ověřené jsou u Qwen4 Q2 a Q4 na kartě s 8 GB.
 
 ## Stav projektu
 
@@ -265,7 +272,7 @@ Složky `model/` (modely) a `data/` (databáze, relace, záznamy) vzniknou až n
 | Začínáme | [Instalace](docs/15_INSTALACE.md) · [Roadmapa](docs/14_ROADMAPA.md) · [Přehled funkcí](docs/05_FUNKCE_MATICE.md) |
 | Návrh | [Vize a principy](docs/00_VIZE_A_PRINCIPY.md) · [Architektura](docs/01_ARCHITEKTURA.md) · [Technologie](docs/02_TECH_STACK.md) · [Rozhodnutí](docs/ADR.md) |
 | Agent | [Běh agenta](docs/04_AGENT_RUNTIME.md) · [Bezpečnost](docs/11_BEZPECNOST.md) · [Rozhraní](docs/12_UI_UX.md) · [Data a API](docs/13_DATA_A_API.md) |
-| Modely | [Model a inference](docs/03_MODEL_A_INFERENCE.md) · [Multimodalita](docs/10_MULTIMODALITA.md) · [Trenažér](docs/09_TRENAZER.md) · [Strata a Unsloth](docs/17_STRATA_A_UNSLOTH.md) |
+| Modely | [Model a inference](docs/03_MODEL_A_INFERENCE.md) · [Multimodalita](docs/10_MULTIMODALITA.md) · [Trenažér](docs/09_TRENAZER.md) · [Strata a Unsloth](docs/17_STRATA_A_UNSLOTH.md) · [Vlastní engine (návrh)](docs/18_ENGINE_GOLEM.md) |
 | Učení | [Paměť](docs/06_NCM_PAMET.md) · [Dovednosti](docs/08_SKILLY_CTX2SKILL.md) · [Sebezlepšování](docs/07_RSI.md) · [Měření](docs/16_EVAL_A_BENCHMARKY.md) |
 | Podklady | [Zdroje](docs/ZDROJE.md) · [Zprávy z měření](eval/reports) |
 

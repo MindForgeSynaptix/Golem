@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use anyhow::Context;
 use async_trait::async_trait;
 use golem_llm::{Embedder, HttpEmbedder, HttpReranker, Reranker};
 use golem_memory::kb::{DocFormat, title_of};
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
 
+use crate::gpulease::GpuClient;
 use crate::scan::{Scans, fill_saved, pages_without_text};
 use crate::memory::{aux_server, embed_settings, project_scope};
 use crate::setup::GolemEnv;
@@ -108,7 +110,11 @@ impl KbSettings {
     }
 
     fn embedder(&self) -> Option<Arc<dyn Embedder>> {
-        let (url, model, instruction, dims) = self.embed.clone()?;
+        self.embedder_at(&self.embed.as_ref()?.0)
+    }
+
+    fn embedder_at(&self, url: &str) -> Option<Arc<dyn Embedder>> {
+        let (_, model, instruction, dims) = self.embed.clone()?;
         HttpEmbedder::new(url, model)
             .ok()
             .map(|e| Arc::new(e.with_query_instruction(instruction).with_dims(dims)) as _)
@@ -306,7 +312,54 @@ pub(crate) fn read_document(
     })
 }
 
-/// Přidá soubor nebo složku (rekurzivně, respektuje .gitignore, bez skrytých souborů).
+/// Kolik úseků se zkusí běžným embeddingem, než se odhadne, jak dlouho by trval zbytek.
+const PROBE: usize = 8;
+/// Půjčit si kartu se vyplatí, když by zbytek trval déle: odložit a vrátit hlavní model stojí asi půl minuty.
+const BORROW_AFTER: Duration = Duration::from_secs(90);
+/// Rychlejší embedding už na kartě běží.
+const SLOW_CHUNK: Duration = Duration::from_millis(300);
+
+/// Dopočítá vektory úseků, které je nemají. Když embedding běží na procesoru a je jich hodně, půjčí si na to
+/// grafickou kartu (hlavní model se na chvíli odloží); bez ní to dodělá pomaleji.
+pub async fn fill_vectors(env: &GolemEnv, settings: &KbSettings, kb: &KnowledgeBase, max: usize) -> anyhow::Result<usize> {
+    let e = |e: golem_memory::anyhow_like::Error| anyhow::anyhow!("{e}");
+    let started = std::time::Instant::now();
+    let mut done = kb.reembed_missing(PROBE.min(max)).await.map_err(e)?;
+    if done < PROBE || done >= max {
+        return Ok(done);
+    }
+    let one = started.elapsed() / PROBE as u32;
+    let left = (kb.missing_vectors().await.map_err(e)?.max(0) as usize).min(max - done);
+    if one > SLOW_CHUNK && one * left as u32 > BORROW_AFTER {
+        match on_card(env, settings, kb, left).await {
+            Ok(n) => done += n,
+            Err(why) => tracing::warn!("kb: vektory se počítají na procesoru: {why:#}"),
+        }
+    }
+    Ok(done + kb.reembed_missing(max.saturating_sub(done)).await.map_err(e)?)
+}
+
+async fn on_card(env: &GolemEnv, settings: &KbSettings, kb: &KnowledgeBase, max: usize) -> anyhow::Result<usize> {
+    let model = env.get(&["llm", "embed", "model"]).and_then(|v| v.as_str()).map(|m| env.root.join(m));
+    let model = model.filter(|m| m.exists()).context("chybí soubor modelu")?;
+    let kind = golem_gpu::LeaseKind::Embed;
+    let lease = GpuClient::from_env(env)?.acquire_or_free(kind, kind.vram_mib(), "dokumenty").await?;
+    let log = env.data_dir().join("logs/kb-embed.log");
+    let args = ["--embedding", "--pooling", "last", "-ngl", "99", "-c", "2048", "-ub", "512", "-b", "512", "-np", "1", "-t", "4"];
+    let done = async {
+        let server = crate::train::serve(env, &model, &args, &log).await?;
+        let embedder = settings.embedder_at(&server.url);
+        kb.reembed_with(embedder.as_ref(), max).await.map_err(|e| anyhow::anyhow!("{e}"))
+    }
+    .await;
+    if let Err(e) = lease.release().await {
+        tracing::warn!("GPU se nepodařilo vrátit: {e}");
+    }
+    done
+}
+
+/// Přidá soubor nebo složku (rekurzivně, respektuje .gitignore, bez skrytých souborů). Vektory dopočítá
+/// až [`fill_vectors`].
 pub async fn import_path(
     kb: &KnowledgeBase,
     settings: &KbSettings,
@@ -360,7 +413,7 @@ pub async fn import_path(
                 }
                 rep.record(
                     &source,
-                    kb.add(doc).await.map_err(|e| anyhow::anyhow!("{e}")),
+                    kb.add_text(doc).await.map_err(|e| anyhow::anyhow!("{e}")),
                 );
             }
             Err(why) => rep.skipped.push((source, why)),
@@ -369,7 +422,8 @@ pub async fn import_path(
     Ok(rep)
 }
 
-/// Stáhne stránku (pojistky nástroje `web`) a přidá ji; obsah z webu je nedůvěryhodný.
+/// Stáhne stránku (pojistky nástroje `web`) a přidá ji; obsah z webu je nedůvěryhodný. Vektory dopočítá
+/// až [`fill_vectors`].
 pub async fn import_url(
     kb: &KnowledgeBase,
     web: &golem_tools::web::WebConfig,
@@ -384,7 +438,7 @@ pub async fn import_url(
         .title
         .clone()
         .unwrap_or_else(|| title_of(&page.markdown, &format, &page.url));
-    kb.add(NewDocument {
+    kb.add_text(NewDocument {
         source: url.trim().to_string(),
         source_kind: "url".into(),
         scope: scope.to_string(),

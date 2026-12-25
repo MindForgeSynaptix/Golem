@@ -7,7 +7,7 @@ repozitářům; čísla výkonu na vlastním HW vždy přeměřit.
 - Unsloth – Qwen4-35B-A3B (architektura, sampling, MTP, engram): https://unsloth.ai/docs/models/Qwen4-35B-A3B
 - Unsloth – trénink Qwen4 (LoRA, VRAM, export GGUF): https://unsloth.ai/docs/models/qwen4/train
 - vLLM recept Qwen4 (sampling): https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B
-- llama.cpp: https://github.com/ggml-org/llama.cpp (lokálně b13141, `llama-server --help`)
+- llama.cpp: https://github.com/ggml-org/llama.cpp (lokálně b13710, `llama-server --help`)
 - llama-server router mode: https://dev.to/rosgluk/llama-server-router-mode-dynamic-model-switching-without-restarts-1h0j
 - stable-diffusion.cpp: https://github.com/leejet/stable-diffusion.cpp
 - Interní podklady: `ProjectHermes/LocalAI/NOVY_MODEL_NAVOD.md`, `local_ai_hermes.py`, `logs/llama_*.log`, `benchmark_astra/SOUHRN.md`

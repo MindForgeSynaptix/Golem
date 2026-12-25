@@ -922,39 +922,25 @@ async fn train_and_export(
 // ---------------------------------------------------------------- měření
 
 /// llama-server s malým modelem na volném portu; ukončí se zahozením.
-struct Small {
+pub(crate) struct Small {
     _child: tokio::process::Child,
-    url: String,
+    pub url: String,
 }
 
-async fn serve(env: &GolemEnv, model: &Path, log_file: &Path) -> anyhow::Result<Small> {
+/// Na procesoru: měření nepotřebuje GPU a specialista má běžet vedle hlavního modelu.
+const ON_CPU: &[&str] = &["-ngl", "0", "--device", "none", "-c", "2048", "-np", "1", "-t", "6", "--jinja"];
+
+pub(crate) async fn serve(env: &GolemEnv, model: &Path, args: &[&str], log_file: &Path) -> anyhow::Result<Small> {
     let port = std::net::TcpListener::bind("127.0.0.1:0")?
         .local_addr()?
         .port();
     let bin = llamacpp(env);
     let out = std::fs::File::create(log_file)?;
     let mut cmd = tokio::process::Command::new(bin.join("llama-server.exe"));
-    // na procesoru: měření nepotřebuje GPU a specialista má běžet vedle hlavního modelu
     cmd.arg("--model")
         .arg(model)
-        .args([
-            "--host",
-            "127.0.0.1",
-            "--port",
-            &port.to_string(),
-            "-ngl",
-            "0",
-            "--device",
-            "none",
-            "-c",
-            "2048",
-            "-np",
-            "1",
-            "-t",
-            "6",
-            "--jinja",
-            "--no-webui",
-        ])
+        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--no-webui"])
+        .args(args)
         .current_dir(&bin)
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)
@@ -1085,7 +1071,7 @@ pub async fn measure(
     let base = base_gguf(env, s, log).await?;
     let mut scores = vec![];
     for (name, model) in [("původní", base), ("dotrénovaný", d.join("model.gguf"))] {
-        let server = serve(env, &model, &d.join("server.log")).await?;
+        let server = serve(env, &model, ON_CPU, &d.join("server.log")).await?;
         let sc = score(&server.url, name, s, &rows).await?;
         log(format!(
             "{name}: {} z {} správně, {} ms na rozhodnutí",

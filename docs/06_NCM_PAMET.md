@@ -60,8 +60,9 @@ uzlů drží `golem-memory` v RAM a hledá přesně (10K × 1024 ≈ 40 MB, ~5 m
 skocích z indexovaných hran, bez celé kopie v RAM.
 
 Embedding model: **Qwen3-Embedding-0.6B** (Q8_0, 1024 dimenzí, multilingvní, Apache-2.0),
-llama-server `--embedding --pooling last` na portu 7702, na GPU s malým kontextem (~1 GB VRAM),
-spouští a hlídá ho démon – před hlavním modelem, aby s ním `--fit` počítal. Asymetrický: dotaz nese instrukci (`Instruct: …\nQuery: …`), dokument ne. Kalibrace
+llama-server `--embedding --pooling last` na portu 7702, spouští a hlídá ho démon před hlavním modelem.
+Kde poběží, volí `[llm.embed] device`: `auto` ho na kartě s méně než 11 GB volné paměti dá na procesor a jeho gigabajt
+nechá hlavnímu modelu ([F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)). Asymetrický: dotaz nese instrukci (`Instruct: …\nQuery: …`), dokument ne. Kalibrace
 podobností: parafráze 0,86–0,96, rozpor ~0,80, jiný fakt téhož tématu 0,52–0,65, dotaz →
 relevantní vzpomínka ~0,70, nesouvisející 0,22–0,29.
 
@@ -266,6 +267,7 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 | Důvěryhodnost | ✅ základ: `trust` = `local` / `web`; výsledek s obsahem z webu označí výstup nástroje jako nedůvěryhodný (taint → zpřísněná policy). Hodnocení spolehlivosti zdrojů zatím ne |
 | Scope | ✅ `global` (výchozí) nebo `project:<cesta>`; agent vidí globální + svého projektu |
 | Nástroj `kb` | ✅ `op`: search, read (úsek se sousedy), list; jen čtení. Agent ho dostane, když policy povolí `kb search` bez ptaní – pravidlo `kb-read` (schváleno uživatelem 17. 12. 2026) |
+| Vektory importu | ✅ text se uloží hned a jde najít podle slov, vektory se dopočítají najednou (`fill_vectors`). Když embedding běží na procesoru a zbytek by trval přes 90 s, půjčí si na to grafickou kartu a hlavní model se na chvíli odloží |
 | Spánek | ✅ konsolidace doplní chybějící vektory KB (výpadek embeddingu) |
 | Reranker | ✅ bge-reranker-v2-m3 na GPU (`[llm.rerank]`, 7703): přeřadí 20 nejlepších kandidátů; 1. místo 30 → 49 %, MRR 0,46 → 0,62, hledání ~0,4 s; při výpadku nebo bez modelu platí RRF ([F3-blok10](../eval/reports/F3-blok10.md)) |
 | Měření | ✅ `golem kb bench [--model]` (`eval/kb/questions.toml`, neviděná sada `questions-test.toml`) |
@@ -300,6 +302,9 @@ hodnocení důvěryhodnosti zdrojů, **knowledge gap detection** (fronta výzkum
 počítá na GPU a po pár sekundách klidu čeká na její probuzení (embedding dotazu až 530 ms).
 Embedding proto běží celý na GPU s malým kontextem: ~20 ms při generování hlavního modelu,
 ~95 ms po klidu; rychlost hlavního modelu se nezměnila ([F3-blok6](../eval/reports/F3-blok6.md)).
+Od verze 1.3 je na 8GB kartě znovu na procesoru, tentokrát opravdu (`--device none`), s 8 vlákny na výkonných
+jádrech: dotaz 168–204 ms, tedy v limitu. Uvolněný gigabajt dá hlavnímu modelu cache expertů a předvídání
+([F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)).
 
 Testovací scénáře: víceúrovňové relace s opakující se chybou, změna preference v čase
 (časová platnost), přepnutí modelu mezi relacemi, rozporné informace, 10K+ uzlů (škálování).

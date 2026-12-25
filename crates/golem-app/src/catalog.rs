@@ -43,13 +43,18 @@ impl FileEntry {
         root.join(&self.path).join(format!(".{}.sha256", self.name()))
     }
 
+    /// Rozbalil do cílové složky něco sám Golem?
+    fn stamped(&self, root: &Path) -> bool {
+        fs::read_dir(root.join(&self.path)).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".sha256")))
+    }
+
     /// Je na místě? (Velikost, u archivu otisk rozbaleného; celý otisk se ověřuje při stažení.)
     pub fn present(&self, root: &Path) -> bool {
         let target = root.join(&self.path);
         if self.unzip {
-            // starší instalace llama.cpp bez razítka: stačí program
+            // vlastní llama.cpp bez razítka necháme být; s razítkem jiné verze se stáhne ta z katalogu
             return fs::read_to_string(self.stamp(root)).is_ok_and(|s| s.trim() == self.sha256)
-                || target.join("llama-server.exe").is_file();
+                || (target.join("llama-server.exe").is_file() && !self.stamped(root));
         }
         fs::metadata(target).is_ok_and(|m| m.is_file() && (self.size == 0 || m.len() == self.size))
     }
@@ -243,6 +248,35 @@ fn unpack(archive: &Path, name: &str, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Přípona souboru, který při výměně ještě používal běžící program.
+const REPLACED: &str = "golem-old";
+
+/// Přesune rozbalené soubory na místo. Běžící program Windows přepsat nedovolí, přejmenovat ale ano:
+/// doběhne se starým souborem a nový se použije při dalším spuštění.
+fn swap_in(from: &Path, to: &Path) -> anyhow::Result<()> {
+    fs::create_dir_all(to)?;
+    for e in fs::read_dir(to)?.flatten() {
+        if e.path().extension().is_some_and(|x| x == REPLACED) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+    for e in fs::read_dir(from)? {
+        let e = e?;
+        let out = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            swap_in(&e.path(), &out)?;
+            continue;
+        }
+        if out.exists() && fs::remove_file(&out).is_err() {
+            let mut old = out.clone().into_os_string();
+            old.push(format!(".{REPLACED}"));
+            fs::rename(&out, &old).with_context(|| format!("{} nejde vyměnit", out.display()))?;
+        }
+        fs::rename(e.path(), &out).with_context(|| out.display().to_string())?;
+    }
+    Ok(())
+}
+
 /// Knihovny Visual C++, které instalátor dává vedle programů Golema.
 const RUNTIME: [&str; 5] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcomp140.dll"];
 
@@ -421,7 +455,15 @@ impl Job<'_> {
         if f.unzip {
             self.step("unpack");
             let (archive, name, dir) = (part.clone(), f.name().to_string(), target.clone());
-            tokio::task::spawn_blocking(move || unpack(&archive, &name, &dir)).await??;
+            // nejdřív stranou: poškozený archiv nebo plný disk nesmí rozbít verzi, která funguje
+            tokio::task::spawn_blocking(move || {
+                let fresh = dir.join(".new");
+                let _ = fs::remove_dir_all(&fresh);
+                let done = unpack(&archive, &name, &fresh).and_then(|()| swap_in(&fresh, &dir));
+                let _ = fs::remove_dir_all(&fresh);
+                done
+            })
+            .await??;
             add_runtime(self.root, &target)?;
             fs::remove_file(&part)?;
             fs::write(f.stamp(self.root), &f.sha256)?;
@@ -616,6 +658,51 @@ mod tests {
         remove(&root, "z").unwrap();
         remove(&root, "a").unwrap();
         assert!(install(&root, &ids(&["z"]), &stop, &|_| {}).await.is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn new_version_replaces_the_old_one() {
+        let zipped = |text: &str| {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(vec![]));
+            w.start_file("llama-server.exe", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(text.as_bytes()).unwrap();
+            w.finish().unwrap().into_inner()
+        };
+        let root = std::env::temp_dir().join(format!("golem-archive-{}", golem_types::JobId::new()));
+        fs::create_dir_all(root.join("config")).unwrap();
+        let publish = async |build: &str| {
+            let body = zipped(build);
+            let (url, _) = serve(body.clone()).await;
+            let manifest = format!(
+                "[llama]\nname='L'\n[[llama.file]]\nurl='{url}/llama-{build}.zip'\nsize={}\nsha256='{}'\npath='model/bin'\nunzip=true\n",
+                body.len(),
+                sha(&body)
+            );
+            fs::write(root.join("config/downloads.toml"), manifest).unwrap();
+        };
+        let has = || load(&root).unwrap()[0].1.installed(&root);
+        let exe = root.join("model/bin/llama-server.exe");
+        let (go, ids) = (AtomicBool::new(false), ["llama".to_string()]);
+
+        // vlastní program bez razítka zůstává
+        fs::create_dir_all(root.join("model/bin")).unwrap();
+        fs::write(&exe, "vlastni").unwrap();
+        publish("b1").await;
+        assert!(has());
+        fs::remove_file(&exe).unwrap();
+        install(&root, &ids, &go, &|_| {}).await.unwrap();
+        assert!(has());
+
+        // katalog chce novější, a starý program přitom běží
+        publish("b2").await;
+        assert!(!has(), "stará verze s razítkem nestačí");
+        let running = File::open(&exe).unwrap();
+        install(&root, &ids, &go, &|_| {}).await.unwrap();
+        drop(running);
+        assert!(has());
+        assert_eq!(fs::read_to_string(&exe).unwrap(), "b2");
+        assert!(!root.join("model/bin/.new").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

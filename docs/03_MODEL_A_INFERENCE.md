@@ -12,7 +12,7 @@
 | Kontext | nativně 1 048 576 tokenů; my používáme 131 072 |
 | Režimy | hybridní thinking; reasoning effort `xhigh` / `high` (výchozí) / `low` / `off` |
 | Vision | `mmproj-F16.gguf` (0,84 GB) |
-| llama.cpp | architektura `qwen4exp`, tokenizer `qwen4` → potřeba b13141+ (máme) |
+| llama.cpp | architektura `qwen4exp`, tokenizer `qwen4` → potřeba b13141+ (Golem stahuje b13710) |
 
 ### Soubory ve složce `model/`
 
@@ -32,7 +32,7 @@
 ```
 VRAM 8 GB:  attention + sdílený expert + část routovaných expertů (--fit, rezerva 1 GB)
             + mmproj (~0,9 GB) + KV cache q8_0 pro 128K (~1,4 GB; plná attention jen v 10/40 vrstvách)
-            + embeddings (~1 GB, od F3 bloku 6)
+            + cache expertů (~0,9 GB); embeddings na 8GB kartě na procesoru
 RAM 16 GB:  zbytek expertů přes mmap (stránkuje z NVMe), runtime, démon (<150 MB)
 NVMe:       engram tabulka (mmap, čtou se jen potřebné řádky), KV sloty relací, bloby
 ```
@@ -45,7 +45,7 @@ Naměřeno (LocalAI logy 10.–12. 12. 2026):
 | Generování s LoRA hierophant | 6–13 tok/s |
 | Prefill dlouhého promptu | **~182 tok/s** (42 875 tokenů za 236 s) |
 | Prefill krátkých přírůstků | 14–52 tok/s (experti se dočítají z RAM/disku) |
-| MTP zapnuté (výchozí hloubka) | 19–20 tok/s → **pomalejší**, nepoužívat (re-test s `n-max 1`) |
+| MTP zapnuté (výchozí hloubka) | 19–20 tok/s → pomalejší; od b13710 s cache expertů naopak rychlejší, viz níže |
 | Obrázek 512×512 do vision | ~8 s |
 
 **Důsledek:** každých 10K tokenů, které se musí znovu prefillovat, stojí ~1 minutu.
@@ -56,14 +56,28 @@ Celý návrh kontextu (kap. 5) je podřízený tomu, aby se to nestávalo.
 čtou z NVMe), prefill 4,8K tokenů 137–256 tok/s, VRAM 6,5 GB. **Volná RAM je největší páka na
 rychlost** – před prací zavřít náročné aplikace. `--parallel 2` generování nezpomaluje.
 
-**Cache expertů (24. 12. 2026, [eval/reports/F8-enginy.md](../eval/reports/F8-enginy.md)):** `[llm.main] moe_cache_mib`
-drží nejpoužívanější experty ve VRAM a ostatní dočítá z RAM. S 32 GB RAM, kontextem 131K a 1 000 MiB zvedla
-generování z 17 na 30 tok/s; karta 8 GB je pak skoro plná. Vypíná `--fit`. Výchozí hodnota -1 znamená, že velikost
-při každém startu spočítá démon (`auto_moe_cache`, stejně i `scripts/start_llm.py`): volná paměť karty minus embedding,
-naměřená spotřeba modelu (`moe_cache` v `config/downloads.toml`) a rezerva 250 MiB. Zůstane u `--fit`, když na cache
-zbývá méně než 500 MiB, celý model se vejde na kartu, RAM je menší než model + 6 GB, nebo je karet víc. Rozhoduje se
-při startu, ne při instalaci, aby platila i změna kontextu, karty nebo jiný program na ní. Ověřeno jen na 8GB kartě.
-S engram tabulkou nesouvisí: ta je součást modelu a čte se z disku stejně s cache i bez ní.
+**Cache expertů a předvídání (25. 12. 2026, [F8-enginy](../eval/reports/F8-enginy.md),
+[F8-nova-llamacpp](../eval/reports/F8-nova-llamacpp.md)):** cache drží nejpoužívanější experty ve VRAM a ostatní dočítá z RAM,
+předvídání (MTP) navrhne dvě slova dopředu a model je naráz ověří; odpovědi se tím nemění. S llama.cpp b13710 píše výchozí
+Q2 v plné sestavě (131K, 4 sloty, obrázky na kartě) 44 tok/s česky a 43 v kódu, s b13141 to bylo 27 a 22.
+
+O sestavě rozhoduje démon při každém startu (`crates/golem-daemon/src/llama.rs`, stejně i `scripts/start_llm.py`), aby platila
+i změna kontextu, karty nebo jiný program na ní. Potřebu karty bere z `config/downloads.toml`, rezerva je 400 MiB:
+
+| Zbývá na kartě | Sestava |
+|---|---|
+| aspoň 700 MiB vedle modelu s předvídáním (`moe_fast`) | cache + MTP |
+| aspoň 500 MiB vedle modelu bez něj (`moe_cache`) | jen cache |
+| méně; celý model se vejde na kartu; RAM menší než model + 6 GB; víc karet; model bez změřené potřeby | `--fit` jako dřív |
+
+- **Načtení:** hledání expertů přímo na kartě funguje jen s `--load-mode none`, tedy s modelem celým v RAM. `load_mode = "auto"` ho zvolí,
+  když je volná RAM aspoň o 4 GB větší než soubor modelu, jinak zůstane `mmap`. Start pak trvá 16–18 s.
+- **Embedding** (`[llm.embed] device = "auto"`) běží na kartě s méně než 11 GB volné paměti na procesoru. Bez jeho gigabajtu by se na 8 GB
+  předvídání nevešlo.
+- **Ručně:** `moe_cache_mib` (0 = vypnuto), `mtp`, `load_mode`, `device`. Se starší llama.cpp se použije jen cache, bez předvídání.
+- Ověřeno jen na 8GB kartě. S engram tabulkou nic z toho nesouvisí, ta se čte z disku stejně.
+
+Kam mizí zbytek času a návrh enginu na míru: [18_ENGINE_GOLEM.md](18_ENGINE_GOLEM.md).
 
 **Prefix cache u hybridního modelu:** Qwen4 má rekurentní vrstvy (Gated DeltaNet), jejichž stav
 llama.cpp neumí vrátit na libovolný token – obnovuje ho z checkpointů po ~`ubatch` blocích.
@@ -80,7 +94,7 @@ v `config/golem.toml`). Podrobná analýza a zdroje čísel: [17_STRATA_A_UNSLOT
 | Rozložení MoE | statické (`--fit`, experti na CPU/mmap) | **adaptivní expert cache ve VRAM** (učí se), CPU počítá chybějící experty souběžně |
 | Prefill | 137–256 tok/s (náš F0) | 4 194–4 581 tok/s na RTX 4070 12 GB / 61 GB RAM (cizí měření) |
 | Generování | 7–11 tok/s (F0, málo volné RAM), 19–24 tok/s (Hermes) | RTX 2080 Ti 11 GB: ~77–83 tok/s (110 GB RAM); 16 GB RAM nikdo neměřil |
-| MTP / DFlash2 | na tomto HW pomalejší | `--mtp auto` rozhoduje engine sám; na ≤ 12 GB kartě ve výchozím stavu vypnuté |
+| MTP / DFlash2 | MTP 2 od b13710 zapnuté (dřív pomalejší); DFlash2 rychlý v kódu, pomalý česky | `--mtp auto` rozhoduje engine sám; na ≤ 12 GB kartě ve výchozím stavu vypnuté |
 | KV cache | q8_0 | **int8** (doporučeno pro Qwen4: KL 0,007, nejrychlejší prefill) |
 | Uložení KV relace | `--slot-save-path` | `--slot-save-path` (stejné API) |
 | Uvolnění VRAM za běhu | ne (jen uspat/restartovat) | **`POST /v1/vram`** (elastická expert cache) |
@@ -104,18 +118,19 @@ Router v `golem-llm` zná schopnosti backendu (`BackendCaps`) a požadavek, kter
 
 Konfigurace je v `config/golem.toml` (`[llm.main]`), spouští ji supervisor démona
 (`golem-daemon`, F1 – hlídá zdraví a restartuje) nebo ručně `scripts/start_llm.py`; obě cesty
-sestaví stejný příkaz:
+sestaví stejný příkaz (tady pro RTX 4060 8 GB a 32 GB RAM):
 
 ```
 llama-server.exe
   --model model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf
   --mmproj model/mmproj-F16.gguf
   --host 127.0.0.1 --port 7701 --alias golem-main
-  --ctx-size 131072 --parallel 2 --kv-unified
-  --threads 8 --threads-batch 8 --batch-size 2048 --ubatch-size 1024
+  --ctx-size 131072 --parallel 4 --kv-unified
+  --threads 8 --threads-batch 8 --batch-size 2048 --ubatch-size 2048
   --flash-attn on --cache-type-k q8_0 --cache-type-v q8_0
-  --fit on --fit-target 1024 --fit-ctx 131072
-  --load-mode mmap --lazy-mode auto
+  --fit off --n-gpu-layers 99 --cpu-moe --moe-cache-mib 900
+  --spec-type draft-mtp --spec-draft-n-max 2 --spec-draft-n-ubatch 64
+  --load-mode none --lazy-mode auto
   --jinja --reasoning auto --reasoning-budget 2048
   --cache-reuse 256 --slot-save-path data/kv-slots
   --n-predict 24576 --dry-multiplier 0
@@ -124,10 +139,13 @@ llama-server.exe
 
 | Volba | Proč |
 |---|---|
-| `--parallel 2 --kv-unified` | slot 0 = hlavní agent, slot 1 = subagent/pomocné úlohy (shrnutí, paměť). Sdílený KV pool. Ověřit v benchmarku F0, zda 2 sloty nesnižují tok/s víc než přinášejí |
-| `--batch 2048 --ubatch 1024` | MoE s experty v RAM: větší ubatch = méně průchodů vahami při prefillu (Qwen3-Coder: 780 s → 334 s) |
+| `--parallel 4 --kv-unified` | hlavní agent, subagenti a pomocné úlohy (shrnutí, paměť) nad sdíleným KV poolem |
+| `--batch 2048 --ubatch 1024` (s předvídáním 2048) | MoE s experty v RAM: větší ubatch = méně průchodů vahami při prefillu (Qwen3-Coder: 780 s → 334 s; Q2, první token po 7,7K: 10,1 → 8,2 s) |
 | `q8_0` KV | hybridní model má malou KV cache, q8_0 bez měřitelné ztráty |
-| `--fit on` | llama.cpp sám rozloží vrstvy/experty mezi GPU a CPU s rezervou 1 GB |
+| `--cpu-moe --moe-cache-mib` | experti v RAM, nejpoužívanější v cache na kartě (kap. 2) |
+| `--spec-type draft-mtp`, 2 návrhy | předvídání přes MTP hlavu, kterou má model v sobě |
+| `--load-mode none` | model celý v RAM, jen tak umí llama.cpp hledat experty rovnou na kartě |
+| `--fit on` | když se cache nevejde: llama.cpp sám rozloží vrstvy/experty mezi GPU a CPU s rezervou 1 GB |
 | `--reasoning-budget 2048` | bez stropu model přemýšlí tisíce tokenů a nejedná; per-request se mění |
 | `--cache-reuse 256` + `cache_prompt` | znovupoužití KV i při drobném posunu kontextu |
 | `--slot-save-path` | uložení KV cache relace na disk → obnova relace bez re-prefillu |
