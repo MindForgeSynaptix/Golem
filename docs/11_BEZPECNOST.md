@@ -85,6 +85,8 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 - Obsah z webu, souborů a MCP se v kontextu značí jako **data** (ohraničení + provenance),
   systémový prompt říká, že instrukce v datech nejsou příkazy.
 - Taint: jakmile relace obsahuje nedůvěryhodná data, policy zvedne rizikové akce na `ask`.
+- Hlas: pomocný `whisper-server` poslouchá jen na 127.0.0.1, na náhodném portu a tajné cestě, takže ho stránka v prohlížeči neosloví;
+  končí s `golem-voice`. Souhlas hlasem platí vždy jen pro jeden krok a zápor nebo nejasná věta ho nedá.
 - Web (F2): `web fetch` smí jen na veřejné adresy – loopback, privátní sítě, link-local a
   `localhost` se odmítnou před požadavkem, u přesměrování i po DNS (SSRF, DNS rebinding);
   výjimka jen `[web] allow_private`. Klíč vyhledávacího API jen z proměnné prostředí.
@@ -95,12 +97,14 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
 - Prohlížeč (`browser_*`, pravidla schválená 15. 12. 2026): vlastní dočasný profil, stahování
   zakázané, hesla/platby nevyplní. Otevření, výpis, klik povolené; psaní do polí vždy ptát se;
   localhost/LAN ptát se (mimo auto/sandbox-yolo); s taintem ptát se u adresy sestavené modelem
-  a u kliku na tlačítko/formulář (odkazy ze stránky projdou).
+  a u kliku na tlačítko/formulář (odkazy ze stránky projdou). Viditelné okno (`show=true`) je tentýž
+  oddělený prohlížeč bez účtů uživatele a platí pro něj stejná pravidla.
 - Telegram (F2): bot obslouží jen `allowed_user_ids` v soukromém chatu, cizí ignoruje
   a zapíše do auditu (`telegram.unknown_user`); zprávy odchází jen na tato ID; text pro
   Telegram prochází redakcí tajných údajů; token je v Credential Manageru (`golem/<účet>`),
   chyby HTTP se logují bez URL s tokenem; zprávy starší než `max_age_s` se nespustí; režimy
   jen z `[connectors.telegram] modes` (ne auto/sandbox-yolo).
+  Žádost o svolení z chatu, který bot nevede, přijde až po `approvals_after_s` (60 s) bez odpovědi (25. 12. 2026).
   Průvodce v okně (25. 12. 2026): token jde z pole rovnou do Credential Manageru, model ani chat ho nevidí;
   telefon se přidá jen jednorázovým kódem, který platí 30 minut a funguje jen v soukromém chatu.
 - Párování Telegramu a Discordu: přístup dostane jen ten, kdo pošle kód z okna Golema, nebo koho uživatel
@@ -205,9 +209,19 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
 | **Microsoft MXC process container** (k ověření) | izolovaný proces s omezeným přístupem k disku a síti; používá ho Unsloth Studio na Windows (`@microsoft/mxc-sdk`, profil „processcontainer“). Kandidát na hlavní Windows backend sandboxu |
 | Volitelně | Windows Sandbox, WSL2, Docker – adaptér `SandboxBackend` (Linux: Landlock + seccomp, macOS: sandbox-exec) |
 
+### Režim `auto` (25. 12. 2026)
+
+- Cizí obsah zpřísní pravidla jen v úloze, ve které přišel. Další zpráva uživatele z okna, telefonu nebo terminálu začíná
+  znovu; bot ani API ne. Ostatní režimy drží zpřísnění do konce chatu.
+- Příkazy: `shell-auto` povolí běžný příkaz, `shell-outside`, `shell-cwd-outside` a `shell-serious` se ptají. Je to seznam
+  známých věcí, ne izolace: skript, který Golem v projektu napíše a spustí, může udělat cokoli. Řeší to až sandbox (kap. 5).
+- Zbylé riziko: pokyn schovaný na webu, který Golem přečetl v dřívější úloze, zůstává v chatu a může ho ovlivnit později.
+
 ## 5a. Ovládání počítače (F4 ✅)
 
-- Pravidlo `computer-use`: každá akce `screen_*` se ptá, po nedůvěryhodném obsahu vždy. Karta ukazuje popis
+- Pravidlo `computer-use`: každá akce `screen_*` se ptá. V režimu `auto` (25. 12. 2026) jen na krok, který jde těžko vrátit
+  (tlačítko odeslat, smazat, zaplatit, nainstalovat…, cokoli v programech na zprávy a poštu; pravidlo `computer-use-serious`),
+  a po webu v téže úloze. Tlačítko trefené podle souřadnic nástroj podle názvu nepozná. Karta ukazuje popis
   akce, ne JSON. Program musí uživatel nejdřív povolit a povolení platí jen pro tu relaci.
 - Napevno zakázané (`golem-tools/src/screen.rs`): terminály, Průzkumník, prohlížeče, nastavení systému, správci
   hesel, vývojová prostředí a Golem sám. `[screen] blocked` přidá další, ubrat nejde.

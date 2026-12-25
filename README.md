@@ -42,7 +42,7 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 | **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
 | **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
 | **Obraz, zvuk a video** | Generování a úpravy obrázků, čtení obrázků, hudba, zvukové efekty, skládání videa s titulky a komentářem. |
-| **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží jen na procesoru. |
+| **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží na procesoru; volitelný doplněk pro přesnější češtinu na grafické kartě. |
 | **Ovládání počítače** | Práce v oknech aplikací pro Windows. Každý krok schvaluje uživatel. |
 | **Učení dovedností** | Z dokumentace vytvoří dovednost a před schválením změří její přínos. |
 | **Sebezlepšování** | Navrhuje změny vlastních pokynů a nastavení. Do schválení se dostane jen změna s prokázaným přínosem. |
@@ -113,6 +113,7 @@ src-tauri\target\release\golem-desktop.exe
 python scripts\fetch_models.py image    # obrázky, asi 14 GB
 python scripts\fetch_models.py audio    # hudba a efekty, asi 9 GB
 python scripts\fetch_models.py voice    # hlas, asi 0,7 GB
+python scripts\fetch_models.py voice-cs # přesnější čeština hlasu, 0,6 GB, jen pro nekomerční použití
 python scripts\fetch_models.py docs     # čtení PDF, 4 MB
 python scripts\build_voice.py           # sestaví hlasový modul
 ```

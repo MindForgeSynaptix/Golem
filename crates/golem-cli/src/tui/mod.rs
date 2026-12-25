@@ -352,6 +352,7 @@ pub async fn run(opts: TuiOptions) -> anyhow::Result<()> {
                         let c = cfg.clone();
                         task = Some(tokio::spawn(async move {
                             let mut s = sess.lock_owned().await;
+                            s.user_asked();
                             rt.run(&mut s, &user, &c).await
                         }));
                     }

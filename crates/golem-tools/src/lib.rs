@@ -76,6 +76,8 @@ pub struct ToolContext {
     /// V kontextu relace je nedůvěryhodný obsah (nastaví runner před každým voláním; subagent
     /// ho dědí, aby se přes něj nedalo obejít zpřísnění policy).
     pub tainted: bool,
+    /// Cizí obsah z právě prováděné úlohy (nastaví runner; subagent ho dědí).
+    pub fresh: Fresh,
     /// Snímky souborů před změnou (checkpointy pro rewind); `None` = nesledovat.
     pub checkpoints: Option<Arc<checkpoint::FileCheckpoints>>,
     /// Úložiště blobů pro obrázky, které má model vidět; `None` = model nevidí.
@@ -86,7 +88,27 @@ pub struct ToolContext {
     pub history: Option<String>,
 }
 
+/// Odkud v téhle úloze přišel nedůvěryhodný obsah.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fresh {
+    /// Web, prohlížeč, MCP, subagent…
+    pub web: bool,
+    /// Obsah okna programu (`screen_*`).
+    pub screen: bool,
+}
+
 impl ToolContext {
+    /// Má policy volání posoudit jako po cizím obsahu? V režimu auto rozhoduje jen právě prováděná úloha
+    /// a pohled do okna, které Golem ovládá, nezpřísní další krok v něm; jinde celý chat.
+    pub fn tainted_for(&self, tool: &str, mode: golem_types::PermissionMode) -> bool {
+        match mode {
+            golem_types::PermissionMode::Auto => {
+                self.fresh.web || (self.fresh.screen && !tool.starts_with("screen_"))
+            }
+            _ => self.tainted,
+        }
+    }
+
     pub fn new(project_root: impl Into<PathBuf>) -> Self {
         let root = normalize_path(&project_root.into());
         Self {
@@ -98,6 +120,7 @@ impl ToolContext {
             mode: golem_types::PermissionMode::Ask,
             session_id: None,
             tainted: false,
+            fresh: Fresh::default(),
             checkpoints: None,
             vision: None,
             docs: None,

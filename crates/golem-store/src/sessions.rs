@@ -235,6 +235,15 @@ impl SqliteStore {
         Ok(r.rows_affected() > 0)
     }
 
+    /// Nearchivované relace projektu.
+    pub async fn project_session_ids(&self, project: &str) -> Result<Vec<String>, StoreError> {
+        sqlx::query_scalar("SELECT id FROM sessions WHERE project = ? AND status != 'archived'")
+            .bind(project)
+            .fetch_all(self.pool())
+            .await
+            .map_err(backend)
+    }
+
     /// Relace podle id nebo jednoznačného začátku id (pro přepínání větví).
     pub async fn resolve_session_id(&self, prefix: &str) -> Result<Option<String>, StoreError> {
         let prefix = prefix.trim().replace(['%', '_'], "");

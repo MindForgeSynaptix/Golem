@@ -76,6 +76,14 @@ pub enum PanelRequest {
         session_id: String,
         archived: bool,
     },
+    /// Projekt zmizí ze seznamu: jeho chaty jdou do archivu, složka na disku zůstane.
+    RemoveProject {
+        project: String,
+    },
+    /// Vrátí chaty, které archivoval `RemoveProject`.
+    RestoreSessions {
+        session_ids: Vec<String>,
+    },
     /// Větev chatu od zadání na místě `at`; `files` = vrátit i soubory do stavu před ním.
     BranchSession {
         session_id: String,
@@ -290,6 +298,18 @@ pub enum PanelRequest {
 }
 
 impl Hub {
+    async fn set_archived(&self, ids: &[String], archived: bool) -> anyhow::Result<()> {
+        let status = if archived { "archived" } else { "open" };
+        for id in ids {
+            self.store().set_session_status(id, status).await?;
+            // otevřená relace by při uložení vrátila starý stav
+            if let Some(hs) = self.opened(id).await {
+                hs.record.lock().await.status = status.into();
+            }
+        }
+        Ok(())
+    }
+
     pub async fn panel(&self, r: PanelRequest) -> anyhow::Result<Value> {
         use PanelRequest::*;
         Ok(match r {
@@ -433,6 +453,18 @@ impl Hub {
                     hs.record.lock().await.status = status.into();
                 }
                 json!({"session_id": session_id, "archived": archived})
+            }
+            RemoveProject { project } => {
+                let ids = self.store().project_session_ids(&project).await?;
+                if self.running_session().await.is_some_and(|r| ids.contains(&r)) {
+                    bail!("agent v tomto projektu právě pracuje");
+                }
+                self.set_archived(&ids, true).await?;
+                json!({"project": project, "session_ids": ids})
+            }
+            RestoreSessions { session_ids } => {
+                self.set_archived(&session_ids, false).await?;
+                json!({"session_ids": session_ids})
             }
             BranchSession {
                 session_id,
@@ -877,6 +909,32 @@ mod tests {
         );
         assert!(browse(Some(&dir.join("neni").to_string_lossy())).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Projekt odstraněný ze seznamu: chaty v archivu, složka na disku zůstane a jde to vrátit.
+    #[tokio::test]
+    async fn project_can_be_removed_and_returned() {
+        let dir = std::env::temp_dir().join(format!("golem-projekt-{}", ulid::Ulid::new()));
+        for p in ["prvni", "druhy"] {
+            std::fs::create_dir_all(dir.join(p)).unwrap();
+        }
+        let store = std::sync::Arc::new(golem_store::SqliteStore::open(dir.join("golem.db")).await.unwrap());
+        let hub = Hub::new(crate::test_env(&dir), store.clone());
+        for p in ["prvni", "prvni", "druhy"] {
+            let id = hub.open(&dir.join(p).to_string_lossy(), None, None).await.unwrap()["id"].as_str().unwrap().to_string();
+            hub.set_mode(&id, "auto").await.unwrap();
+        }
+        let list = async || hub.projects().await.unwrap().iter().map(|p| (p["name"].as_str().unwrap().to_string(), p["sessions"].as_u64().unwrap())).collect::<std::collections::BTreeMap<_, _>>();
+        let all = list().await;
+        assert_eq!((all["prvni"], all["druhy"]), (2, 1));
+        let path = hub.projects().await.unwrap().iter().find(|p| p["name"] == "prvni").unwrap()["path"].as_str().unwrap().to_string();
+        let gone = hub.panel(PanelRequest::RemoveProject { project: path }).await.unwrap();
+        assert_eq!(gone["session_ids"].as_array().unwrap().len(), 2);
+        assert!(!list().await.contains_key("prvni") && list().await["druhy"] == 1);
+        assert!(dir.join("prvni").is_dir());
+        let session_ids = serde_json::from_value(gone["session_ids"].clone()).unwrap();
+        hub.panel(PanelRequest::RestoreSessions { session_ids }).await.unwrap();
+        assert_eq!(list().await, all);
     }
 
     #[test]

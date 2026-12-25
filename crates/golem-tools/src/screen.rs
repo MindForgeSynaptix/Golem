@@ -1,8 +1,8 @@
 //! Nástroje `screen_*` (docs/10 kap. 8): ovládání oken Windows přes pomocný program `golem-screen`.
 //!
 //! Bezpečnost:
-//! - policy se na každé volání ptá (pravidlo `computer-use`, uvolnit nejde) a dotaz říká lidsky, co
-//!   se v které aplikaci stane ([`Tool::explain`]); „povolit v relaci“ platí jen pro tu aplikaci;
+//! - policy se na každé volání ptá (pravidlo `computer-use`), v režimu auto jen na krok, který jde těžko
+//!   vrátit ([`ScreenTool::serious`], pravidlo `computer-use-serious`); dotaz říká lidsky, co se v které aplikaci stane ([`Tool::explain`]); „povolit v relaci“ platí jen pro tu aplikaci;
 //! - relace začíná výběrem aplikací (`screen_apps`), do ostatních oken nejde nahlédnout ani sáhnout;
 //! - nikdy: GOLEM sám a jiní agenti (schválili by si vlastní žádost), terminály a Průzkumník
 //!   (obešly by pravidla příkazů), prohlížeče (mají `browser_*`), správci hesel, nastavení systému;
@@ -72,7 +72,7 @@ const BLOCKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "web patří nástrojům browser_*",
+        "web patří nástrojům browser_* (browser_open se show=true ho ukáže uživateli)",
         &[
             "chrome",
             "msedge*",
@@ -119,6 +119,17 @@ const BLOCKED: &[(&str, &[&str])] = &[
         ],
     ),
 ];
+
+/// Programy, kde skoro každý krok uvidí jiní lidé, jiný počítač nebo stojí peníze.
+const OUTREACH: &[&str] = &[
+    "outlook*", "olk", "hxoutlook", "thunderbird", "mailspring", "teams", "ms-teams*", "slack", "discord*", "telegram*",
+    "whatsapp*", "signal", "messenger*", "skype*", "viber", "zoom*", "element", "wechat", "line", "steam*", "epicgames*",
+    "filezilla", "winscp", "anydesk*", "teamviewer*", "mstsc", "rustdesk", "vmconnect", "virtualbox*", "vmware*",
+    "docker*", "veracrypt", "msi*", "setup*", "install*", "unins*",
+];
+
+/// Nápisy tlačítek, po kterých se nedá snadno vrátit.
+const SERIOUS_LABEL: &str = r"(?i)\b(odesl|poslat|pošli|send|submit|smaz|odstran|vymaz|vypr[aá]zdn|delete|remove|erase|empty|format|odinstal|instal|uninstall|install|zaplat|platb|koupit|kup|objedn|pay|buy|order|purchase|checkout|publik|zveřej|publish|share|sdílet|upload|nahrát|nahrad|přeps|replace|overwrite|neuklád|don['’]t save|discard|zahodit|souhlas|přijm|accept|agree|povolit|allow|přihl[aá]s|sign in|log ?in|převod|převést|transfer|reset|obnovit výchozí|ano|yes|vypnout|restart|shut ?down|run|spustit)";
 
 fn matches(pattern: &str, app: &str) -> bool {
     match pattern.strip_suffix('*') {
@@ -755,6 +766,23 @@ struct Args {
 }
 
 impl ScreenTool {
+    /// Krok, který jde těžko vrátit nebo ho uvidí někdo jiný: ptá se na něj i režim auto.
+    fn serious(&self, a: &Args) -> bool {
+        let acts = !matches!(self.kind, Kind::Apps | Kind::Look | Kind::Scroll);
+        if !acts {
+            return false;
+        }
+        // neznámé okno nástroj stejně odmítne, nejdřív ať se ale zeptá
+        let Some(app) = lock(&self.hub.windows).get(&a.window).map(|w| w.app.to_lowercase()) else { return true };
+        if OUTREACH.iter().any(|p| matches(p, &app)) {
+            return true;
+        }
+        let keys = a.keys.to_lowercase().replace(' ', "");
+        let risky_keys = ["shift+del", "shift+entf", "win", "alt+f4", "ctrl+enter"].iter().any(|k| keys.contains(k));
+        let label = regex::Regex::new(SERIOUS_LABEL).is_ok_and(|re| a.r#ref.is_some() && re.is_match(&self.target(a)));
+        (self.kind == Kind::Click && label) || (self.kind == Kind::Key && risky_keys)
+    }
+
     /// Popis prvku z posledního výpisu, jinak místo na okně.
     fn target(&self, a: &Args) -> String {
         match (&a.r#ref, a.x, a.y) {
@@ -774,10 +802,15 @@ impl Tool for ScreenTool {
         &self.spec
     }
 
-    /// Jméno pole vidí pravidlo `credentials-entry`: do pole „Heslo“ nebo „Číslo karty“ se nepíše.
+    /// Jméno pole vidí pravidlo `credentials-entry` (do pole „Heslo“ nebo „Číslo karty“ se nepíše),
+    /// `serious` pravidlo `computer-use-serious`.
     fn policy_facts(&self, args: &Value) -> Option<Value> {
         let a: Args = serde_json::from_value(args.clone()).ok()?;
-        (self.kind == Kind::Type && a.r#ref.is_some()).then(|| json!({"field": self.target(&a)}))
+        let mut facts = json!({"serious": self.serious(&a)});
+        if self.kind == Kind::Type && a.r#ref.is_some() {
+            facts["field"] = json!(self.target(&a));
+        }
+        Some(facts)
     }
 
     fn explain(&self, args: &Value) -> Option<(String, String)> {
@@ -1064,6 +1097,47 @@ mod tests {
                 .0
                 .contains("neznámém okně w9")
         );
+    }
+
+    /// Kreslení a psaní v běžném programu je v pořádku; odeslání, mazání a programy na zprávy ne.
+    #[test]
+    fn serious_steps_are_recognised() {
+        let h = hub();
+        for (id, app) in [("w2", "telegram"), ("w3", "OUTLOOK")] {
+            let w = Window { id: id.into(), app: app.into(), title: String::new(), minimized: false, active: true };
+            lock(&h.windows).insert(id.into(), w);
+        }
+        for (r, name) in [("b1", "tlačítko „Obdélník“"), ("b2", "tlačítko „Odstranit“"), ("b3", "tlačítko „Neukládat“"), ("b4", "tlačítko „Odeslat“"), ("b5", "tlačítko „Štětce“")] {
+            lock(&h.items).insert(("w1".into(), r.into()), name.into());
+        }
+        let tools = screen_tools(h);
+        let serious = |name: &str, args: Value| {
+            let t = tools.iter().find(|t| t.spec().name == name).unwrap();
+            crate::policy_view(t.as_ref(), &args)["_golem"]["serious"].as_bool().unwrap()
+        };
+        for (n, a) in [
+            ("screen_apps", json!({"apps": ["mspaint"]})),
+            ("screen_drag", json!({"window": "w1", "points": [[1, 2], [3, 4]]})),
+            ("screen_click", json!({"window": "w1", "ref": "b1"})),
+            ("screen_click", json!({"window": "w1", "ref": "b5"})),
+            ("screen_click", json!({"window": "w1", "x": 5, "y": 6})),
+            ("screen_type", json!({"window": "w1", "ref": "e2", "text": "ahoj"})),
+            ("screen_key", json!({"window": "w1", "keys": "ctrl+z"})),
+            ("screen_look", json!({"window": "w2"})),
+        ] {
+            assert!(!serious(n, a.clone()), "{n} {a}");
+        }
+        for (n, a) in [
+            ("screen_click", json!({"window": "w1", "ref": "b2"})),
+            ("screen_click", json!({"window": "w1", "ref": "b3"})),
+            ("screen_click", json!({"window": "w1", "ref": "b4"})),
+            ("screen_key", json!({"window": "w1", "keys": "Shift+Delete"})),
+            ("screen_type", json!({"window": "w2", "text": "ahoj", "enter": true})),
+            ("screen_click", json!({"window": "w3", "x": 1, "y": 1})),
+            ("screen_click", json!({"window": "w9", "x": 1, "y": 1})),
+        ] {
+            assert!(serious(n, a.clone()), "{n} {a}");
+        }
     }
 
     /// Pravidlo `credentials-entry` z ostré policy zastaví psaní do pole podle jeho jména.

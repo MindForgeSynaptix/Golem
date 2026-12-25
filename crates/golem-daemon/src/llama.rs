@@ -29,6 +29,8 @@ pub struct Hardware {
 const VRAM_RESERVE_MIB: f64 = 400.0;
 /// Embedding model paměti na kartě (`[llm.embed]`, naměřeno 1 056 MiB).
 const EMBED_MIB: f64 = 1060.0;
+/// Přesnější přepis češtiny (`[voice] czech`), stejná hodnota jako `golem_media::voice::CZECH_MIB`.
+const CZECH_MIB: f64 = 950.0;
 /// Menší cache nestojí za vypnutí `--fit`.
 const MIN_CACHE_MIB: f64 = 500.0;
 /// S menší je rychlejší vynechat předvídání a dát jeho místo cache: 1 100 MiB o 8 % pomalejší, 1 700 o 15 % rychlejší.
@@ -43,14 +45,24 @@ const RAM_LOAD_EXTRA_MIB: f64 = 4000.0;
 const NEW_LLAMA: &str = "--moe-cache-fit";
 
 /// Velikost cache expertů podle počítače; `None` = zůstat u `--fit`. Stejný výpočet má `scripts/start_llm.py`.
-fn auto_moe_cache(hw: Hardware, need_mib: f64, embed: bool, model_mib: f64, min_mib: f64) -> Option<i64> {
-    let room = hw.vram_free_mib as f64 - if embed { EMBED_MIB } else { 0.0 };
+/// `others_mib` = co na kartě poběží vedle.
+fn auto_moe_cache(hw: Hardware, need_mib: f64, others_mib: f64, model_mib: f64, min_mib: f64) -> Option<i64> {
+    let room = hw.vram_free_mib as f64 - others_mib;
     // celý model se vejde na kartu: nejrychlejší je bez cache
     if (model_mib > 0.0 && room >= need_mib + model_mib) || (hw.ram_total_mib as f64) < model_mib + RAM_EXTRA_MIB {
         return None;
     }
     let cache = room - need_mib - VRAM_RESERVE_MIB;
     (cache >= min_mib).then(|| (cache / 100.0).floor() as i64 * 100)
+}
+
+/// Bude hlas přepisovat češtinu na kartě? Místo se nechává jen se staženým modelem.
+pub fn czech_on_card(cfg: &Value, root: &Path) -> bool {
+    let Some(v) = cfg.get("voice") else { return false };
+    let on = |k: &str| get(v, k).and_then(Value::as_bool) == Some(true);
+    let czech = cfg.get("app").and_then(|a| a.get("language")).and_then(Value::as_str).is_none_or(|l| l == "cs");
+    let there = get(v, "czech_model").and_then(Value::as_str).is_some_and(|m| !m.is_empty() && resolve(root, m).is_file());
+    on("enabled") && on("czech") && czech && there
 }
 
 /// Poběží embedding (`[llm.embed]`) na grafické kartě? `device` = `auto` | `gpu` | `cpu`; vlastní volby v `args`
@@ -253,12 +265,19 @@ pub fn build(
     let new_llama = knows(NEW_LLAMA);
     let model_mib = std::fs::metadata(&model).map_or(0.0, |f| f.len() as f64 / 1_048_576.0);
     let ctx_k = ctx.parse::<f64>().unwrap_or(131_072.0) / 1024.0;
-    let embed = embed_on_card(cfg, ov.hardware);
+    let embed = if embed_on_card(cfg, ov.hardware) { EMBED_MIB } else { 0.0 };
     let need = |t: &Value| Some(float(t.get("base_mib"))? + float(t.get("per_1k_ctx_mib"))? * ctx_k);
     let plain = get(m, "moe_cache");
     let fast = get(m, "moe_fast").filter(|_| plain.is_some() && new_llama && flag("mtp", true));
     let wanted = get(m, "moe_cache_mib").and_then(Value::as_integer).unwrap_or(-1);
-    let room = |t: &Value, min: f64| auto_moe_cache(ov.hardware?, need(t)?, embed, model_mib, min);
+    let beside = |t: &Value, min: f64, others: f64| auto_moe_cache(ov.hardware?, need(t)?, others, model_mib, min);
+    // když by kvůli hlasu nezbylo na žádnou cache (Q4 na 8 GB), má přednost hlavní model a hlas přepisuje na procesoru
+    let wants_czech = czech_on_card(cfg, root);
+    let least = if wanted > 0 { wanted as f64 } else { MIN_CACHE_MIB };
+    let czech = wants_czech
+        && plain.is_none_or(|t| beside(t, least, embed + CZECH_MIB).is_some() || beside(t, least, embed).is_none());
+    let others = embed + if czech { CZECH_MIB } else { 0.0 };
+    let room = |t: &Value, min: f64| beside(t, min, others);
     let (moe_mib, tuned) = if wanted >= 0 {
         // ruční velikost: rychlejší sestava, jen když se vedle ní vejde
         let fits = |t: &&Value| ov.hardware.is_none() || room(t, wanted as f64).is_some();
@@ -270,9 +289,14 @@ pub fn build(
     };
     if let (Some(hw), Some(_), true) = (ov.hardware, plain, wanted < 0) {
         notes.push(format!(
-            "cache expertů: {}{} (volná paměť karty {} MiB, RAM {} z {} MiB)",
+            "cache expertů: {}{}{} (volná paměť karty {} MiB, RAM {} z {} MiB)",
             moe_mib.map_or("vypnutá, na tomhle počítači by nepomohla".into(), |n| format!("{n} MiB")),
             if tuned.is_some() { ", s předvídáním" } else { "" },
+            match (wants_czech, czech) {
+                (true, true) => ", s místem pro přesnější češtinu hlasu",
+                (true, false) => ", přesnější čeština hlasu se vedle modelu nevejde (pomůže kratší kontext)",
+                _ => "",
+            },
             hw.vram_free_mib,
             hw.ram_free_mib,
             hw.ram_total_mib
@@ -650,7 +674,7 @@ extra_args = ["--spec-type", "ngram-mod"]
     fn auto_expert_cache_follows_the_computer() {
         let auto = |vram, ram, ctx_k: f64, embed| {
             let hw = Hardware { vram_free_mib: vram, ram_total_mib: ram, ram_free_mib: ram };
-            auto_moe_cache(hw, 3750.0 + 16.8 * ctx_k, embed, 15_413.0, MIN_CACHE_MIB)
+            auto_moe_cache(hw, 3750.0 + 16.8 * ctx_k, if embed { EMBED_MIB } else { 0.0 }, 15_413.0, MIN_CACHE_MIB)
         };
         // RTX 4060 8 GB a 32 GB RAM (F8-nova-llamacpp.md)
         assert_eq!(auto(8188, 32_454, 128.0, true), Some(800));
@@ -661,6 +685,40 @@ extra_args = ["--spec-type", "ngram-mod"]
         assert_eq!(auto(8188, 16_100, 128.0, true), None, "experti by se četli z disku");
         assert_eq!(auto(24_564, 65_000, 128.0, true), None, "celý model se vejde na kartu");
         assert!(auto(12_282, 32_454, 128.0, true) > Some(4000));
+    }
+
+    #[test]
+    fn czech_speech_gets_its_place_only_when_downloaded() {
+        let root = std::env::temp_dir().join(format!("golem-czech-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let cfg = |more: &str| -> Value {
+            toml::from_str(&format!("{more}\n[voice]\nenabled = true\nczech = true\nczech_model = \"cs.bin\"")).unwrap()
+        };
+        assert!(!czech_on_card(&cfg(""), &root), "nestažený model místo nezabírá");
+        std::fs::write(root.join("cs.bin"), "x").unwrap();
+        assert!(czech_on_card(&cfg(""), &root));
+        assert!(!czech_on_card(&cfg("[app]\nlanguage = \"en\""), &root));
+        let mut off = cfg("");
+        off["voice"]["czech"] = false.into();
+        assert!(!czech_on_card(&off, &root));
+        // 8GB karta: s Q2 na cache expertů pořád zbude, s větším Q4 má přednost hlavní model
+        let command = |base: u32, ctx: u32| {
+            let mut c: Value = toml::from_str(CFG).unwrap();
+            c.as_table_mut().unwrap().insert("voice".into(), cfg("")["voice"].clone());
+            let main = c["llm"]["main"].as_table_mut().unwrap();
+            main.insert("moe_cache".into(), toml::from_str(&format!("base_mib = {base}\nper_1k_ctx_mib = 16.8")).unwrap());
+            let hardware = Some(Hardware { vram_free_mib: 8059, ram_total_mib: 32_454, ram_free_mib: 24_000 });
+            let o = Overrides { hardware, ctx_size: Some(ctx), ..Default::default() };
+            let c = build(&c, &root, &o, None).unwrap();
+            (c.args.join(" "), c.notes.join(" "))
+        };
+        let (a, n) = command(3750, 131_072);
+        assert!(a.contains("--moe-cache-mib 800") && n.contains("s místem pro přesnější češtinu"), "{a} {n}");
+        let (a, n) = command(4180, 131_072);
+        assert!(a.contains("--moe-cache-mib 1300") && n.contains("nevejde"), "{a} {n}");
+        let (a, n) = command(4180, 65_536);
+        assert!(a.contains("--moe-cache-mib 1400") && n.contains("s místem"), "{a} {n}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

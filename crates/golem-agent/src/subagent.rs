@@ -550,10 +550,12 @@ pub(crate) async fn run_subagent(
     child_ctx.cwd = ctx.cwd.clone();
     child_ctx.sandboxed = ctx.sandboxed;
     child_ctx.tainted = ctx.tainted;
+    child_ctx.fresh = ctx.fresh;
     let mut session = Session::new(String::new(), child_ctx);
     session.slot = slot.slot;
     // zadání od rodiče s nedůvěryhodným obsahem je samo nedůvěryhodné
     session.tainted = ctx.tainted;
+    session.fresh = ctx.fresh;
     let mut policy = env.policy.clone();
     let mut wt: Option<WorktreeRun> = None;
     let mut isolation_note = String::new();
@@ -730,6 +732,7 @@ impl Tool for SubagentMergeTool {
         let files = worktree::changed_files(&repo, &base, branch)
             .await
             .map_err(ToolError::Failed)?;
+        let tainted = ctx.tainted_for("write", ctx.mode);
         // nedůvěryhodný kontext: zápisy, které policy zpřísní (tainted-escalation), schválí člověk
         let mut needs_approval: Vec<String> = Vec::new();
         for f in &files {
@@ -746,9 +749,9 @@ impl Tool for SubagentMergeTool {
                 tool: "write",
                 args: &json!({"path": path.to_string_lossy()}),
                 mode: ctx.mode,
-                tainted: ctx.tainted,
+                tainted,
             });
-            if ctx.tainted && matches!(decision, golem_types::Decision::Ask { .. }) {
+            if tainted && matches!(decision, golem_types::Decision::Ask { .. }) {
                 needs_approval.push(f.clone());
             }
             if let golem_types::Decision::Deny { reason } = decision {

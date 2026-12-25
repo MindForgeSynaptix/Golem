@@ -109,7 +109,8 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
   const open = useGolem((s) => s.expanded.some((x) => samePath(x, p.path)));
   const current = useGolem((s) => samePath(s.project, p.path));
   const sessions = useGolem((s) => s.sessions[p.path]);
-  const { toggleProject, newSession } = useGolem.getState();
+  const { toggleProject, newSession, removeProject } = useGolem.getState();
+  const [menu, setMenu] = useState(false);
   const [all, setAll] = useState(false);
   const rows = useMemo(() => tree(sessions ?? []), [sessions]);
   const found = filter ? rows.filter(({ s }) => (s.title ?? "").toLocaleLowerCase("cs").includes(filter)) : rows;
@@ -131,6 +132,17 @@ function ProjectGroup({ p, filter, onPick }: { p: Project; filter: string; onPic
           </span>
           <span className={`min-w-0 flex-1 truncate ${current ? "font-medium text-chalk" : "text-chalk-dim"}`}>{p.name}</span>
         </button>
+        <span className="row-actions" data-open={menu}>
+          <Menu
+            place="below-end"
+            label={tr("Možnosti projektu {0}", p.name)}
+            className="rounded-md p-0.5 text-chalk-dim hover:bg-rock-600"
+            onOpenChange={setMenu}
+            items={[{ id: "remove", label: tr("Odstranit ze seznamu"), hint: tr("Chaty půjdou do archivu, složka na disku zůstane"), icon: <Icon name="trash" size={16} />, danger: true, onSelect: () => removeProject(p) }]}
+          >
+            <Icon name="more" size={17} />
+          </Menu>
+        </span>
         <button
           type="button"
           onClick={() => {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::bail;
 use async_trait::async_trait;
-use golem_media::voice::{Voice, wav};
+use golem_media::voice::{Czech, Voice, wav};
 use golem_media::{Say, Speech, VoiceConfig, VoiceEngine, spoken};
 use golem_tools::{Tool, ToolContext, ToolError, ToolOutput, ToolSpec, parse_args};
 use golem_types::Risk;
@@ -38,6 +38,12 @@ struct Section {
     idle_s: u64,
     #[serde(default)]
     voices: BTreeMap<String, Voice>,
+    #[serde(default)]
+    czech: bool,
+    #[serde(default)]
+    czech_exe: PathBuf,
+    #[serde(default)]
+    czech_model: PathBuf,
 }
 
 fn three() -> u32 {
@@ -72,16 +78,25 @@ pub fn config(env: &GolemEnv) -> anyhow::Result<Option<VoiceConfig>> {
             s.default_voice
         );
     }
-    let mut exe = env.root.join(s.exe);
-    if cfg!(windows) && exe.extension().is_none() {
-        exe.set_extension("exe");
-    }
+    let program = |p: PathBuf| {
+        let mut exe = env.root.join(p);
+        if cfg!(windows) && exe.extension().is_none() {
+            exe.set_extension("exe");
+        }
+        exe
+    };
+    let libs = env.get(&["paths", "llamacpp_dir"]).and_then(|v| v.as_str()).unwrap_or("model/bin/llamacpp");
+    let czech = s.czech.then(|| Czech {
+        exe: program(s.czech_exe),
+        model: env.root.join(s.czech_model),
+        libs: env.root.join(libs),
+    });
     let language = env
         .get(&["app", "language"])
         .and_then(|v| v.as_str())
         .unwrap_or("cs");
     Ok(Some(VoiceConfig {
-        exe,
+        exe: program(s.exe),
         stt: env.root.join(s.stt),
         vad: env.root.join(s.vad),
         tts: env.root.join(s.tts),
@@ -93,6 +108,7 @@ pub fn config(env: &GolemEnv) -> anyhow::Result<Option<VoiceConfig>> {
         silence_s: s.silence_s.clamp(0.2, 3.0),
         idle: Duration::from_secs(s.idle_s),
         cache: env.data_dir().join("cache").join("stt"),
+        czech,
     }))
 }
 

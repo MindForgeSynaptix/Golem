@@ -131,6 +131,8 @@ interface State {
   toggleProject: (path: string, open?: boolean) => void;
   renameSession: (id: string, project: string, title: string) => void;
   archiveSession: (id: string, project: string) => void;
+  /** Projekt pryč ze seznamu (chaty do archivu, složka na disku zůstane). */
+  removeProject: (project: Project) => void;
   session: SessionView | null;
   draft: Draft;
   /** Zprávy, které se odešlou, až agent skončí (podle relace). */
@@ -191,6 +193,9 @@ interface State {
   branching: boolean;
   cancel: () => void;
   setMode: (mode: string) => void;
+  /** Režim, ve kterém začíná nový chat (Nastavení, Práce agenta). */
+  defaultMode: string;
+  setDefaultMode: (mode: string) => void;
   /** Modely na výběr u zprávy: název lokálního a připojené cloudové. */
   models: { local: string | null; installed: LocalModel[]; ram_gb: number | null; cloud: CloudModel[] };
   /** Lokální model, na který se právě přepíná. */
@@ -340,8 +345,35 @@ export const useGolem = create<State>((set, get) => ({
         wsSend({ type: "list_projects" });
       });
   },
+  removeProject: ({ path, name }) => {
+    panel<{ session_ids: string[] }>({ op: "remove_project", project: path })
+      .then(({ session_ids }) => {
+        if (samePath(get().session?.project ?? get().project, path)) {
+          const next = get().projects.find((p) => !samePath(p.path, path));
+          if (!next) {
+            localStorage.removeItem("golem.project");
+            set({ project: null });
+          }
+          get().newSession(next?.path);
+        }
+        const undo = () =>
+          panel({ op: "restore_sessions", session_ids }).then(() => {
+            wsSend({ type: "list_projects" });
+            wsSend({ type: "list_sessions", project: path });
+          });
+        pushToast(set, get, { kind: "archive", level: "info", title: tr("Projekt {0} je odstraněný ze seznamu", name), body: tr("Složka na disku zůstala."), session_id: null, action: session_ids.length ? { label: tr("Vrátit"), run: undo } : undefined });
+      })
+      .catch((e: Error) => set({ notice: tr("Projekt se nepovedlo odstranit: {0}", td(e.message)) }))
+      .finally(() => wsSend({ type: "list_projects" }));
+  },
   session: null,
-  draft: { mode: localStorage.getItem("golem.mode") ?? "ask", model: null },
+  defaultMode: "ask",
+  setDefaultMode: (mode) => {
+    const { defaultMode, draft } = get();
+    // co si uživatel u rozepsaného chatu přepnul, zůstane
+    set({ defaultMode: mode, ...(draft.mode === defaultMode ? { draft: { ...draft, mode } } : {}) });
+  },
+  draft: { mode: "ask", model: null },
   queue: [],
   attached: [],
   attach: async (files) => {
@@ -476,7 +508,7 @@ export const useGolem = create<State>((set, get) => ({
   newSession: (project) => {
     if (project) get().selectProject(project);
     localStorage.removeItem("golem.session");
-    set({ session: null, items: [], notice: null, planReady: false, view: "chat", past: [], stats: { prompt: 0, genTokS: 0, cached: 0 } });
+    set({ draft: { ...get().draft, mode: get().defaultMode }, session: null, items: [], notice: null, planReady: false, view: "chat", past: [], stats: { prompt: 0, genTokS: 0, cached: 0 } });
   },
 
   selectPersona: (id) => {
@@ -579,9 +611,9 @@ export const useGolem = create<State>((set, get) => ({
 
   setMode: (mode) => {
     const s = get().session;
-    localStorage.setItem("golem.mode", mode);
-    set({ draft: { ...get().draft, mode } });
+    // přepnutí platí pro tenhle chat, další začne ve výchozím režimu
     if (s) wsSend({ type: "set_mode", session_id: s.id, mode });
+    else set({ draft: { ...get().draft, mode } });
   },
 
   models: { local: null, installed: [], ram_gb: null, cloud: [] },
@@ -673,6 +705,7 @@ function handle(m: any, set: Set, get: Get) {
     case "hello":
       // čekající schválení pošle démon hned po pozdravu znovu, staré žádosti už neplatí
       set({ running: m.running ?? null, approvals: [] });
+      get().setDefaultMode(m.default_mode ?? "ask");
       // telefon mohl konec běhu na pozadí propásnout; co čeká ve frontě, se pošle teď
       if (phone && !m.running && get().queue.length) sendQueued(0, set, get);
       // jazyk drží konfigurace démona, okno se mu přizpůsobí (první spuštění po instalaci)

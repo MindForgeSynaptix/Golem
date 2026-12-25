@@ -220,6 +220,9 @@ pub fn needs_restart(root: &Path, running: &toml::Value) -> bool {
                 c.remove("telegram");
                 c.remove("discord");
             }
+            if let Some(p) = t.get_mut("permissions").and_then(|p| p.as_table_mut()) {
+                p.remove("default_mode");
+            }
             if let Some(a) = t.get_mut("agent").and_then(|a| a.as_table_mut()) {
                 a.remove("default_persona");
             }

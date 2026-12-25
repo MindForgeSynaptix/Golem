@@ -621,6 +621,7 @@ mod tests {
             mode: "ask".into(),
             modes: vec!["ask".into(), "plan".into()],
             approvals: true,
+            approvals_after_s: 0,
             notify_tasks: false,
             notify_all: false,
             max_age_s: 300,

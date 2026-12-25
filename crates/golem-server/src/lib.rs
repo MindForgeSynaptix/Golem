@@ -369,6 +369,7 @@ async fn greet(hub: &Hub, tx: &tokio::sync::mpsc::Sender<ServerMsg>) {
             version: env!("CARGO_PKG_VERSION").into(),
             running: hub.running_session().await,
             language: hub.language(),
+            default_mode: hub.default_mode(),
         })
         .await;
     for m in hub.pending_approvals() {

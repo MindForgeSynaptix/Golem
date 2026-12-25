@@ -410,6 +410,45 @@ pub fn command(text: &str) -> Option<Command> {
     })
 }
 
+/// „Povoluji“ s jednou nebo dvěma přeslechnutými hláskami („Poholuji“, „Pomaluju“); zápor nikdy.
+fn like_allow(w: &str) -> bool {
+    let near = |a: &str| {
+        a.len() == w.len() && a.bytes().zip(w.bytes()).filter(|(x, y)| x != y).count() <= 2
+    };
+    w.starts_with("po") && w.ends_with(['i', 'u', 'e']) && (near("povoluji") || near("povoluju") || near("povoluje"))
+}
+
+/// Odpověď na otázku „Smím…?“. Volá se, jen když Golem na souhlas čeká, proto je volnější než [`command`]:
+/// snese opakování, výplňová slova i tvary, které přepis přeslechl („Povoluje, povoluje.“, „Povolují.“).
+/// Cokoli, čemu nerozumí, i ano a ne v jedné větě, není souhlas (`None`).
+pub fn consent(text: &str) -> Option<bool> {
+    if let Some(c) = command(text) {
+        return match c {
+            Command::Yes => Some(true),
+            Command::No => Some(false),
+            _ => None,
+        };
+    }
+    let (mut yes, mut no) = (false, false);
+    for w in plain(&fix_name(text)).split(' ') {
+        match w {
+            "ano" | "jo" | "jasne" | "jiste" | "urcite" | "souhlasim" | "souhlas" | "povol" | "povoluji" | "povoluju"
+            | "povoluje" | "povoluj" | "povoli" | "povolit" | "povoleno" | "povolte" | "povolto" | "potvrzuji"
+            | "potvrzuju" | "potvrzuje" | "potvrzuj" | "potvrd" | "potvrdit" | "potvrzeno" | "yes" | "allow" | "approve" => {
+                yes = true;
+            }
+            "ne" | "nee" | "neh" | "zamitam" | "zamita" | "zamitni" | "zamitnout" | "odmitam" | "nesmis" | "nechci"
+            | "nedelej" | "nesouhlasim" | "nesouhlas" | "deny" | "reject" | "not" | "don" => no = true,
+            w if w.starts_with("nepovol") || w.starts_with("nepotvr") => no = true,
+            w if like_allow(w) => yes = true,
+            "goleme" | "golem" | "to" | "ti" | "tak" | "prosim" | "klidne" | "muzes" | "udelej" | "dobre" | "ok" | "okej"
+            | "rikam" | "ja" | "it" | "i" | "do" | "t" | "please" => {}
+            _ => return None,
+        }
+    }
+    (yes != no).then_some(yes)
+}
+
 /// Jak se hodí začít, než model odpoví.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Reply {
@@ -624,6 +663,26 @@ mod tests {
             command("Otevři paměť"),
             Some(Command::Open { view: "memory" })
         );
+    }
+
+    #[test]
+    fn consent_forgives_mishearing_but_never_a_doubt() {
+        for t in [
+            "Povoluji.", "Povoluje, povoluje.", "Povolují.", "To potvrď, souhlasím.", "Potvrzuji.", "Jo, jasně.",
+            "Poholuji.", "Goleme, pomaluji.", "Voleme, povoluji!", "Ano ano, povoluju to.", "Tak jo, povol to prosím.", "Yes, please.",
+        ] {
+            assert_eq!(consent(t), Some(true), "{t}");
+        }
+        for t in ["Ne.", "Nepovolují.", "Nepovoluji.", "Nepovolil to.", "Ne, nedělej to.", "Goleme, zamítám.", "Ne ne ne.", "Don't allow it."] {
+            assert_eq!(consent(t), Some(false), "{t}");
+        }
+        // vlastní otázka Golema z reproduktoru, ano i ne naráz, podmínka, cizí věta
+        for t in [
+            "Řekni povoluji, nebo zamítám.", "Povoluji, zamítám.", "Ano, ale nejdřív spusť testy.", "Povoluji až zítra.",
+            "Ah no.", "No.", "Dobře.", "Mm-hmm.", "Stop.", "Sou vacinho.", "", "Povolil bych to.", "Do it.", "Potřebuji.", "Pokračuj.", "Popisuje to.", "Pane, povoluji ne.",
+        ] {
+            assert_eq!(consent(t), None, "{t}");
+        }
     }
 
     #[test]

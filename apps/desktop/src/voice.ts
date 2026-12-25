@@ -358,6 +358,8 @@ interface Heard {
   filler?: boolean;
   command?: Command | null;
   addressed?: string | null;
+  /** Odpověď na žádost o souhlas; null = není jasná. */
+  consent?: boolean | null;
 }
 
 function heard(m: Heard) {
@@ -381,7 +383,7 @@ function heard(m: Heard) {
     case "text":
       useVoice.setState({ hearing: false, partial: "" });
       if (out) out.gain.gain.value = 1;
-      if (m.text?.trim() && !(Date.now() < heardOwnUntil() && (echo(m.text) || ownFiller(m)))) sentence(m.text.trim(), m.command ?? null, m.addressed ?? null);
+      if (m.text?.trim() && !(Date.now() < heardOwnUntil() && (echo(m.text) || ownFiller(m)))) sentence(m.text.trim(), m.command ?? null, m.addressed ?? null, m.consent ?? null);
       break;
     case "closed":
       if (v.mode !== "off" && !mic) useVoice.setState({ mode: "off", opening: false, hearing: false, partial: "" });
@@ -439,7 +441,7 @@ function message(text: string, addressed: string | null): string {
   return said && said[0].toUpperCase() + said.slice(1);
 }
 
-function sentence(text: string, command: Command | null, addressed: string | null) {
+function sentence(text: string, command: Command | null, addressed: string | null, consent: boolean | null) {
   const v = useVoice.getState();
   const g = useGolem.getState();
   if (v.mode === "dictate") {
@@ -452,8 +454,8 @@ function sentence(text: string, command: Command | null, addressed: string | nul
   const open = !v.wakeOnly || v.mode === "hold" || Date.now() < openUntil || !!approval;
   if (addressed === null && !open && command?.do !== "stop") return;
   openUntil = Date.now() + FOLLOW_UP_MS;
-  if (approval && (command?.do === "yes" || command?.do === "no")) {
-    g.answer(approval.request_id, command.do === "yes" ? "once" : "deny");
+  if (approval && consent !== null) {
+    g.answer(approval.request_id, consent ? "once" : "deny");
     return;
   }
   switch (command?.do) {
@@ -491,7 +493,8 @@ function sentence(text: string, command: Command | null, addressed: string | nul
     }
   }
   if (approval) {
-    v.read(tr("Nerozuměl jsem. Řekni povoluji, nebo zamítám."));
+    // co slyšel, ať je poznat, jestli špatně slyší, nebo je slovo, které nebere
+    v.read(tr("Slyšel jsem „{0}“. Řekni „ano, povoluji“, nebo „ne“.", text.replace(/[.?!…]+$/, "")));
     return;
   }
   const said = message(text, addressed);
@@ -593,7 +596,7 @@ onServer((m: any) => {
     reading = false;
     quiet = null;
   } else if (m.type === "approval_request" && (reading || v.mode === "talk")) {
-    say(tr("\n{0} Řekni povoluji, nebo zamítám.\n", askAloud(m.tool, m.args, m.reason)), !reading);
+    say(tr("\n{0} Řekni „ano, povoluji“, nebo „ne“.\n", askAloud(m.tool, m.args, m.reason)), !reading);
   }
 });
 

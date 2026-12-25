@@ -278,7 +278,7 @@ stall_nudges = 1
 plan_gate = false
 
 [permissions]
-default_mode = "ask"                   # ask | accept-edits | plan | auto | sandbox-yolo
+default_mode = "ask"                   # režim nového chatu v okně: ask | accept-edits | plan | auto
 policy_files = ["config/policy/default.toml"]
 approval_timeout_s = 600
 
@@ -314,12 +314,12 @@ allow_private = false                  # fetch na localhost/LAN – vypnuto (och
 [browser]                              # docs/10 kap. 8 – nástroje browser_* přes CDP (Chrome/Edge)
 enabled = true                         # bez nainstalovaného Chrome/Edge se nástroje neregistrují
 executable = ""                        # prázdné = najít automaticky (Chrome, Edge, Chromium)
-headless = true                        # false = okno prohlížeče je vidět
+headless = true                        # false = okno prohlížeče je vidět vždy, jinak jen na přání („otevři mi…“)
 max_chars = 8000                       # znaků textu stránky na jeden výpis (dál přes offset)
 timeout_s = 30
 
 [screen]                               # docs/10 kap. 8 – ovládání programů ve Windows (nástroje screen_*)
-enabled = true                         # ptá se na každou akci; relace začíná výběrem povolených programů
+enabled = true                         # ptá se na každou akci (Automaticky jen na nevratné); relace začíná výběrem povolených programů
 blocked = []                           # další zakázané programy ("banka", "outlook*"); terminály, prohlížeče,
                                        # správci hesel, nastavení Windows a GOLEM sám jsou zakázané vždy
 
@@ -445,7 +445,7 @@ reserve_mib = 512
 lease_timeout_s = 900                  # nejdelší čekání na GPU a na odložený model
 
 [voice]
-# Přepis řeči a mluvení na procesoru (docs/10 kap. 1). Modely: `golem models install voice`,
+# Přepis řeči a mluvení na procesoru (docs/10 kap. 1). Modely: `golem models install voice`.
 # Dokud chybí, UI mikrofon neukáže. (Program staví python scripts/build_voice.py.)
 enabled = true
 exe = "target/voice/release/golem-voice"
@@ -454,6 +454,9 @@ vad = "model/voice/silero_vad.onnx"
 tts = "model/voice/sherpa-onnx-supertonic-3-tts-int8-2026-05-11"
 steps = 5                              # víc = čistší řeč a delší čekání
 threads = 3                            # víc vláken přepis i řeč zpomalilo
+czech = true                           # přesnější čeština na grafické kartě (NVIDIA), když je stažená: `golem models install voice-cs`
+czech_exe = "model/bin/whisper/whisper-server"
+czech_model = "model/voice/czechspeech/ggml-czechspeech-q5_0.bin"
 silence_s = 0.5                        # ticho po hotové větě; bez tečky na konci se čeká dvakrát tolik
 idle_s = 600                           # po nečinnosti program skončí a uvolní paměť
 default_voice = "golem"
@@ -580,6 +583,7 @@ project = ""                           # složka, ve které bot pracuje, dokud n
 mode = "ask"                           # výchozí režim; /rezim přepne jen mezi `modes`
 modes = ["ask", "plan", "accept-edits"]
 approvals = true                       # žádosti o schválení (i z desktopu/API) chodí i sem
+approvals_after_s = 60                 # cizí žádost (třeba z okna) až po tolika sekundách bez odpovědi; 0 = hned
 notify_tasks = true                    # výsledky naplánovaných úloh
 max_age_s = 300                        # starší zprávy (démon neběžel) se nespustí
 
@@ -603,6 +607,7 @@ project = ""
 mode = "ask"
 modes = ["ask", "plan", "accept-edits"]
 approvals = true
+approvals_after_s = 60
 notify_tasks = true
 max_age_s = 300
 

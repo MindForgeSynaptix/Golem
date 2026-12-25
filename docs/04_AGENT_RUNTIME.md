@@ -66,7 +66,7 @@ přestane počítat). Rozpracovaný tah zůstává v eventech; „pokračuj“ n
 | `ask` (výchozí) | čtení povoleno; zápis, shell, síť a vše rizikové se ptá |
 | `accept-edits` | úpravy souborů v projektu bez ptaní; shell a síť se ptají |
 | `plan` | jen čtení a plánování; výstup = plán ke schválení, pak přepnutí režimu (F2: dialog v TUI / dotaz v terminálu, `[a]` accept-edits, `[k]` ask, `[n]` připomínky – [F2-plan](../eval/reports/F2-plan.md)) |
-| `auto` | podle policy pravidel; rizikové akce (mazání, push, platby, mimo projekt) se ptají vždy |
+| `auto` | běžná práce bez ptaní: soubory a příkazy v projektu, ovládání povolených programů. Ptá se na vážné věci (mazání, přepis přes shell, push, síť a instalace v shellu, cesty mimo projekt, odeslání, platby) a na rizikové akce v úloze, do které přišel cizí obsah z webu |
 | `sandbox-yolo` | vše povoleno, ale jen uvnitř sandboxu/worktree bez sítě (pro RSI a experimenty) |
 
 Policy pravidla a jejich priorita: [11_BEZPECNOST.md](11_BEZPECNOST.md), soubor `config/policy/default.toml`.
@@ -131,7 +131,8 @@ pro citaci, pokračování přes `offset`). Výstup je taint; `fetch` smí jen n
 
 Prohlížeč (F2, `browser_*` přes CDP): Chrome/Edge s vlastním dočasným profilem, výpis = text
 stránky + očíslované prvky (`browser_click`/`browser_type` podle čísla); hesla a platební údaje
-nevyplňuje, stahování zakázané. Fakta pro policy (`local`, `url_origin`, `target` link/control)
+nevyplňuje, stahování zakázané. Běží skrytě; `browser_open` s `show=true` otevře viditelné okno
+(„otevři mi…“) a výpis vždy říká, jestli uživatel stránku vidí. Fakta pro policy (`local`, `url_origin`, `target` link/control)
 dodává nástroj přes `Tool::policy_facts` – [F2-browser](../eval/reports/F2-browser.md).
 
 LSP (F2): `lsp_diagnostics`, `lsp_symbols` (soubor / hledání v projektu), `lsp_definition`

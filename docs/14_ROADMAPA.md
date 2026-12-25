@@ -380,9 +380,15 @@ uvažování.
 - ✅ chat: stažené lokální modely se přepínají přímo u pole zprávy (Golem se sám restartuje a chat znovu otevře),
   osobnost jde změnit i v rozdělaném chatu; složka bota se vybírá, nepíše
 - ✅ hlas: přepis drží češtinu a zná jméno Goleme (chybných slov 37 → 29 %, `eval/reports/F9-hlas-prepis.md`)
+- ✅ Telegram a Discord: žádost o svolení z okna přijde, až když na ni minutu nikdo neodpoví
+- ✅ režim Automaticky se ptá jen na vážné věci a po webu v téže úloze; projekt jde odstranit ze seznamu
+- ✅ oprávnění nového chatu v Nastavení (dřív okno tuhle volbu nebralo v úvahu); režim chatu přežije restart
+- ✅ hlas: volitelná přesnější čeština na kartě (chybných slov 24 → 11 %) a volnější souhlas nahlas: ze 54 namluvených souhlasů
+  Golem poznal 46, dřív 7, a omylem nepovolil nic (`eval/reports/F9-hlas-cestina.md`); na hlasu uživatele zatím nezměřeno
 - ✅ první odpověď po startu: předem se čte začátek chatu s osobností zvolenou v okně, zpráva jiného chatu
   přípravu přeruší a čtení zadání má ukazatel postupu
 - ✅ hlášky v hovoru podle délky ticha: krátká věta, čtení zadání i dlouhá práce
+- ✅ „otevři mi stránku“ ukáže viditelné okno prohlížeče; dřív se stránka jen načetla skrytě a Golem tvrdil, že je otevřená
 
 **Aplikace pro Android (25. 12. 2026, ADR-022):**
 

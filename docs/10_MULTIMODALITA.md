@@ -7,13 +7,13 @@ Výstupy (obrázky, audio, video) se ukládají do blob store a v UI se zobrazuj
 
 > **Stav: ✅ hotovo (F4)**, cíl latence nesplněný – `eval/reports/F4-hlas.md`. Mikrofon a přehrávání má okno
 > aplikace (Web Audio, potlačení ozvěny prohlížeče), ne `cpal`. Modely běží v pomocném programu
-> `golem-voice` (`tools/golem-voice`, sherpa-onnx, jen CPU).
+> `golem-voice` (`tools/golem-voice`, sherpa-onnx, CPU); přesnější čeština je volitelná a běží na grafické kartě.
 
 ```
 mikrofon v UI (16 kHz mono) ──/api/voice──► démon ──► golem-voice
   → Silero VAD
   → aktivace: tlačítko hovoru | zkratka (Ctrl+F9) | oslovení „Goleme, …“ poznané z přepisu
-  → STT: Parakeet TDT 0.6B v3 (25 evropských jazyků vč. češtiny)
+  → STT: CzechSpeech na kartě (čeština, když je stažená a je pro ni místo), jinak Parakeet TDT 0.6B v3 na CPU
   → příkaz (pevná gramatika) | konverzace (agent, profil voice)
   → odpověď se po větách mluví: Supertonic 3 (čeština i angličtina, 6 hlasů)
   ◄ skočení do řeči: řeč během přehrávání umlčí Golema a zruší generování
@@ -24,10 +24,11 @@ mikrofon v UI (16 kHz mono) ──/api/voice──► démon ──► golem-voi
 | Hlasové příkazy | „Golem, nový projekt…“, „spusť testy“, „stop“, „přepni na kodéra“, „přečti poslední odpověď“ – deterministická gramatika pro časté příkazy (nulová latence), ostatní přes LLM s JSON schématem |
 | Diktování | přepis do vstupního pole s interpunkcí |
 | Hlasová konverzace | profil `voice`: reasoning off, krátké odpovědi, Markdown → mluvená forma (čísla, zkratky) |
-| Potvrzení akcí hlasem | „Mám smazat 3 soubory? Řekni ano nebo ne.“ – rizikové akce vyžadují jasné „ano“ |
+| Potvrzení akcí hlasem | „Smím…? Řekni ano, povoluji, nebo ne.“ Dokud Golem čeká na souhlas, bere i opakování a drobný přeslech („Povoluje, povoluje“, „Poholuji“); neznámé slovo nebo ano i ne naráz souhlas není a Golem řekne, co slyšel (`golem-media/src/spoken.rs`, `consent`) |
 | Hlasy person | každá persona má vlastní hlas (klon z ukázky uživatele jen se souhlasem) |
 | Latence – cíl | konec řeči → první zvuk < 1,5 s (STT ~200 ms, LLM první věta ~0,8 s, TTS ~150 ms); změřeno 4,0 s (3,1–5,9) |
 | Čeština a jméno | přepis z mikrofonu v češtině nepíše cizími písmeny a má napovězené „Goleme“; přeslechnuté jméno se opraví (`eval/reports/F9-hlas-prepis.md`) |
+| Přesnější čeština | CzechSpeech (Whisper large-v3-turbo doladěný na češtinu) ve `whisper-server`, knihovny pro kartu si půjčí z llama.cpp; `[voice] czech`, doplněk `voice-cs`, asi 0,9 GB karty. Model je CC BY-NC 4.0, jen pro nekomerční použití, proto není součástí instalace. Bez něj, bez místa na kartě (Q4 s kontextem 128K na 8 GB) nebo po dvou chybách přepisuje Parakeet. Větu do tří slov musí slyšet i Parakeet, Whisper si jinak ze šumu vymýšlí |
 | Příprava odpovědi | model čte pokyn a jistou část přepisu už během mluvení (`golem-server/src/prepare.rs`), po konci věty jen zbytek |
 | Hlášky při čekání | než model odpoví, zazní předem namluvené „Hmm.“ nebo „Jdu na to.“ (za 0,8–1,2 s); po 2,5 s ticha se Golem ozve i na krátkou větu, u čtení zadání řekne, že čte, a při dlouhé práci se ozve po 12, 25, 50 a 90 s; `[voice] fillers` = fun / plain / off, znění `[voice.phrases.<jazyk>]`, pro jeden hlas `[voice.phrases.<jazyk>-<hlas>]` (`golem-app/src/fillers.rs`) |
 

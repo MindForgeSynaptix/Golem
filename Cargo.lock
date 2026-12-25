@@ -1789,6 +1789,7 @@ name = "golem-media"
 version = "1.4.0"
 dependencies = [
  "chrono",
+ "golem-gpu",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

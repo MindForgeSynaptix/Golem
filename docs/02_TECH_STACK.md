@@ -73,7 +73,7 @@ aktuální); kde je verze kritická, je to uvedeno.
 | Embeddings | llama-server `--embedding --pooling last` (ctx 2048; na 8GB kartě procesor, na větší GPU) | **Qwen3-Embedding-0.6B Q8_0** (zvoleno v F3; e5-small GGUF měl rozbitý tokenizér) |
 | Reranking | llama-server `--rerank` | bge-reranker-v2-m3 Q4_K_M |
 | Obrázky | stable-diffusion.cpp `sd-cli` | FLUX.2 klein 4B, Z-Image Turbo (GGUF) |
-| STT | sherpa-onnx | Parakeet TDT 0.6B v3 (25 evropských jazyků) |
+| STT | sherpa-onnx; volitelně whisper.cpp `whisper-server` b5907 na kartě | Parakeet TDT 0.6B v3 (25 evropských jazyků); čeština CzechSpeech q5_0 (CC BY-NC 4.0) |
 | VAD / wake word | sherpa-onnx | Silero VAD; oslovení „Goleme“ se pozná z přepisu |
 | TTS | sherpa-onnx | Supertonic 3 (čeština i angličtina, CPU) |
 | Hudba | audio.cpp `audiocpp_cli` | ACE-Step 1.5 Turbo (MIT) |

@@ -2,7 +2,7 @@
 //! (PCM s16le mono, z mikrofonu 16 kHz), všechno ostatní jako JSON.
 //!
 //! Klient: `listen {voice}`, zvuk…, `finish` / `stop`, `say {text, done}` (proud odpovědi), `read {text}`,
-//! `filler {text}` (hláška k větě uživatele, než model odpoví; `wait` = `think`/`reading`/`still` k delšímu tichu; přijde jako `audio` s `filler: true`), `hush`. Server: `ready`, `speech`, `partial` a `text` (`{text, command, addressed}`), `closed`,
+//! `filler {text}` (hláška k větě uživatele, než model odpoví; `wait` = `think`/`reading`/`still` k delšímu tichu; přijde jako `audio` s `filler: true`), `hush`. Server: `ready`, `speech`, `partial` a `text` (`{text, command, addressed, consent}`, `consent` = odpověď na žádost o souhlas), `closed`,
 //! `audio {rate, text}` + binární rámec, `spoken` (dořečeno), `error`.
 
 use std::sync::Arc;
@@ -298,6 +298,7 @@ fn heard(mut v: Value) -> Value {
         v["text"] = json!(said);
         v["command"] = json!(spoken::command(&said));
         v["addressed"] = json!(spoken::addressed(&said));
+        v["consent"] = json!(spoken::consent(&said));
     }
     if let Some(o) = v.as_object_mut() {
         o.remove("id");
@@ -316,7 +317,8 @@ mod tests {
         assert_eq!(v["addressed"], "nový chat.");
         assert!(v.get("id").is_none());
         let v = heard(json!({"id": 3, "event": "text", "text": "Jak se máš?"}));
-        assert!(v["command"].is_null() && v["addressed"].is_null());
+        assert!(v["command"].is_null() && v["addressed"].is_null() && v["consent"].is_null());
+        assert_eq!(heard(json!({"id": 3, "event": "text", "text": "Povoluje, povoluje."}))["consent"], true);
         let v = heard(json!({"id": 3, "event": "text", "text": "Voleme, řekni mi příběh."}));
         assert_eq!((&v["text"], &v["addressed"]), (&json!("Goleme, řekni mi příběh."), &json!("řekni mi příběh.")));
         assert_eq!(

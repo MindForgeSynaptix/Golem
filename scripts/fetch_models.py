@@ -69,6 +69,15 @@ def download(url: str, part: Path) -> None:
     raise OSError("stahování se nepodařilo")
 
 
+def pick(archive: Path, target: Path, only: list[str]) -> None:
+    """Z archivu ZIP jen vybrané soubory, rovnou do cíle."""
+    with zipfile.ZipFile(archive) as z:
+        names = {Path(i.filename).name: i for i in z.infolist() if not i.is_dir()}
+        for name in only:
+            with z.open(names[name]) as src, open(target / name, "wb") as dst:
+                shutil.copyfileobj(src, dst, CHUNK)
+
+
 def unzip(archive: Path, target: Path) -> None:
     """Rozbalí jen soubory, které zůstanou uvnitř cíle."""
     target.mkdir(parents=True, exist_ok=True)
@@ -114,7 +123,10 @@ def fetch(entry: dict) -> bool:
         print(f"  ✗ {name}: otisk {digest} nesouhlasí, soubor zahozen")
         return False
     if is_zip:
-        unzip(part, target)
+        if entry.get("only"):
+            pick(part, target, entry["only"])
+        else:
+            unzip(part, target)
         part.unlink()
         stamp.write_text(entry["sha256"])
     else:

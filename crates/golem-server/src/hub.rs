@@ -127,7 +127,7 @@ pub enum ClientMsg {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
-    Hello { version: String, running: Option<String>, language: String },
+    Hello { version: String, running: Option<String>, language: String, default_mode: String },
     Projects { projects: Vec<Value> },
     /// Obrázek jako data URL; `null` = už není uložený.
     Image { hash: String, data: Option<String> },
@@ -218,6 +218,19 @@ pub struct HubSession {
 }
 
 impl HubSession {
+    /// Režim, jak ho zná okno.
+    fn mode_name(&self) -> &'static str {
+        golem_policy::mode_name(self.mode.lock().map(|m| *m).unwrap_or(PermissionMode::Ask))
+    }
+
+    fn put_mode(&self, name: &str) -> bool {
+        let Some(m) = parse_mode(name) else { return false };
+        if let Ok(mut g) = self.mode.lock() {
+            *g = m;
+        }
+        true
+    }
+
     pub(crate) fn model(&self) -> Option<String> {
         self.model.lock().ok().and_then(|m| m.clone())
     }
@@ -686,6 +699,18 @@ impl Hub {
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// Čeká žádost ještě na odpověď?
+    pub fn approval_waits(&self, request_id: &str) -> bool {
+        self.approvals.lock().is_ok_and(|a| a.contains_key(request_id))
+    }
+
+    /// Režim nového chatu v okně (`[permissions] default_mode`), platí hned po změně.
+    pub fn default_mode(&self) -> String {
+        let c = self.env.live();
+        let m = c.get("permissions").and_then(|p| p.get("default_mode")).and_then(|v| v.as_str()).unwrap_or("ask");
+        if parse_mode(m).is_some() { m.into() } else { "ask".into() }
+    }
+
     /// Čekající žádosti o schválení (pro nově připojeného klienta).
     pub fn pending_approvals(&self) -> Vec<ServerMsg> {
         self.approvals
@@ -777,7 +802,7 @@ impl Hub {
     }
 
     /// Dotaz na schválení: všem klientům; bez klienta, po 10 min nebo bez odpovědi = ne.
-    async fn ask(&self, req: &ApprovalRequest) -> bool {
+    pub(crate) async fn ask(&self, req: &ApprovalRequest) -> bool {
         let session_id = self.running_session().await;
         let hs = match &session_id {
             Some(id) => self.sessions.lock().await.get(id).cloned(),
@@ -852,7 +877,7 @@ impl Hub {
         answer == "once" || answer == "session"
     }
 
-    fn answer(&self, request_id: &str, answer: &str) -> Result<(), String> {
+    pub(crate) fn answer(&self, request_id: &str, answer: &str) -> Result<(), String> {
         if !matches!(answer, "once" | "session" | "deny") {
             return Err(format!("neznámá odpověď {answer} (once, session, deny)"));
         }
@@ -1178,6 +1203,7 @@ impl Hub {
             // nová relace se uloží hned (objeví se v seznamu)
             session::persist(&llm, &self.store, &opened.session, &mut record, false).await?;
         }
+        let mode = record.state.get("mode").and_then(Value::as_str).map(String::from);
         let hs = Arc::new(HubSession {
             id: id.clone(),
             project,
@@ -1190,6 +1216,10 @@ impl Hub {
             mode: std::sync::Mutex::new(PermissionMode::Ask),
             allowed: std::sync::Mutex::new(HashSet::new()),
         });
+        // chat po restartu pokračuje v režimu, ve kterém byl
+        if let Some(m) = mode {
+            hs.put_mode(&m);
+        }
         self.sessions.lock().await.insert(id, hs.clone());
         Ok(self.view(&hs).await)
     }
@@ -1203,7 +1233,7 @@ impl Hub {
             let n = self.env.get(&["llm", "main", "ctx_size"])?.as_integer()?;
             u32::try_from(n).ok()
         }));
-        let mode = hs.mode.lock().map(|m| *m).unwrap_or(PermissionMode::Ask);
+        let mode = hs.mode_name();
         // běžící relaci drží běh → stav z doby před během + jeho dosavadní eventy
         let (messages, context_tokens, live_events) = match hs.session.try_lock() {
             Ok(s) => (crate::branches::session_messages(&s), s.context_tokens, Value::Null),
@@ -1231,7 +1261,7 @@ impl Hub {
             })),
             "title": title,
             "parent_id": parent_id,
-            "mode": golem_policy::mode_name(mode),
+            "mode": mode,
             "running": running.as_deref() == Some(hs.id.as_str()),
             "context_tokens": context_tokens,
             "ctx_size": ctx_size,
@@ -1242,11 +1272,20 @@ impl Hub {
     }
 
     pub async fn set_mode(&self, session_id: &str, mode: &str) -> anyhow::Result<Value> {
-        let m = parse_mode(mode)
-            .ok_or_else(|| anyhow::anyhow!("režim {mode} z UI nejde (ask, accept-edits, plan, auto)"))?;
         let hs = self.get(session_id).await?;
-        if let Ok(mut g) = hs.mode.lock() {
-            *g = m;
+        let before = hs.mode_name();
+        if !hs.put_mode(mode) {
+            anyhow::bail!("režim {mode} z UI nejde (ask, accept-edits, plan, auto)");
+        }
+        if before != hs.mode_name() {
+            // běžící chat se uloží na konci běhu
+            let s = hs.session.try_lock();
+            let mut record = hs.record.lock().await;
+            record.state["mode"] = json!(hs.mode_name());
+            if let Ok(s) = s {
+                let llm = self.env.llm_client(&self.llm_url, &[])?;
+                session::persist(&llm, &self.store, &s, &mut record, false).await?;
+            }
         }
         Ok(self.view(&hs).await)
     }
@@ -1267,7 +1306,7 @@ impl Hub {
 
     /// Spustí běh agenta na pozadí; průběh jde busem, konec jako `RunFinished`.
     pub async fn send(&self, session_id: &str, text: &str) -> anyhow::Result<()> {
-        self.send_with(session_id, text, false, vec![]).await
+        self.start(session_id, text, false, vec![], false).await
     }
 
     /// Přiložené obrázky (base64) → bloby. Typ se pozná podle obsahu, ne podle tvrzení klienta.
@@ -1304,13 +1343,25 @@ impl Hub {
             .collect()
     }
 
-    /// `voice` = zpráva přišla hlasem a odpověď se bude číst nahlas.
+    /// Zpráva od uživatele z okna nebo jeho telefonu. `voice` = přišla hlasem a odpověď se bude číst nahlas.
     pub async fn send_with(
         &self,
         session_id: &str,
         text: &str,
         voice: bool,
         images: Vec<ContentPart>,
+    ) -> anyhow::Result<()> {
+        self.start(session_id, text, voice, images, true).await
+    }
+
+    /// `owner` = úlohu zadal sám uživatel (ne bot ani API), viz [`golem_agent::Session::user_asked`].
+    async fn start(
+        &self,
+        session_id: &str,
+        text: &str,
+        voice: bool,
+        images: Vec<ContentPart>,
+        owner: bool,
     ) -> anyhow::Result<()> {
         let text = if text.trim().is_empty() && !images.is_empty() { "Co je na obrázku?" } else { text };
         if text.trim().is_empty() {
@@ -1361,6 +1412,9 @@ impl Hub {
         {
             let mut s = hs.session.lock().await;
             s.attachments = images;
+            if owner {
+                s.user_asked();
+            }
             user = crate::prepare::message(&s.messages, &hs.project, at, voice, &user);
             if let Ok(mut l) = hs.live.lock() {
                 *l = Some(LiveRun {
@@ -1819,6 +1873,30 @@ mod tests {
         assert_eq!(s, json!({"type": "run_started", "session_id": "S"}));
         assert_eq!(parse_mode("accept-edits"), Some(PermissionMode::AcceptEdits));
         assert_eq!(parse_mode("sandbox-yolo"), None, "z UI ne");
+    }
+
+    /// Výchozí režim nového chatu platí bez restartu a zvolený režim chatu přežije restart.
+    #[tokio::test]
+    async fn chat_keeps_its_mode_and_new_one_starts_in_the_default() {
+        let dir = std::env::temp_dir().join(format!("golem-rezim-{}", ulid::Ulid::new()));
+        std::fs::create_dir_all(dir.join("projekt")).unwrap();
+        let project = dir.join("projekt").to_string_lossy().to_string();
+        let store = Arc::new(SqliteStore::open(dir.join("golem.db")).await.unwrap());
+        let hub = Hub::new(crate::test_env(&dir), store.clone());
+        assert_eq!(hub.default_mode(), "ask");
+        for (set, now) in [("auto", "auto"), ("sandbox-yolo", "ask"), ("full", "ask")] {
+            std::fs::write(dir.join("config/local.toml"), format!("[permissions]\ndefault_mode = \"{set}\"\n")).unwrap();
+            assert_eq!(hub.default_mode(), now);
+        }
+        let id = hub.open(&project, None, None).await.unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!(hub.set_mode(&id, "auto").await.unwrap()["mode"], "auto");
+        assert!(hub.set_mode(&id, "full").await.is_err() && hub.set_mode(&id, "sandbox-yolo").await.is_err());
+        let again = Hub::new(crate::test_env(&dir), store.clone());
+        assert_eq!(again.open(&project, Some(&id), None).await.unwrap()["mode"], "auto");
+        // zpřísnění taky zůstane
+        assert_eq!(again.set_mode(&id, "ask").await.unwrap()["mode"], "ask");
+        let third = Hub::new(crate::test_env(&dir), store);
+        assert_eq!(third.open(&project, Some(&id), None).await.unwrap()["mode"], "ask");
     }
 
     #[test]

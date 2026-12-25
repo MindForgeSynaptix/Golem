@@ -1,4 +1,5 @@
-//! Hlas Golema nad sherpa-onnx: přepis řeči, detekce řeči a mluvení. Vše na procesoru.
+//! Hlas Golema nad sherpa-onnx: přepis řeči, detekce řeči a mluvení na procesoru. České věty umí přesněji
+//! přepsat větší model na grafické kartě (`czech.rs`).
 //!
 //! Mluví s démonem přes stdin/stdout rámci `[u32 délka JSON][u32 délka dat][JSON][data]` (LE),
 //! zvuk je PCM s16le mono. První rámec je `init` s cestami k modelům. Konec stdin = konec programu.
@@ -9,6 +10,8 @@
 //! | `listen` / `audio` / `unlisten` | proud z mikrofonu → `speech`, `partial`, `text` |
 //! | `speak` | text → `{id, rate, ms}` + zvuk |
 //! | `hush` | zahodí rozdělané i čekající mluvení |
+
+mod czech;
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -33,6 +36,8 @@ const PREROLL: usize = RATE as usize / 2;
 const GAP: usize = RATE as usize / 5;
 /// Kratší pauza, po které už se věta zkusmo přepíše; čekání na konec tak přepis nezdrží.
 const PAUSE_S: f32 = 0.25;
+/// Do kolika slov se přepis z karty ověří druhým modelem: do šumu si umí vymyslet krátkou větu („Pane“, „Konec.“).
+const DOUBT_WORDS: usize = 3;
 /// Jak často průběžně přepisovat rozdělanou větu.
 const PARTIAL_EVERY: usize = RATE as usize * 7 / 10;
 /// Nejdelší JSON a zvuk v jednom rámci (ochrana před rozbitým proudem).
@@ -224,6 +229,7 @@ fn recognizer(cfg: &Value, mic: bool) -> Result<OfflineRecognizer, String> {
 /// Uši: přepis a detekce řeči (jedno vlákno, aby se přepisy nepraly o jádra).
 struct Ears {
     stt: OfflineRecognizer,
+    czech: Option<czech::Czech>,
     /// Přepis nahrávek ve všech jazycích; načte se, až je potřeba.
     files: Option<OfflineRecognizer>,
     cfg: Value,
@@ -273,6 +279,7 @@ impl Ears {
         let silence = (cfg["silence_s"].as_f64().unwrap_or(0.5) * f64::from(RATE)) as usize;
         Ok(Self {
             stt,
+            czech: czech::Czech::start(cfg),
             files: None,
             cfg: cfg.clone(),
             vad,
@@ -283,7 +290,13 @@ impl Ears {
     }
 
     fn decode(&self, samples: &[f32]) -> String {
-        Self::decode_with(&self.stt, samples)
+        let cpu = || Self::decode_with(&self.stt, samples);
+        match self.czech.as_ref().and_then(|c| c.decode(samples)) {
+            None => cpu(),
+            // model na procesoru slyší krátká slova špatně, ale ze šumu nevyrobí nic
+            Some(t) if t.split(' ').count() <= DOUBT_WORDS && cpu().is_empty() => String::new(),
+            Some(t) => t,
+        }
     }
 
     fn decode_with(stt: &OfflineRecognizer, samples: &[f32]) -> String {

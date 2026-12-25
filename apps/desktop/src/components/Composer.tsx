@@ -31,7 +31,7 @@ export const MODES: { id: string; label: string; hint: string; icon: IconName }[
   { id: "ask", label: tr("Ptát se"), hint: tr("Před změnami a příkazy si vyžádá souhlas"), icon: "shield" },
   { id: "accept-edits", label: tr("Úpravy bez ptaní"), hint: tr("Soubory mění sám, na příkazy se ptá"), icon: "pencil" },
   { id: "plan", label: tr("Jen plán"), hint: tr("Nic nemění, navrhne postup ke schválení"), icon: "list" },
-  { id: "auto", label: tr("Automaticky"), hint: tr("Ptá se jen na to, co pravidla neznají"), icon: "play" },
+  { id: "auto", label: tr("Automaticky"), hint: tr("Ptá se jen na nebezpečné věci a po čtení cizího webu"), icon: "play" },
 ];
 
 /** Prstenec s obsazeným kontextem; klik otevře panel Kontext. */

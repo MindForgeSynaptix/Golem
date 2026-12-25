@@ -27,6 +27,9 @@ pub struct FileEntry {
     pub path: String,
     #[serde(default)]
     pub unzip: bool,
+    /// Z archivu nechat jen tyhle soubory, rovnou v cílové složce.
+    #[serde(default)]
+    pub only: Vec<String>,
     /// Jen pro sestavení GOLEMu ze zdrojů.
     #[serde(default)]
     pub build: bool,
@@ -218,7 +221,17 @@ fn inside(base: &Path, name: &Path) -> anyhow::Result<PathBuf> {
     Ok(base.join(name))
 }
 
-fn unpack(archive: &Path, name: &str, target: &Path) -> anyhow::Result<()> {
+fn unpack(archive: &Path, name: &str, target: &Path, only: &[String]) -> anyhow::Result<()> {
+    if !only.is_empty() {
+        let all = target.join(".all");
+        unpack(archive, name, &all, &[])?;
+        pick(&all, target, only)?;
+        fs::remove_dir_all(&all)?;
+        if let Some(f) = only.iter().find(|f| !target.join(f).is_file()) {
+            bail!("{name}: v archivu chybí {f}");
+        }
+        return Ok(());
+    }
     fs::create_dir_all(target)?;
     let file = std::io::BufReader::new(File::open(archive)?);
     if name.ends_with(".zip") {
@@ -250,6 +263,19 @@ fn unpack(archive: &Path, name: &str, target: &Path) -> anyhow::Result<()> {
         let mut e = e?;
         if !e.unpack_in(target)? {
             bail!("archiv míří mimo cíl: {}", e.path()?.display());
+        }
+    }
+    Ok(())
+}
+
+/// Vybrané soubory z rozbaleného archivu, ať leží v jakékoli podsložce.
+fn pick(from: &Path, to: &Path, only: &[String]) -> anyhow::Result<()> {
+    for e in fs::read_dir(from)? {
+        let e = e?;
+        if e.file_type()?.is_dir() {
+            pick(&e.path(), to, only)?;
+        } else if only.iter().any(|f| e.file_name() == f.as_str()) {
+            fs::rename(e.path(), to.join(e.file_name()))?;
         }
     }
     Ok(())
@@ -474,12 +500,12 @@ impl<'a> Job<'a> {
         }
         if f.unzip {
             self.step("unpack");
-            let (archive, name, dir) = (part.clone(), f.name().to_string(), target.clone());
+            let (archive, name, dir, only) = (part.clone(), f.name().to_string(), target.clone(), f.only.clone());
             // nejdřív stranou: poškozený archiv nebo plný disk nesmí rozbít verzi, která funguje
             tokio::task::spawn_blocking(move || {
                 let fresh = dir.join(".new");
                 let _ = fs::remove_dir_all(&fresh);
-                let done = unpack(&archive, &name, &fresh).and_then(|()| swap_in(&fresh, &dir));
+                let done = unpack(&archive, &name, &fresh, &only).and_then(|()| swap_in(&fresh, &dir));
                 let _ = fs::remove_dir_all(&fresh);
                 done
             })
@@ -523,7 +549,11 @@ pub fn to_download(root: &Path, all: &[(String, Group)], ids: &[String]) -> u64 
 
 /// Vybrané skupiny i s programem llama.cpp, když ho potřebují.
 pub fn with_required(all: &[(String, Group)], mut ids: Vec<String>) -> Vec<String> {
-    let needs = |(id, g): &(String, Group)| (g.is_model() || id == "memory") && ids.contains(id);
+    let voice = all.iter().any(|(id, _)| id == "voice") && !ids.iter().any(|i| i == "voice");
+    if voice && ids.iter().any(|i| i == "voice-cs") {
+        ids.push("voice".into());
+    }
+    let needs = |(id, g): &(String, Group)| (g.is_model() || id == "memory" || id == "voice-cs") && ids.contains(id);
     if all.iter().any(needs) && !ids.iter().any(|i| i == "llama") {
         ids.insert(0, "llama".into());
     }
@@ -727,6 +757,33 @@ mod tests {
         assert_eq!(fs::read_to_string(&exe).unwrap(), "b2");
         assert!(!root.join("model/bin/.new").exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_chosen_files_leave_the_archive() {
+        let dir = std::env::temp_dir().join(format!("golem-only-{}", golem_types::JobId::new()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut w = zip::ZipWriter::new(File::create(dir.join("a.zip")).unwrap());
+        for f in ["Release/whisper-server.exe", "Release/ggml.dll", "readme.txt"] {
+            w.start_file(f, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(f.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let out = dir.join("out");
+        let only = |n: &str| unpack(&dir.join("a.zip"), "a.zip", &out, &[n.to_string()]);
+        only("whisper-server.exe").unwrap();
+        let left: Vec<_> = fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["whisper-server.exe"]);
+        assert!(only("jiny.dll").unwrap_err().to_string().contains("jiny.dll"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn czech_speech_brings_what_it_needs() {
+        let all = read(&crate::GolemEnv::load().unwrap().root.join("config/downloads.toml")).unwrap();
+        let mut ids = with_required(&all, vec!["voice-cs".into()]);
+        ids.sort();
+        assert_eq!(ids, ["llama", "voice", "voice-cs"]);
     }
 
     #[test]

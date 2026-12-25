@@ -1,6 +1,7 @@
 //! Klient pomocného programu `golem-voice` (tools/golem-voice): přepis, poslech a mluvení.
 //! Program se spustí při prvním použití, po nečinnosti skončí (modely drží ~1 GB RAM) a po pádu
-//! ho nahradí nový při dalším požadavku. Vše běží na procesoru, GPU si nepůjčuje.
+//! ho nahradí nový při dalším požadavku. Běží na procesoru; jen přesnější čeština ([`Czech`]) na grafické
+//! kartě, když je tam místo.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,8 @@ use crate::MediaError;
 
 /// Vzorkování, které čeká přepis.
 pub const LISTEN_RATE: u32 = 16_000;
+/// Kolik paměti karty si vezme přesnější čeština (naměřeno 906 MiB).
+pub const CZECH_MIB: u64 = 950;
 /// Načtení modelů z pomalého disku trvá i desítky sekund.
 const START_LIMIT: Duration = Duration::from_secs(120);
 
@@ -35,6 +38,23 @@ pub struct Voice {
 fn one() -> f32 {
     1.0
 }
+
+/// Přesnější přepis češtiny: CzechSpeech ve `whisper-server`.
+#[derive(Debug, Clone)]
+pub struct Czech {
+    pub exe: PathBuf,
+    pub model: PathBuf,
+    /// Složka llama.cpp, odkud si půjčí knihovny pro grafickou kartu.
+    pub libs: PathBuf,
+}
+
+impl Czech {
+    pub fn installed(&self) -> bool {
+        self.exe.is_file() && self.model.is_file() && self.libs.join(CUDA).is_file()
+    }
+}
+
+const CUDA: &str = if cfg!(windows) { "ggml-cuda.dll" } else { "libggml-cuda.so" };
 
 #[derive(Debug, Clone)]
 pub struct VoiceConfig {
@@ -56,6 +76,7 @@ pub struct VoiceConfig {
     pub idle: Duration,
     /// Kam si program uloží přepis upravený pro jazyk a nápovědu jména.
     pub cache: PathBuf,
+    pub czech: Option<Czech>,
 }
 
 impl VoiceConfig {
@@ -75,6 +96,14 @@ impl VoiceConfig {
         json!({"stt": slashes(&self.stt), "vad": slashes(&self.vad), "tts": slashes(&self.tts),
                "threads": self.threads, "silence_s": self.silence_s, "language": self.language,
                "cache": slashes(&self.cache)})
+    }
+
+    /// Přesnější čeština, jen když je stažená a na kartě je pro ni teď místo: přeplněná karta by zpomalila
+    /// hlavní model víc, než přepis získá.
+    async fn czech_now(&self) -> Option<Value> {
+        let c = self.czech.as_ref().filter(|c| self.language == "cs" && c.installed())?;
+        let free = golem_gpu::telemetry::gpus().await.iter().map(|g| g.vram_total_mib.saturating_sub(g.vram_used_mib)).max();
+        (free? >= CZECH_MIB).then(|| json!({"exe": slashes(&c.exe), "model": slashes(&c.model), "libs": slashes(&c.libs)}))
     }
 }
 
@@ -250,7 +279,11 @@ impl VoiceEngine {
                 "golem-voice nemá vstup nebo výstup".into(),
             ));
         };
-        write_frame(&mut stdin, &cfg.init(), &[])
+        let mut init = cfg.init();
+        if let Some(c) = cfg.czech_now().await {
+            init["czech"] = c;
+        }
+        write_frame(&mut stdin, &init, &[])
             .await
             .map_err(failed)?;
         let (first, _) = tokio::time::timeout(START_LIMIT, read_frame(&mut stdout))
@@ -480,6 +513,7 @@ mod tests {
             silence_s: 0.5,
             idle: Duration::from_secs(1),
             cache: "neni".into(),
+            czech: None,
         });
         let err = e.transcribe(vec![]).await.unwrap_err().to_string();
         assert!(err.contains("neni.exe"), "{err}");

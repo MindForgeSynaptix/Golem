@@ -3,8 +3,9 @@
 //!
 //! Bezpečnost:
 //! - **vlastní dočasný profil** (žádné cookies ani přihlášení uživatele), stahování zakázané,
-//!   proces v Job Objectu (s GOLEMem skončí celý strom procesů), bez okna (headless; `[browser]
-//!   headless = false` pro sledování);
+//!   proces v Job Objectu (s GOLEMem skončí celý strom procesů), bez okna (headless); okno se
+//!   ukáže s `show = true` (uživatel chce stránku vidět), s `[browser] headless = false` vždy.
+//!   Každý výpis začíná tím, jestli uživatel stránku vidí;
 //! - jen `http`/`https` (žádné `file:`, `chrome:`, `javascript:`);
 //! - **hesla a platební údaje nevyplňuje** (pole `password`, `autocomplete` cc-*/…-password/
 //!   one-time-code, jména typu pass/heslo/card/cvv/iban) – udělá uživatel; navíc pravidlo
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chromiumoxide::cdp::browser_protocol::target::GetTargetsParams;
 use chromiumoxide::{Browser, Page};
 use futures::StreamExt;
 use golem_types::Risk;
@@ -125,6 +127,18 @@ struct Live {
     handler: tokio::task::JoinHandle<()>,
     child: Box<dyn process_wrap::tokio::ChildWrapper>,
     profile: PathBuf,
+    /// Má okno, které uživatel vidí.
+    visible: bool,
+}
+
+/// Odpovídá prohlížeč? Uživatel mohl viditelné okno zavřít.
+async fn alive(browser: &Browser) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(5), browser.version()).await, Ok(Ok(_)))
+}
+
+/// Je karta, se kterou GOLEM pracuje, zavřená? (Zaneprázdněná stránka zavřená není.)
+async fn tab_closed(page: &Page) -> bool {
+    matches!(tokio::time::timeout(Duration::from_secs(5), page.evaluate("1")).await, Ok(Err(_)))
 }
 
 impl Drop for Live {
@@ -151,6 +165,8 @@ pub struct BrowserHub {
     live: tokio::sync::Mutex<Option<Live>>,
     /// Prvky posledního výpisu: číslo → cíl odkazu (`None` = ne-odkaz) – pro `policy_facts`.
     last_elements: std::sync::Mutex<HashMap<usize, Option<String>>>,
+    /// Naposledy použitý prohlížeč má viditelné okno (pro hlášku modelu).
+    visible: std::sync::atomic::AtomicBool,
 }
 
 impl BrowserHub {
@@ -162,14 +178,25 @@ impl BrowserHub {
             executable,
             live: tokio::sync::Mutex::new(None),
             last_elements: std::sync::Mutex::new(HashMap::new()),
+            visible: false.into(),
         }))
+    }
+
+    /// Co má model vědět o okně: bez toho hlásil „otevřeno“ i u skryté stránky.
+    fn window_note(&self) -> &'static str {
+        if self.visible.load(std::sync::atomic::Ordering::Relaxed) {
+            "Okno: viditelné – uživatel stránku vidí."
+        } else {
+            "Okno: skryté – uživatel stránku NEVIDÍ, jen ji čteš. Chce-li ji mít otevřenou, zavolej \
+             browser_open se show=true."
+        }
     }
 
     pub fn executable(&self) -> &std::path::Path {
         &self.executable
     }
 
-    async fn launch(&self) -> Result<Live, String> {
+    async fn launch(&self, visible: bool) -> Result<Live, String> {
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let profile = std::env::temp_dir().join(format!(
             "golem-browser-{}-{}",
@@ -193,11 +220,10 @@ impl BrowserHub {
                 "--disable-features=Translate,MediaRouter,AutofillServerCommunication",
                 "--password-store=basic",
                 "--use-mock-keychain",
-                "--mute-audio",
                 "--window-size=1280,900",
             ]);
-        if self.cfg.headless {
-            cmd.arg("--headless=new");
+        if !visible {
+            cmd.args(["--headless=new", "--mute-audio"]);
         }
         cmd.arg("about:blank")
             .stdin(std::process::Stdio::null())
@@ -253,7 +279,16 @@ impl BrowserHub {
             .execute(SetDownloadBehaviorParams::new(SetDownloadBehaviorBehavior::Deny))
             .await
             .map_err(|e| format!("zákaz stahování: {e}"))?;
-        let page = match browser.pages().await.ok().and_then(|p| p.into_iter().next()) {
+        // úvodní karta se ohlásí až chvíli po připojení; bez čekání by v okně zbyla prázdná navíc
+        let mut first = None;
+        for _ in 0..20 {
+            first = browser.pages().await.ok().and_then(|p| p.into_iter().next());
+            if first.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let page = match first {
             Some(p) => p,
             None => browser
                 .new_page("about:blank")
@@ -266,31 +301,51 @@ impl BrowserHub {
             handler,
             child,
             profile,
+            visible,
         })
     }
 
-    /// Stránka běžícího prohlížeče (spustí ho, je-li třeba).
-    async fn page(&self) -> Result<Page, ToolError> {
+    /// Stránka běžícího prohlížeče (spustí ho, je-li třeba). `show` = uživatel ji chce vidět:
+    /// skrytý prohlížeč se vymění za viditelný. Viditelný zůstává, dokud ho někdo nezavře.
+    async fn page(&self, show: bool) -> Result<Page, ToolError> {
         let mut live = self.live.lock().await;
-        if let Some(l) = live.as_ref()
-            && l.browser.version().await.is_ok()
+        let show = show || !self.cfg.headless;
+        if let Some(l) = live.as_mut()
+            && (l.visible || !show)
+            && alive(&l.browser).await
         {
-            return Ok(l.page.clone());
+            if !tab_closed(&l.page).await {
+                return Ok(l.page.clone());
+            }
+            // uživatel zavřel jen GOLEMovu kartu a v okně má další: otevřít vedle nich novou
+            let targets = l.browser.execute(GetTargetsParams::default()).await;
+            if targets.is_ok_and(|t| t.result.target_infos.iter().any(|t| t.r#type == "page"))
+                && let Ok(page) = l.browser.new_page("about:blank").await
+            {
+                l.page = page;
+                return Ok(l.page.clone());
+            }
         }
         *live = None;
-        let l = self.launch().await.map_err(ToolError::Failed)?;
+        let l = self.launch(show).await.map_err(ToolError::Failed)?;
         let page = l.page.clone();
+        self.visible.store(l.visible, std::sync::atomic::Ordering::Relaxed);
         *live = Some(l);
         Ok(page)
     }
 
     async fn current_page(&self) -> Result<Page, ToolError> {
-        self.live
-            .lock()
-            .await
-            .as_ref()
-            .map(|l| l.page.clone())
-            .ok_or_else(|| ToolError::Failed("prohlížeč neběží – začni browser_open".into()))
+        let mut live = self.live.lock().await;
+        if let Some(l) = live.as_ref()
+            && alive(&l.browser).await
+        {
+            if tab_closed(&l.page).await {
+                return Err(ToolError::Failed("stránka je zavřená – začni browser_open".into()));
+            }
+            return Ok(l.page.clone());
+        }
+        *live = None;
+        Err(ToolError::Failed("prohlížeč neběží (okno je zavřené) – začni browser_open".into()))
     }
 
     /// Ukončí prohlížeč (smaže dočasný profil).
@@ -530,6 +585,8 @@ struct BrowserArgs {
     submit: bool,
     #[serde(default)]
     offset: Option<usize>,
+    #[serde(default)]
+    show: bool,
 }
 
 /// Všechny nástroje `browser_*` nad jedním prohlížečem.
@@ -552,11 +609,16 @@ pub fn browser_tools(hub: Arc<BrowserHub>) -> Vec<Arc<dyn Tool>> {
         }) as Arc<dyn Tool>
     };
     vec![
+        // `show` je povinné: nepovinné malé modely vynechávaly a stránka zůstala skrytá
         mk(
             "browser_open",
             "Otevře http(s) stránku ve vlastním prohlížeči GOLEMu (JavaScript, formuláře) a vrátí \
-             text a očíslované prvky. Na prostý text stránky stačí web fetch.",
-            json!({"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}),
+             text a očíslované prvky. Když o otevření nebo ukázání stránky \
+             požádal uživatel, dej show=true, jinak okno neuvidí. Na prostý text stránky stačí web fetch.",
+            json!({"type": "object", "properties": {
+                "url": {"type": "string"},
+                "show": {"type": "boolean", "description": "true = uživatel chtěl otevřít prohlížeč nebo stránku (ukáže se mu okno); false = jen si ji čteš sám"}
+            }, "required": ["url", "show"]}),
             Action::Open,
             Risk::Medium,
             true,
@@ -656,11 +718,14 @@ impl Tool for BrowserTool {
         let text = match self.action {
             Action::Open => {
                 let url = parse_http_url(a.url.as_deref().unwrap_or(""))?;
-                let page = hub.page().await?;
+                let page = hub.page(a.show).await?;
                 tokio::time::timeout(limit, page.goto(url.as_str()))
                     .await
                     .map_err(|_| ToolError::Timeout(hub.cfg.timeout_s))?
                     .map_err(|e| ToolError::Failed(format!("načtení {url}: {e}")))?;
+                if a.show {
+                    let _ = page.bring_to_front().await;
+                }
                 settle(&page, limit).await;
                 snapshot(hub, &page, 0, hub.cfg.max_chars).await?
             }
@@ -745,7 +810,7 @@ impl Tool for BrowserTool {
                 ));
             }
         };
-        let mut out = ToolOutput::text(true, text);
+        let mut out = ToolOutput::text(true, format!("{}\n{text}", hub.window_note()));
         out.tainted = true;
         Ok(out)
     }
@@ -771,6 +836,7 @@ mod tests {
             executable: PathBuf::from("chrome.exe"),
             live: tokio::sync::Mutex::new(None),
             last_elements: std::sync::Mutex::new(HashMap::new()),
+            visible: false.into(),
         });
         let tools = browser_tools(hub);
         let open = tools.iter().find(|t| t.spec().name == "browser_open").unwrap();
@@ -837,6 +903,7 @@ mod tests {
         assert!(out.tainted);
         let text = out.as_text();
         assert!(text.contains("Text vložený JavaScriptem"), "{text}");
+        assert!(text.starts_with("Okno: skryté"), "{text}");
         let find = |text: &str, needle: &str| -> usize {
             let line = text
                 .lines()
@@ -898,5 +965,42 @@ mod tests {
         assert_eq!(closed.as_text(), "Prohlížeč zavřen.");
         let e = tool("browser_snapshot").run(json!({}), &mut ctx).await.unwrap_err();
         assert!(e.to_string().contains("neběží"));
+    }
+
+    /// Skutečné okno na ploše: `cargo test -p golem-tools shows_real_window -- --ignored`.
+    #[tokio::test]
+    #[ignore = "otevře okno prohlížeče"]
+    async fn shows_real_window() {
+        let hub = BrowserHub::new(BrowserConfig::default()).expect("Chrome/Edge");
+        let tools = browser_tools(hub.clone());
+        let tool = |n: &str| tools.iter().find(|t| t.spec().name == n).unwrap().clone();
+        let mut ctx = ToolContext::new(std::env::temp_dir());
+        let url = std::env::var("GOLEM_TEST_URL").unwrap_or("https://example.com/".into());
+        let hidden = tool("browser_open").run(json!({"url": url}), &mut ctx).await.unwrap().as_text();
+        assert!(hidden.starts_with("Okno: skryté"), "{hidden}");
+        let shown =
+            tool("browser_open").run(json!({"url": url, "show": true}), &mut ctx).await.unwrap().as_text();
+        assert!(shown.starts_with("Okno: viditelné"), "{shown}");
+        // další krok zůstává ve stejném okně
+        let next = tool("browser_open").run(json!({"url": url}), &mut ctx).await.unwrap().as_text();
+        assert!(next.starts_with("Okno: viditelné"), "{next}");
+        // křížek okna, potom zavřená jen karta: srozumitelná chyba a čtení dál běží skrytě
+        for by_cross in [true, false] {
+            if by_cross {
+                let pid = hub.live.lock().await.as_ref().unwrap().child.id().unwrap();
+                let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string()]).output();
+            } else {
+                let page = hub.live.lock().await.as_ref().unwrap().page.clone();
+                let _ = page.close().await;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let e = tool("browser_snapshot").run(json!({}), &mut ctx).await.unwrap_err().to_string();
+            assert!(e.contains("začni browser_open"), "{by_cross}: {e}");
+            let again =
+                tool("browser_open").run(json!({"url": url}), &mut ctx).await.unwrap().as_text();
+            assert!(again.starts_with("Okno: skryté"), "{by_cross}: {again}");
+            tool("browser_open").run(json!({"url": url, "show": true}), &mut ctx).await.unwrap();
+        }
+        hub.close().await;
     }
 }

@@ -409,7 +409,7 @@ pub fn title_from(text: &str) -> String {
 /// Nový stav relace; zkoušenou variantu sebezlepšování relace nezná, drží ji jen záznam.
 fn next_state(old: &serde_json::Value, s: &Session) -> serde_json::Value {
     let mut state = session_state(s);
-    for k in ["variant", "model"] {
+    for k in ["variant", "mode", "model"] {
         if let Some(v) = old.get(k) {
             state[k] = v.clone();
         }
@@ -469,6 +469,8 @@ pub fn restore_state(s: &mut Session, state: &serde_json::Value) {
         .get("tainted")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    // neví se, odkud obsah přišel; uvolní to až nová zpráva uživatele
+    s.fresh.web = s.tainted;
 }
 
 #[cfg(test)]

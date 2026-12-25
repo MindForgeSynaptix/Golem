@@ -73,12 +73,19 @@ def embed_on_card(cfg: dict, free: float) -> bool:
     return {"gpu": True, "cpu": False}.get(e.get("device", "auto"), free >= 11_000)
 
 
-def auto_moe_cache(cfg: dict, need: dict, ctx: int, model: Path, least: int) -> int:
+def czech_on_card(cfg: dict) -> bool:
+    """Bude hlas přepisovat češtinu na kartě?"""
+    v = cfg.get("voice", {})
+    on = v.get("enabled") and v.get("czech") and cfg.get("app", {}).get("language", "cs") == "cs"
+    return bool(on and v.get("czech_model") and resolve(v["czech_model"]).is_file())
+
+
+def auto_moe_cache(cfg: dict, need: dict, ctx: int, model: Path, least: int, czech: bool = False) -> int:
     """Velikost cache expertů podle počítače, 0 = nevejde se. Stejný výpočet má golem-daemon (`auto_moe_cache`)."""
     ram, free = mem_gb(), card_free_mib()
     if ram is None or free is None:
         return 0
-    room = free - (1060 if embed_on_card(cfg, free) else 0)
+    room = free - (1060 if embed_on_card(cfg, free) else 0) - (950 if czech else 0)
     need_mib = need["base_mib"] + need["per_1k_ctx_mib"] * ctx / 1024
     size = model.stat().st_size / 2**20
     if room >= need_mib + size or ram[0] * 1024 < size + 6000:
@@ -127,12 +134,14 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
     plain = m.get("moe_cache")
     tuned = m.get("moe_fast", {}) if plain and new_llama and m.get("mtp", True) else {}
     moe_mib = m.get("moe_cache_mib", -1) if plain else 0
+    # místo pro přesnější češtinu hlasu, jen když vedle něj zbude na cache
+    czech = bool(plain) and czech_on_card(cfg) and auto_moe_cache(cfg, plain, ctx, model, max(moe_mib, 500), True) > 0
     if moe_mib > 0:         # ruční velikost: rychlejší sestava, jen když se vedle ní vejde
-        tuned = tuned if tuned and auto_moe_cache(cfg, tuned, ctx, model, moe_mib) else {}
+        tuned = tuned if tuned and auto_moe_cache(cfg, tuned, ctx, model, moe_mib, czech) else {}
     elif moe_mib < 0:
-        moe_mib = auto_moe_cache(cfg, tuned, ctx, model, 1400) if tuned else 0
+        moe_mib = auto_moe_cache(cfg, tuned, ctx, model, 1400, czech) if tuned else 0
         if not moe_mib:
-            tuned, moe_mib = {}, auto_moe_cache(cfg, plain, ctx, model, 500)
+            tuned, moe_mib = {}, auto_moe_cache(cfg, plain, ctx, model, 500, czech)
     if moe_mib > 0 and help_text and not supports(help_text, "--moe-cache-mib"):
         skipped.append("--moe-cache-mib")
         moe_mib = 0

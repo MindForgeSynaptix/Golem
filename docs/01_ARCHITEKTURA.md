@@ -106,7 +106,7 @@ Agent: image_generate ─► GPU arbiter: požádá o lease "diffusion" (potřeb
 
 ### 4.3 Hlas (full-duplex)
 ```
-Mikrofon ─► VAD (Silero) ─► [wake word / push-to-talk] ─► STT (Parakeet)
+Mikrofon ─► VAD (Silero) ─► [wake word / push-to-talk] ─► STT (CzechSpeech / Parakeet)
   ─► Agent (voice mode: reasoning off, krátké odpovědi) ─► věty ─► TTS stream ─► reproduktor
   ◄─ barge-in: VAD během řeči ⇒ zastav TTS + zruš generování
 ```

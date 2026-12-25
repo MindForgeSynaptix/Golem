@@ -72,6 +72,8 @@ pub struct BotConfig {
     pub mode: String,
     pub modes: Vec<String>,
     pub approvals: bool,
+    /// Po kolika sekundách bez odpovědi přijde i žádost z chatu, který nevede tenhle bot (0 = hned).
+    pub approvals_after_s: u64,
     pub notify_tasks: bool,
     /// Posílat i ostatní oznámení Golema (`[notifications] telegram|discord`)?
     pub notify_all: bool,
@@ -96,6 +98,7 @@ impl BotConfig {
                 .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()))
                 .unwrap_or_else(|| ["ask", "plan", "accept-edits"].map(String::from).to_vec()),
             approvals: flag("approvals").unwrap_or(true),
+            approvals_after_s: get("approvals_after_s").and_then(|v| v.as_integer()).map_or(60, |n| n.clamp(0, 540) as u64),
             notify_tasks: flag("notify_tasks").unwrap_or(true),
             notify_all: match app {
                 ChatApp::Telegram => notes.telegram,
@@ -982,44 +985,71 @@ impl ChatBot {
         let mut out = self.hub.out.subscribe();
         loop {
             match out.recv().await {
-                Ok(ServerMsg::ApprovalRequest { request_id, tool, args, reason, risk, .. })
-                    if self.cfg.approvals =>
-                {
-                    let text = format!(
-                        "🔐 Agent žádá o povolení\nNástroj: {tool} (riziko {})\nPravidlo: {reason}\n\n{}",
-                        serde_json::to_value(risk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
-                        approval_detail(&args)
-                    );
-                    let kb: Buttons = vec![
-                        [("Povolit jednou", "once"), ("V relaci", "session"), ("Zamítnout", "deny")]
-                            .map(|(label, answer)| (label.to_string(), format!("ap:{request_id}:{answer}")))
-                            .to_vec(),
-                    ];
-                    let mut sent = Vec::new();
-                    for user in self.owners() {
-                        if let Some(m) = self.send(&user, &text, Some(kb.clone())).await {
-                            sent.push(SentApproval { chat: user, msg: m, text: text.clone() });
-                        }
-                    }
-                    if let Ok(mut a) = self.approval_msgs.lock() {
-                        a.insert(request_id, sent);
+                Ok(m @ ServerMsg::ApprovalRequest { .. }) if self.cfg.approvals => {
+                    // kdo sedí u okna, odpoví tam; sem přijde, jen co zůstalo viset
+                    let wait = self.cfg.approvals_after_s;
+                    if wait == 0 || self.runs(&m) {
+                        self.send_approval(m).await;
+                    } else {
+                        let me = self.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_secs(wait)).await;
+                            if let ServerMsg::ApprovalRequest { request_id, .. } = &m
+                                && me.hub.approval_waits(request_id)
+                            {
+                                let id = request_id.clone();
+                                me.send_approval(m).await;
+                                // vyřízená během odesílání: výsledek už nikdo nedopíše
+                                if !me.hub.approval_waits(&id) {
+                                    me.close_approval(&id, "→ vyřízeno jinde").await;
+                                }
+                            }
+                        });
                     }
                 }
                 Ok(ServerMsg::ApprovalResolved { request_id, answer }) => {
-                    let msgs = self
-                        .approval_msgs
-                        .lock()
-                        .ok()
-                        .and_then(|mut a| a.remove(&request_id))
-                        .unwrap_or_default();
-                    for a in msgs {
-                        self.edit(&a.chat, &a.msg, &format!("{}\n\n→ {}", a.text, answer_label(&answer)), None)
-                            .await;
-                    }
+                    self.close_approval(&request_id, &format!("→ {}", answer_label(&answer))).await;
                 }
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => return,
             }
+        }
+    }
+
+    /// Vede chat, který se ptá, právě tenhle bot?
+    fn runs(&self, m: &ServerMsg) -> bool {
+        let ServerMsg::ApprovalRequest { session_id: Some(id), .. } = m else { return false };
+        let active = self.active.lock().map(|a| a.clone()).unwrap_or_default();
+        active.iter().any(|c| self.chat(c).session_id.as_ref() == Some(id))
+    }
+
+    async fn close_approval(&self, request_id: &str, result: &str) {
+        let msgs = self.approval_msgs.lock().ok().and_then(|mut a| a.remove(request_id)).unwrap_or_default();
+        for a in msgs {
+            self.edit(&a.chat, &a.msg, &format!("{}\n\n{result}", a.text), None).await;
+        }
+    }
+
+    async fn send_approval(&self, m: ServerMsg) {
+        let ServerMsg::ApprovalRequest { request_id, tool, args, reason, risk, .. } = m else { return };
+        let text = format!(
+            "🔐 Agent žádá o povolení\nNástroj: {tool} (riziko {})\nPravidlo: {reason}\n\n{}",
+            serde_json::to_value(risk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+            approval_detail(&args)
+        );
+        let kb: Buttons = vec![
+            [("Povolit jednou", "once"), ("V relaci", "session"), ("Zamítnout", "deny")]
+                .map(|(label, answer)| (label.to_string(), format!("ap:{request_id}:{answer}")))
+                .to_vec(),
+        ];
+        let mut sent = Vec::new();
+        for user in self.owners() {
+            if let Some(m) = self.send(&user, &text, Some(kb.clone())).await {
+                sent.push(SentApproval { chat: user, msg: m, text: text.clone() });
+            }
+        }
+        if let Ok(mut a) = self.approval_msgs.lock() {
+            a.insert(request_id, sent);
         }
     }
 

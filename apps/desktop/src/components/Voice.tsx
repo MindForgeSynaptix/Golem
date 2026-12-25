@@ -78,7 +78,7 @@ export function VoiceStrip() {
         : hearing
           ? tr("Poslouchám")
           : asks
-            ? tr("Řekni povoluji, nebo zamítám")
+            ? tr("Řekni „ano, povoluji“, nebo „ne“")
             : working
               ? tr("Golem pracuje")
               : mode === "dictate"

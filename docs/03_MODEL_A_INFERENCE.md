@@ -324,7 +324,7 @@ musí rozhodovat o VRAM (kap. 9).
 | `llm-main` | 5–7 GB (dle `--fit` / expert cache) | výchozí držitel GPU |
 | `diffusion` | 4–7 GB | **Strata:** `POST /v1/vram {"reserve_mib": N}` uvolní část expert cache, model běží dál pomaleji; **llama.cpp:** uloží KV sloty, uspí/restartuje LLM s menším `-ngl`. Pak spustí sd-server |
 | `music` / `sfx` | 4–8 GB | totéž, media worker |
-| `stt-gpu` | ~1 GB | Whisper na GPU jen když se vejde; Parakeet běží na CPU |
+| `stt-gpu` | ~1 GB | přesnější čeština hlasu (CzechSpeech): bez leasu, spustí se jen s 950 MiB volné karty a démon o ně zmenší cache expertů, když je model stažený a na cache ještě zbude (Q4 na 8 GB ne); Parakeet běží na CPU |
 | `train-local` | 6–8 GB | exkluzivně; hlavní LLM na CPU-only nebo vypnutý (trénink vždy vytlačí inferenci – stejně jako v Unsloth Studiu) |
 
 Pravidla: jeden exkluzivní lease velkých úloh, fronta s prioritami (interaktivní > pozadí),

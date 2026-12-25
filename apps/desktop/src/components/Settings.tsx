@@ -23,6 +23,7 @@ const MODE_OPTIONS = [
   { value: "accept-edits", label: tr("Soubory měnit bez ptaní") },
   { value: "plan", label: tr("Jen navrhovat plán") },
 ];
+const NEW_CHAT_MODES = [...MODE_OPTIONS, { value: "auto", label: tr("Automaticky") }];
 const EFFORT = [
   { value: "low", label: tr("Krátce") },
   { value: "medium", label: tr("Běžně") },
@@ -48,7 +49,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
   {
     title: tr("Práce agenta"),
     rows: [
-      { path: "permissions.default_mode", label: tr("Výchozí režim"), hint: tr("Kdy se Golem ptá na svolení"), options: MODE_OPTIONS },
+      { path: "permissions.default_mode", label: tr("Oprávnění v novém chatu"), hint: tr("Kdy se Golem ptá na svolení. V chatu to kdykoli přepneš u pole zprávy."), options: NEW_CHAT_MODES },
       { path: "agent.max_turns", label: tr("Nejvyšší počet kroků na jeden úkol"), min: 5, max: 500 },
       { path: "agent.guards.verify_on_stop", label: tr("Připomenout kontrolu výsledku"), hint: tr("Když agent skončí a změněný kód ještě nespustil") },
       { path: "agent.guards.plan_gate", label: tr("Nejdřív plán, potom kód") },
@@ -61,7 +62,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       { path: "web.enabled", label: tr("Hledání a čtení na webu") },
       { path: "browser.enabled", label: tr("Prohlížeč"), hint: tr("Otevírání stránek, klikání a snímky") },
-      { path: "browser.headless", label: tr("Prohlížeč pracuje skrytě"), hint: tr("Vypnuté = okno prohlížeče je vidět") },
+      { path: "browser.headless", label: tr("Prohlížeč pracuje skrytě"), hint: tr("Když řekneš „otevři mi…“, okno se ukáže. Vypnuté = okno je vidět vždy.") },
       { path: "screen.enabled", label: tr("Ovládání oken Windows") },
       { path: "lsp.enabled", label: tr("Kontrola kódu při psaní"), hint: tr("Chyby hlásí jazykový server projektu") },
       { path: "mcp.enabled", label: tr("Připojené služby (MCP)") },
@@ -93,6 +94,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
       { path: "media.audio.enabled", label: tr("Hudba a zvukové efekty") },
       { path: "media.video.enabled", label: tr("Video") },
       { path: "voice.enabled", label: tr("Hlas"), hint: tr("Diktování, hovor a čtení odpovědí") },
+      { path: "voice.czech", label: tr("Přesnější čeština"), hint: tr("Hlasu rozumí asi dvakrát lépe. Stáhneš ji v Lokálních modelech; potřebuje kartu NVIDIA a vezme asi 1 GB její paměti, takže Golem píše o něco pomaleji. Vedle modelu Q4 se na 8GB kartu nevejde.") },
       { path: "voice.barge_in", label: tr("Golema jde v hovoru přerušit") },
       { path: "voice.fillers", label: tr("Hlášky při čekání"), hint: tr("„Hmm.“ nebo „Jdu na to.“, než začne odpověď, a „Ještě na tom pracuju.“, když to trvá déle. Znění změníš v Pokročilých."), options: FILLERS },
       { path: "voice.push_to_talk", label: tr("Klávesa pro mluvení") },
@@ -652,7 +654,7 @@ const chatRows = (app: ChatApp, name: string): Row[] => [
   { path: `connectors.${app}.enabled`, label: tr("{0} zapnutý", name) },
   { path: `connectors.${app}.project`, label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt"), folder: true },
   { path: `connectors.${app}.mode`, label: tr("Kdy se ptá na svolení"), options: MODE_OPTIONS },
-  { path: `connectors.${app}.approvals`, label: tr("Posílat žádosti o svolení"), hint: tr("I z práce, kterou jsi zadal v tomhle okně") },
+  { path: `connectors.${app}.approvals`, label: tr("Posílat žádosti o svolení"), hint: tr("Z práce v tomhle okně, až když tu minutu neodpovíš") },
   { path: `connectors.${app}.notify_tasks`, label: tr("Posílat výsledky rutin") },
   { path: `notifications.${app}`, label: tr("Posílat i ostatní oznámení") },
   { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Bez toho bot po zavření okna přestane odpovídat") },
@@ -774,7 +776,12 @@ export function Settings() {
     // hned ukázat, démon pak pošle skutečný stav
     if (data) setData({ ...data, fields: data.fields.map((f) => (f.path === path ? { ...f, value: (value ?? f.default) as SettingField["value"] } : f)) });
     panel<SettingsState>({ op: "setting_set", path, value })
-      .then((d) => (setData(d), setNote(null)))
+      .then((d) => {
+        setData(d);
+        setNote(null);
+        const mode = path === "permissions.default_mode" && d.fields.find((f) => f.path === path)?.value;
+        if (typeof mode === "string") useGolem.getState().setDefaultMode(mode);
+      })
       .catch((e: Error) => {
         setNote(e.message);
         void panel<SettingsState>({ op: "settings" }).then(setData);

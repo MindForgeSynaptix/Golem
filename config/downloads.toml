@@ -306,6 +306,27 @@ path = "model/bin/sherpa"
 unzip = true
 license = "Apache-2.0"
 
+[voice-cs]
+name = "Přesnější čeština pro hlas"
+about = "hlasovým povelům a diktování rozumí Golem asi dvakrát lépe; potřebuje kartu NVIDIA a doplněk Hlas, jen pro nekomerční použití"
+
+[[voice-cs.file]]
+url = "https://huggingface.co/moravianai/CzechSpeech/resolve/main/ggml-czechspeech-q5_0.bin"
+size = 574041195
+sha256 = "59c0ac8a7b12ee9f463ce68c6276b26caae36b1af6c949c71cf93a3cb92595bf"
+path = "model/voice/czechspeech/ggml-czechspeech-q5_0.bin"
+license = "CC-BY-NC-4.0 (Moravian AI, jen nekomerční použití)"
+
+# Knihovny pro grafickou kartu si půjčí z llama.cpp; vyzkoušené jsou jen tyhle dvě verze spolu.
+[[voice-cs.file]]
+url = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip"
+size = 9168428
+sha256 = "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b"
+path = "model/bin/whisper"
+unzip = true
+only = ["whisper-server.exe", "whisper.dll"]
+license = "MIT"
+
 [audio]
 name = "Hudba a zvuky"
 about = "skladby, písně a zvukové efekty"

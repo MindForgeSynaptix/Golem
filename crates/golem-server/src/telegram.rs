@@ -316,11 +316,16 @@ mod tests {
     }
 
     async fn bot_with(public: Option<PublicBot>) -> (Arc<ChatBot>, Arc<Mock>, Arc<Hub>, watch::Sender<bool>) {
+        bot_waiting(public, 0).await
+    }
+
+    async fn bot_waiting(public: Option<PublicBot>, approvals_after_s: u64) -> (Arc<ChatBot>, Arc<Mock>, Arc<Hub>, watch::Sender<bool>) {
         let (url, mock) = mock_api().await;
         let dir = std::env::temp_dir().join(format!("golem-tg-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(golem_store::SqliteStore::open(dir.join("golem.db")).await.unwrap());
-        let hub = Hub::new(test_env(&dir), store);
+        // bez skutečných oznámení Windows
+        let hub = Hub::new_with_notifier(test_env(&dir), store, golem_app::notify::Notifier::for_tests(Default::default()));
         let cfg = BotConfig {
             owners: vec![OWNER.to_string()],
             notify_all: false,
@@ -328,6 +333,7 @@ mod tests {
             mode: "ask".into(),
             modes: vec!["ask".into(), "plan".into(), "accept-edits".into()],
             approvals: true,
+            approvals_after_s,
             notify_tasks: true,
             max_age_s: 300,
             state_file: dir.join("telegram/state.json"),
@@ -422,6 +428,38 @@ mod tests {
         let _ = stop.send(true);
     }
 
+    /// Na co uživatel odpoví v okně, to do Telegramu nechodí; co zůstane viset, přijde.
+    #[tokio::test]
+    async fn answered_requests_stay_in_the_window() {
+        let (_bot, mock, hub, stop) = bot_waiting(None, 1).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ask = |command: &str| {
+            let (hub, args) = (hub.clone(), json!({"command": command}));
+            tokio::spawn(async move {
+                hub.ask(&golem_agent::ApprovalRequest { tool: "shell".into(), args, reason: "x".into(), risk: golem_types::Risk::Medium, scope: String::new() }).await
+            })
+        };
+        let pending = |hub: &Hub| hub.pending_approvals().into_iter().find_map(|m| match m {
+            ServerMsg::ApprovalRequest { request_id, .. } => Some(request_id),
+            _ => None,
+        });
+        let quick = ask("dir");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        hub.answer(&pending(&hub).unwrap(), "once").unwrap();
+        assert!(quick.await.unwrap());
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(mock.calls.lock().unwrap().is_empty(), "vyřízeno v okně");
+
+        let slow = ask("git push");
+        let calls = wait_calls(&mock, 1).await;
+        assert!(calls[0].1["text"].as_str().unwrap().contains("git push"));
+        hub.answer(&pending(&hub).unwrap(), "deny").unwrap();
+        assert!(!slow.await.unwrap());
+        let calls = wait_calls(&mock, 2).await;
+        assert!(calls[1].1["text"].as_str().unwrap().ends_with("→ ✗ Zamítnuto"));
+        let _ = stop.send(true);
+    }
+
     /// Start bez kódu: bot řekne, co dál, a napíše znovu, až uživatel v okně odpoví.
     #[tokio::test]
     async fn plain_start_is_confirmed_in_the_window() {
@@ -511,10 +549,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("golem-tg-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(golem_store::SqliteStore::open(dir.join("golem.db")).await.unwrap());
-        let hub = Hub::new(test_env(&dir), store);
+        // bez skutečných oznámení Windows
+        let hub = Hub::new_with_notifier(test_env(&dir), store, golem_app::notify::Notifier::for_tests(Default::default()));
         let cfg = BotConfig {
             owners: vec![OWNER.to_string()], notify_all: false, project: None, mode: "ask".into(),
-            modes: vec!["ask".into()], approvals: true, notify_tasks: false, max_age_s: 300,
+            modes: vec!["ask".into()], approvals: true, approvals_after_s: 0, notify_tasks: false, max_age_s: 300,
             state_file: dir.join("s.json"),
             public: None,
         };
