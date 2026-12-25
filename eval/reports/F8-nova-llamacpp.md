@@ -144,6 +144,8 @@ Démon při startu změří volnou paměť karty a RAM a sestavu zvolí sám ([d
 
 ¹ Změřeno na b13710 s původním nastavením.
 
+- Když si část karty vezme jiný program (Brave 264 MiB), na předvídání nezbude místo a Golem zvolí cache 1 600 MiB bez něj:
+  46 / 41 tok/s, první token 8,4 s. Otevřený prohlížeč tedy nevadí.
 - Nemotron a Bonsai cache ani předvídání nemají, nová verze je nezrychlila ani nezpomalila.
 - Rezerva karty je 400 MiB. S 250 MiB (Golem 1.2.0) začínal ovladač odkládat do RAM a první token se prodloužil z 8 na 20 s.
 - Funkční test 8/8, úloha agenta (napsat program a testy, spustit je) 34 s, obrázek, hledání v dokumentech i vrácení modelu po půjčce karty v pořádku.
