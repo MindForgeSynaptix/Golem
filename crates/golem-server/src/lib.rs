@@ -17,8 +17,11 @@ mod kb;
 mod train;
 mod settings;
 mod skills;
+pub mod chatbot;
+pub mod discord;
+pub mod link;
+mod modules;
 pub mod telegram;
-mod telegram_link;
 
 use std::path::Path;
 use std::sync::Arc;

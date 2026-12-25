@@ -186,7 +186,7 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
     for (const p of s.projects) if (!s.sessions[p.path]) s.toggleProject(p.path, true);
   }, [filter === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const go = (v: "routines" | "memory" | "monitor" | "skills" | "evolve" | "train" | "documents" | "settings") => {
+  const go = (v: "routines" | "memory" | "monitor" | "skills" | "evolve" | "train" | "documents" | "modules" | "settings") => {
     setView(v);
     onPick?.();
   };
@@ -221,6 +221,17 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
           <span className="flex-1">{tr("Vytvořit")}</span>
           <Icon name="chevron" size={15} className="text-rock-400" />
         </Menu>
+        <button
+          type="button"
+          disabled={!online}
+          onClick={() => go("modules")}
+          title={tr("Přidat Golemovi nové schopnosti")}
+          aria-current={view === "modules" ? "page" : undefined}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left disabled:opacity-50 ${view === "modules" ? "bg-rock-700/80" : "text-chalk-dim hover:bg-rock-800 hover:text-chalk"}`}
+        >
+          <Icon name="plug" />
+          {tr("Moduly")}
+        </button>
       </div>
 
       <div className="mt-5 flex items-center justify-between px-4 pb-1">
@@ -266,7 +277,18 @@ export function Sidebar({ onPick }: { onPick?: () => void }) {
       </nav>
 
       <div className="flex items-center gap-2.5 border-t border-rock-700 px-3 py-2">
-        <img src={logo} alt="" width={44} height={44} className={`head h-11 w-11 ${running ? "awake" : ""}`} />
+        <button
+          type="button"
+          onClick={() => {
+            newSession();
+            onPick?.();
+          }}
+          aria-label={tr("Úvodní stránka")}
+          title={tr("Úvodní stránka")}
+          className="shrink-0 rounded-full hover:brightness-125"
+        >
+          <img src={logo} alt="" width={44} height={44} className={`head h-11 w-11 ${running ? "awake" : ""}`} />
+        </button>
         <div className="min-w-0 flex-1 leading-tight">
           <div className="font-display text-[15px] font-semibold">Golem {__APP_VERSION__}</div>
           <div className="flex items-center gap-1.5 truncate text-[12.5px] text-rock-400" title={why ?? undefined}>

@@ -370,6 +370,14 @@ uvažování.
 - ✅ Přechod Golema na b13710 (verze 1.3.0): sestavu volí sám při startu (cache expertů, MTP, načtení modelu, kde běží embedding), docs/03 kap. 2
 - E2–E8 (vlastní engine) odložené, brána E1 nevyšla
 
+**Moduly a zprávy z telefonu (25. 12. 2026):**
+
+- ✅ Obchod s moduly: nabídka `config/modules.toml`, instalace, vypnutí, oprava a odebrání z okna i `golem module`; první modul Transcripta vyzkoušený od stažení po shrnutí videa agentem (docs/04)
+- ✅ Discord vedle Telegramu se společným jádrem a průvodcem; zkoušeno s náhradním serverem, skutečná brána Discordu odpověděla, přihlášení čeká na bota uživatele
+- WhatsApp zatím ne (rozhodnutí uživatele)
+- ✅ okno: Zpět na podstránkách, logo vede na úvodní stránku, odkaz na bota otevře rovnou nainstalovaný
+  Telegram, Start bez kódu potvrdí uživatel v okně, místo pro zálohy se vybírá v Monitoringu
+
 ## Průběžně ve všech fázích
 
 Bezpečnostní sada v CI, benchmark po každé větší změně (regrese rychlosti i kvality),

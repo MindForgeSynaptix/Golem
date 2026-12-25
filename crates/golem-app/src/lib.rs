@@ -14,6 +14,7 @@ pub mod hf;
 pub mod kb;
 pub mod kvslots;
 pub mod media;
+pub mod modules;
 pub mod sounds;
 pub mod video;
 pub mod voice;

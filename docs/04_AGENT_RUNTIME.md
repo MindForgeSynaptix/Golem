@@ -117,9 +117,12 @@ Obrázky z výsledku (PNG a JPEG, nejvýš 10 z jednoho volání) dostane model,
 jinak se mu napíše, že je nevidí a nemá hádat. Do kontextu jde nejvýš
 24 000 znaků z jednoho výsledku nástroje, aby se vešla celá stránka webu nebo přepisu; delší výstup se zkrátí uprostřed.
 
-Příklad je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí: server patří do
-`config/mcp.local.json`, složka s její dovedností do `[skills] external_dirs` v `config/local.toml`. Obojí je místní,
-takže v nové instalaci Golema se nastavuje znovu.
+**Obchod s moduly** (25. 12. 2026, `golem-app/src/modules.rs`): nabídka je v `config/modules.toml`, další modul se přidá
+záznamem bez programování. Instalace stáhne soubory s pevným otiskem do `data/modules`, spustí kroky přípravy (Python a
+knihovny přes přibalené `uv`), zkusmo spustí server a zapíše ho do `data/modules/mcp.json`, který se čte jako další
+soubor se servery; dovednosti modulu se přidají ke zdrojům dovedností. První je
+[Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí. Kdo si ji zapojil sám
+(`config/mcp.local.json` a `[skills] external_dirs`), tomu platí dál jeho zapojení a obchod ji ukáže jako připojenou.
 
 Nástroj `web` (F2): `search` přes vyhledávač z `[web]` (DuckDuckGo bez klíče, vlastní SearXNG
 nebo Brave API s klíčem z proměnné prostředí) a `fetch` (readability + HTML → Markdown, „Zdroj:“

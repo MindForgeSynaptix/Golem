@@ -103,6 +103,17 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
   jen z `[connectors.telegram] modes` (ne auto/sandbox-yolo).
   Průvodce v okně (25. 12. 2026): token jde z pole rovnou do Credential Manageru, model ani chat ho nevidí;
   telefon se přidá jen jednorázovým kódem, který platí 30 minut a funguje jen v soukromém chatu.
+- Párování Telegramu a Discordu: přístup dostane jen ten, kdo pošle kód z okna Golema, nebo koho uživatel
+  v okně potvrdí. Potvrzení se nabídne po `/start` bez kódu, jen během párování a nejvýš pěti lidem; do té
+  doby jim bot pošle jedinou pevnou větu.
+- Odkazy z okna otevírá příkaz `open_link`: jen `https:`, `http:` a `tg://resolve?` bez mezer a uvozovek.
+- Discord (25. 12. 2026): stejná pravidla jako Telegram (společný kód `golem-server/src/chatbot.rs`). Bot odebírá jen
+  soukromé zprávy (`DIRECT_MESSAGES`), na serveru nic nečte a zve se s nulovými oprávněními; odpověď agenta nikoho
+  neoznačí (`allowed_mentions`), příkazy z nabídky fungují jen v soukromém chatu.
+- Moduly (25. 12. 2026): spustit jde jen to, co je v `config/modules.toml` s pevnou adresou, velikostí a SHA-256.
+  Instalaci spouští uživatel tlačítkem (nebo `golem module install`), agent ji jen nabídne; tím také dává souhlas se
+  serverem MCP. Závislosti drží zámek programu (`uv sync --frozen`), vše leží v `data/modules`. Volání nástrojů
+  modulu dál hlídají pravidla jako u každého serveru MCP.
 - Persony s policy profilem (F2): profil jen zpřísňuje (rozhoduje přísnější z výchozí policy
   a profilu), na nic se neptají (zamítnutí místo dotazu), nemají subagenty, instrukce projektu
   ani skilly vlastníka a běží v `data/personas/<id>/workspace`. Veřejný chatbot na Telegramu
@@ -187,7 +198,7 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
 | Checkpointy úloh | durable workflow – stav po každém kroku; pokračování po restartu/pádu |
 | Rollback | soubory (snapshoty), skilly/prompty (git), modely (registry), konfigurace (verze) |
 | Kvóty | max tokenů/čas/úloh na relaci, cloud rozpočet, disk pro bloby |
-| Zálohy | denní snapshot `data/` (SQLite backup API, LanceDB, bloby) s rotací. F2 ✅: SQLite přes `VACUUM INTO` + `integrity_check` + ověření hash řetězu, manifest s BLAKE3, bez `kv-slots`/`logs`/`auth.token`, rotace `keep_days` s `keep_min`, volitelně `sync_dir` – [F2-zalohy](../eval/reports/F2-zalohy.md) |
+| Zálohy | denní snapshot `data/` (SQLite backup API, LanceDB, bloby) s rotací. F2 ✅: SQLite přes `VACUUM INTO` + `integrity_check` + ověření hash řetězu, manifest s BLAKE3, bez `kv-slots`/`modules`/`logs`/`auth.token`, rotace `keep_days` s `keep_min`, volitelně `sync_dir` – [F2-zalohy](../eval/reports/F2-zalohy.md) Místo se volí v Monitoringu (třeba externí disk, `backup.dir`), platí hned; bez připojeného disku se nezálohuje a Golem to jednou ohlásí |
 | Disaster recovery | obnova ze zálohy + replay event logu. F2 ✅: `golem backup restore` (zastavený démon, nejdřív `verify`, současná data se jen odsunou do `data/.pre-restore-*`, eventy novější než záloha se připojí, jen když navazují na řetěz) |
 
 ## 7. Supply chain a integrita modelů

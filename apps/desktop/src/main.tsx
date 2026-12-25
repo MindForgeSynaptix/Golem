@@ -1,9 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { openLinksOutside } from "./links";
 import { useGolem } from "./store";
 import { levels, useVoice } from "./voice";
 import "./styles.css";
+
+openLinksOutside();
 
 // vývoj: store v konzoli (window.golem.getState())
 if (import.meta.env.DEV) Object.assign(window, { golem: useGolem, golemVoice: useVoice, golemLevels: levels });

@@ -992,6 +992,7 @@ impl GolemEnv {
                 .into_iter()
                 .map(|d| (d, SkillSource::External)),
         );
+        sources.extend(crate::modules::skill_dirs(&self.root).into_iter().map(|d| (d, SkillSource::External)));
         // dovednosti, které si uživatel uložil pro Claude Code, zná Claude i v Golemovi
         let claude = self.model.as_deref().is_some_and(|m| m.starts_with("anthropic/"))
             && self.get(&["skills", "claude_code"]).and_then(|v| v.as_bool()) == Some(true);
@@ -1034,10 +1035,11 @@ impl GolemEnv {
     }
 
     /// Soubory s MCP servery: GOLEM `config/mcp.json` a místní `config/mcp.local.json` (git ho
-    /// nesleduje – patří tam servery s cestami tohohle počítače), projekt `.golem/mcp.json`.
+    /// nesleduje – patří tam servery s cestami tohohle počítače), moduly z obchodu
+    /// ([`crate::modules`]), projekt `.golem/mcp.json`.
     pub fn mcp_files(&self, project: &Path) -> Vec<PathBuf> {
         let config = self.root.join("config");
-        let mut files = vec![config.join("mcp.json"), config.join("mcp.local.json")];
+        let mut files = vec![config.join("mcp.json"), config.join("mcp.local.json"), crate::modules::mcp_file(&self.root)];
         let proj = project.join(".golem").join("mcp.json");
         if !files.contains(&proj) {
             files.push(proj);
@@ -1126,6 +1128,7 @@ impl GolemEnv {
         let vars = [
             ("golem", self.root.to_string_lossy().replace('\\', "/")),
             ("project", project.to_string_lossy().replace('\\', "/")),
+            ("PATH", std::env::var("PATH").unwrap_or_default()),
         ];
         let (hub, w) = golem_mcp::McpHub::connect(
             servers,

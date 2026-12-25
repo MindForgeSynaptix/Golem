@@ -562,16 +562,18 @@ async fn run() -> anyhow::Result<()> {
         ));
     }
 
-    // konektor Telegram ([connectors.telegram]; token ve Windows Credential Manageru)
+    // Telegram a Discord ([connectors.*]; tokeny ve Windows Credential Manageru)
     if let Some((h, _)) = &hub {
-        h.telegram_tasks(task_tx.clone());
-        h.telegram_start().await;
+        h.link_tasks(task_tx.clone());
+        for app in golem_server::link::ChatApp::ALL {
+            h.link_start(app).await;
+        }
     }
 
     // zálohy data/ ([backup]): kontrola 2 min po startu a pak každých 10 min; zmeškaný termín
     // (počítač byl vypnutý) se dožene
     let backup_task = match golem_app::GolemEnv::load() {
-        Ok(env) if golem_app::backup::BackupConfig::from_env(&env).enabled => {
+        Ok(env) => {
             let cfg = golem_app::backup::BackupConfig::from_env(&env);
             let store = store.clone();
             let notifier = notifier.clone();
@@ -587,6 +589,11 @@ async fn run() -> anyhow::Result<()> {
                         _ = stop.wait_for(|s| *s) => break,
                     }
                     wait = Duration::from_secs(600);
+                    // složka i vypínač jdou změnit za běhu
+                    let cfg = golem_app::backup::BackupConfig::from_env(&env);
+                    if !cfg.enabled {
+                        continue;
+                    }
                     let newest = golem_app::backup::list(&cfg.dir).first().map(|b| b.created_at);
                     if !golem_app::backup::due(&cfg, newest, chrono::Utc::now()) {
                         continue;
@@ -773,7 +780,9 @@ async fn run() -> anyhow::Result<()> {
         let _ = t.await;
     }
     if let Some(h) = &restart {
-        h.telegram_stop().await;
+        for app in golem_server::link::ChatApp::ALL {
+            h.link_stop(app).await;
+        }
     }
     // rozběhnutou zálohu přerušit (zámek se uvolní, rozdělaná se smaže při příští)
     if let Some(t) = backup_task {

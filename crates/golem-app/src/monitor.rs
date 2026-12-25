@@ -35,7 +35,7 @@ const CACHE_FOR: Duration = Duration::from_millis(1500);
 
 pub struct Monitor {
     store: Arc<SqliteStore>,
-    backup: crate::backup::BackupConfig,
+    backup: std::sync::Mutex<crate::backup::BackupConfig>,
     kv_slots: crate::kvslots::KvSlotsConfig,
     update: crate::update::UpdateConfig,
     llm_url: String,
@@ -48,7 +48,7 @@ impl Monitor {
     pub fn new(env: &GolemEnv, store: Arc<SqliteStore>) -> Self {
         Self {
             store,
-            backup: crate::backup::BackupConfig::from_env(env),
+            backup: std::sync::Mutex::new(crate::backup::BackupConfig::from_env(env)),
             kv_slots: crate::kvslots::KvSlotsConfig::from_env(env),
             update: crate::update::UpdateConfig::from_env(env),
             llm_url: env.llm_url(None),
@@ -69,6 +69,12 @@ impl Monitor {
     /// První vzorek CPU (vytížení se počítá z rozdílu dvou vzorků).
     pub async fn prime(&self) {
         self.meter.lock().await.sample();
+    }
+
+    /// Změněné zálohování platí od dalšího snímku.
+    pub async fn set_backup(&self, cfg: crate::backup::BackupConfig) {
+        *self.backup.lock().unwrap_or_else(|e| e.into_inner()) = cfg;
+        *self.cache.lock().await = None;
     }
 
     /// Aktuální snímek (nejvýš 1,5 s starý).
@@ -116,7 +122,7 @@ impl Monitor {
 
     /// Zálohy: poslední, počet, další termín.
     fn backup_state(&self) -> Value {
-        let cfg = &self.backup;
+        let cfg = self.backup.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let all = crate::backup::list(&cfg.dir);
         let next = all
             .first()
@@ -126,6 +132,8 @@ impl Monitor {
         json!({
             "enabled": cfg.enabled,
             "dir": cfg.dir,
+            "own_dir": cfg.dir != cfg.data_dir.join("backups"),
+            "reachable": cfg.reachable(),
             "count": all.len(),
             "bytes": all.iter().map(|b| b.bytes).sum::<u64>(),
             "last": all.first(),

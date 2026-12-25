@@ -1,0 +1,1128 @@
+//! Golem v komunikátoru (docs/12: „notifikace, schvalování akcí, chat na cestách“): společná část
+//! pro Telegram a Discord. Přijetí a odeslání zprávy řeší [`Channel`], všechno ostatní je tady.
+//!
+//! - Pustí jen spárované vlastníky; ostatní ignoruje (bez odpovědi) a zapíše je do auditu
+//!   (`<kanál>.unknown_user`). Zprávy odchází jen vlastníkům (docs/11: odesílání ven jen na adresy
+//!   z konfigurace, nikdy navržené obsahem), u veřejného chatbota i tomu, kdo napsal.
+//! - Chat = agent GOLEMu v projektu (jako desktop), průběh v jedné upravované zprávě, odpověď
+//!   zvlášť; schválení plánu tlačítky.
+//! - Žádosti o schválení z jakéhokoli běhu (desktop, API, komunikátor) jdou jako zpráva
+//!   s tlačítky; výsledek se do zprávy dopíše, ať rozhodl kdokoli.
+//! - Výsledky naplánovaných úloh (`golem cron`) a ostatní oznámení.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use async_trait::async_trait;
+use golem_bus::EventStore;
+use golem_types::Event;
+/// Skrytí tajných údajů ve zprávách, které odcházejí na cizí servery.
+pub use golem_types::redact::redact;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use crate::hub::{ClientMsg, Hub, HubBusy, ServerMsg};
+use crate::link::ChatApp;
+
+/// Řádky tlačítek: (popisek, akce pro [`ChatBot::action`]).
+pub type Buttons = Vec<Vec<(String, String)>>;
+
+/// Jeden komunikátor. `chat` je ID uživatele, protože bot mluví jen v soukromých zprávách.
+#[async_trait]
+pub trait Channel: Send + Sync {
+    fn app(&self) -> ChatApp;
+    /// Nejdelší zpráva ve znacích, s rezervou.
+    fn max_len(&self) -> usize;
+    /// Odešle zprávu a vrátí její ID.
+    async fn send(&self, chat: &str, text: &str, buttons: &Buttons) -> anyhow::Result<String>;
+    async fn edit(&self, chat: &str, msg: &str, text: &str, buttons: &Buttons) -> anyhow::Result<()>;
+    /// „píše…“
+    async fn typing(&self, chat: &str);
+    /// Někdo se právě spároval (třeba nabídka příkazů).
+    async fn paired(&self) {}
+}
+
+/// Kdo zprávu poslal.
+#[derive(Debug, Clone, Default)]
+pub struct Sender {
+    pub id: String,
+    /// Jméno bez `@`.
+    pub username: String,
+    /// Zobrazované jméno.
+    pub name: String,
+}
+
+impl Sender {
+    pub fn label(&self) -> String {
+        match (self.name.trim(), self.username.trim()) {
+            (n, "") => n.into(),
+            ("", u) => format!("@{u}"),
+            (n, u) => format!("{n} (@{u})"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BotConfig {
+    pub project: Option<String>,
+    pub mode: String,
+    pub modes: Vec<String>,
+    pub approvals: bool,
+    pub notify_tasks: bool,
+    /// Posílat i ostatní oznámení Golema (`[notifications] telegram|discord`)?
+    pub notify_all: bool,
+    pub max_age_s: i64,
+    pub owners: Vec<String>,
+    pub state_file: PathBuf,
+    /// Veřejný chatbot pro cizí lidi (jen Telegram, `[connectors.telegram.public]`).
+    pub public: Option<PublicBot>,
+}
+
+impl BotConfig {
+    /// `[connectors.<kanál>]`; volá se se živým nastavením, takže bota jde zapnout za běhu démona.
+    pub fn from_config(hub: &Hub, app: ChatApp, data_dir: &Path) -> Self {
+        let get = |k: &str| hub.link_get(app, k);
+        let text = |k: &str| get(k).and_then(|v| v.as_str().map(str::to_string));
+        let flag = |k: &str| get(k).and_then(|v| v.as_bool());
+        let notes = &hub.notifier().cfg;
+        Self {
+            project: hub.link_project(app),
+            mode: text("mode").unwrap_or_else(|| "ask".into()),
+            modes: get("modes")
+                .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()))
+                .unwrap_or_else(|| ["ask", "plan", "accept-edits"].map(String::from).to_vec()),
+            approvals: flag("approvals").unwrap_or(true),
+            notify_tasks: flag("notify_tasks").unwrap_or(true),
+            notify_all: match app {
+                ChatApp::Telegram => notes.telegram,
+                ChatApp::Discord => notes.discord,
+            },
+            max_age_s: get("max_age_s").and_then(|v| v.as_integer()).unwrap_or(300),
+            owners: hub.link_users(app),
+            state_file: data_dir.join(app.id()).join("state.json"),
+            public: (app == ChatApp::Telegram).then(|| PublicBot::from_config(hub)).flatten(),
+        }
+    }
+}
+
+/// Veřejný chatbot: persona s policy profilem, limity na uživatele.
+#[derive(Debug, Clone)]
+pub struct PublicBot {
+    pub persona: String,
+    pub name: String,
+    pub description: String,
+    /// Prázdné = kdokoli.
+    pub users: Vec<String>,
+    pub max_per_hour: usize,
+    pub max_chars: usize,
+}
+
+impl PublicBot {
+    /// `[connectors.telegram.public]`; persona musí mít policy profil (jinak se nezapne).
+    fn from_config(hub: &Hub) -> Option<Self> {
+        let live = hub.env().live();
+        let get = |k: &str| live.get("connectors")?.get("telegram")?.get("public")?.get(k).cloned();
+        if !get("enabled").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return None;
+        }
+        let id = get("persona").and_then(|v| v.as_str().map(str::to_string))?;
+        let persona = match hub.find_persona(Some(&id)) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("Telegram: veřejný chatbot vypnut – {e}");
+                return None;
+            }
+        };
+        if !persona.is_public() {
+            tracing::warn!(
+                "Telegram: veřejný chatbot vypnut – persona {id} nemá policy_profile (cizí lidé by dostali plného agenta)"
+            );
+            return None;
+        }
+        Some(Self {
+            persona: persona.id,
+            name: persona.name,
+            description: persona.description,
+            users: get("users")
+                .and_then(|v| v.as_array().cloned())
+                .map(|a| a.iter().filter_map(|x| x.as_integer().map(|n| n.to_string())).collect())
+                .unwrap_or_default(),
+            max_per_hour: get("max_messages_per_hour").and_then(|v| v.as_integer()).unwrap_or(20).max(1) as usize,
+            max_chars: get("max_chars").and_then(|v| v.as_integer()).unwrap_or(2000).max(1) as usize,
+        })
+    }
+
+    fn admits(&self, user: &str) -> bool {
+        self.users.is_empty() || self.users.iter().any(|u| u == user)
+    }
+}
+
+/// Druhy notifikací, které komunikátor nepřeposílá (bot je řeší sám, nebo patří do UI).
+fn skips(kind: &str) -> bool {
+    matches!(kind, "approval" | "task.finished" | "run.finished")
+}
+
+/// Rozdělí text na zprávy do `max` znaků (přednostně na konci řádku).
+pub fn split_message(text: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text.trim();
+    while rest.chars().count() > max {
+        let byte_max = rest.char_indices().nth(max).map(|(i, _)| i).unwrap_or(rest.len());
+        let cut = rest[..byte_max]
+            .rfind('\n')
+            .filter(|&i| i > byte_max / 2)
+            .unwrap_or(byte_max);
+        out.push(rest[..cut].trim_end().to_string());
+        rest = rest[cut..].trim_start();
+    }
+    if !rest.is_empty() || out.is_empty() {
+        out.push(rest.to_string());
+    }
+    out
+}
+
+fn tail_chars(s: &str, n: usize) -> String {
+    let count = s.chars().count();
+    if count <= n {
+        s.to_string()
+    } else {
+        format!("…{}", s.chars().skip(count - n).collect::<String>())
+    }
+}
+
+pub(crate) fn head_chars(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+/// Příkaz ze zprávy: `/projekt@golem_bot C:\x` → (`projekt`, `C:\x`).
+pub fn parse_command(text: &str) -> Option<(String, String)> {
+    let t = text.trim();
+    let rest = t.strip_prefix('/')?;
+    let (cmd, arg) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let cmd = cmd.split('@').next().unwrap_or(cmd).to_lowercase();
+    Some((cmd, arg.trim().to_string()))
+}
+
+/// „1 nástroj“, „3 nástroje“, „7 nástrojů“.
+fn tools_count(n: u64) -> String {
+    match n {
+        1 => "1 nástroj".into(),
+        2..=4 => format!("{n} nástroje"),
+        _ => format!("{n} nástrojů"),
+    }
+}
+
+fn answer_label(answer: &str) -> &'static str {
+    match answer {
+        "once" => "✓ Povoleno jednou",
+        "session" => "✓ Povoleno v této relaci",
+        _ => "✗ Zamítnuto",
+    }
+}
+
+fn approval_detail(args: &Value) -> String {
+    let s = |k: &str| args[k].as_str();
+    let detail = match (s("command"), s("path"), s("content")) {
+        (Some(c), _, _) => c.to_string(),
+        (None, Some(p), Some(c)) => format!("{p}\n\n{}", head_chars(c, 800)),
+        (None, Some(p), None) => p.to_string(),
+        _ => serde_json::to_string_pretty(args).unwrap_or_default(),
+    };
+    redact(&head_chars(&detail, 1500))
+}
+
+const CONFIRM: &str = "Golem se teď na tebe ptá v okně na počítači. Potvrď tam propojení, nebo mi sem pošli kód, který okno ukazuje.";
+const WELCOME: &str = "Hotovo, jsme propojení. Napiš mi úkol jako v okně Golema a já ho udělám na tvém počítači.\n\n\
+Když budu potřebovat svolení, pošlu ti zprávu s tlačítky. Co dalšího umím, ukáže /help.\n\n\
+Odpovídám, jen když je počítač zapnutý a Golem běží.";
+
+fn help(app: &str) -> String {
+    format!(
+        "GOLEM přes {app}. Napiš úkol a agent ho udělá v nastaveném projektu.\n\n\
+         /projekt – ukáže projekt a známé projekty; /projekt <cesta nebo jméno> – přepne\n\
+         /nova – další zpráva začne novou relaci\n\
+         /persona – ukáže persony; /persona <id> – přepne (nová relace)\n\
+         /rezim – ukáže režim; /rezim ask|plan|accept-edits – přepne\n\
+         /stop – zastaví běžícího agenta\n\
+         /stav – projekt, relace, režim, běh\n\n\
+         Žádosti o schválení přijdou jako zpráva s tlačítky."
+    )
+}
+
+/// Příkazy pro nabídku u pole pro zprávu: jméno, popis a případný parametr.
+pub const COMMANDS: [(&str, &str, Option<&str>); 7] = [
+    ("projekt", "ukázat nebo přepnout projekt", Some("jméno nebo cesta")),
+    ("nova", "začít novou relaci", None),
+    ("rezim", "kdy se ptám na svolení", Some("ask, plan nebo accept-edits")),
+    ("persona", "ukázat nebo přepnout personu", Some("id persony")),
+    ("stop", "zastavit práci", None),
+    ("stav", "co právě dělám", None),
+    ("help", "nápověda", None),
+];
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(crate) struct ChatState {
+    project: Option<String>,
+    session_id: Option<String>,
+    pub(crate) mode: Option<String>,
+    #[serde(default)]
+    persona: Option<String>,
+}
+
+/// Odeslaná žádost o schválení (chat, zpráva, text) – po vyřízení se do ní dopíše výsledek.
+struct SentApproval {
+    chat: String,
+    msg: String,
+    text: String,
+}
+
+/// Kdo s botem mluví.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Who {
+    Owner,
+    /// Cizí člověk u veřejného chatbota: bez detailů nástrojů, bez chyb, bez schvalování.
+    Public,
+}
+
+pub struct ChatBot {
+    pub cfg: BotConfig,
+    pub hub: Arc<Hub>,
+    channel: Arc<dyn Channel>,
+    chats: Mutex<HashMap<String, ChatState>>,
+    /// Zprávy se žádostí o schválení: request_id → kam odešly.
+    approval_msgs: Mutex<HashMap<String, Vec<SentApproval>>>,
+    pub(crate) unknown_seen: Mutex<HashSet<String>>,
+    /// Vlastníci: z nastavení a kdo se spároval za běhu.
+    owners: Mutex<HashSet<String>>,
+    /// Chaty, ve kterých právě běží agent.
+    active: Mutex<HashSet<String>>,
+    /// Cizí uživatelé veřejného chatbota, kteří psali (smí dostat odpověď).
+    pub(crate) public_chats: Mutex<HashSet<String>>,
+    /// Časy jejich zpráv za poslední hodinu (limit).
+    rate: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+/// Výsledek stisknutí tlačítka.
+pub struct Pressed {
+    pub text: String,
+    pub ok: bool,
+    /// Tlačítka ze zprávy pryč.
+    pub clear: bool,
+}
+
+/// Odběry hubu, dokud je bot připojený.
+pub struct Watchers {
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// Bot přijímá žádosti o schválení, pro agenta je to připojený klient.
+    client: Option<Arc<Hub>>,
+}
+
+impl Drop for Watchers {
+    fn drop(&mut self) {
+        self.tasks.iter().for_each(|t| t.abort());
+        if let Some(h) = &self.client {
+            h.client_disconnected();
+        }
+    }
+}
+
+impl ChatBot {
+    pub fn new(cfg: BotConfig, hub: Arc<Hub>, channel: Arc<dyn Channel>) -> Arc<Self> {
+        let chats = std::fs::read_to_string(&cfg.state_file)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        Arc::new(Self {
+            owners: Mutex::new(cfg.owners.iter().cloned().collect()),
+            cfg,
+            hub,
+            channel,
+            chats: Mutex::new(chats),
+            approval_msgs: Mutex::new(HashMap::new()),
+            unknown_seen: Mutex::new(HashSet::new()),
+            active: Mutex::new(HashSet::new()),
+            public_chats: Mutex::new(HashSet::new()),
+            rate: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn name(&self) -> &'static str {
+        self.channel.app().name()
+    }
+
+    /// Druh záznamu v auditu, třeba `telegram.message`.
+    fn kind(&self, what: &str) -> String {
+        format!("{}.{what}", self.channel.app().id())
+    }
+
+    /// Začne vlastníkům posílat žádosti o svolení a oznámení.
+    pub fn watch(self: &Arc<Self>, tasks: Option<broadcast::Receiver<Value>>) -> Watchers {
+        let mut w = Watchers { tasks: vec![tokio::spawn(self.clone().watch_hub())], client: None };
+        if self.cfg.approvals {
+            self.hub.client_connected();
+            w.client = Some(self.hub.clone());
+        }
+        if let Some(rx) = tasks.filter(|_| self.cfg.notify_tasks) {
+            w.tasks.push(tokio::spawn(self.clone().watch_tasks(rx)));
+        }
+        if self.cfg.notify_all {
+            w.tasks.push(tokio::spawn(self.clone().watch_notifications(self.hub.notifier().subscribe())));
+        }
+        w
+    }
+
+    pub(crate) fn is_owner(&self, id: &str) -> bool {
+        self.owners.lock().is_ok_and(|o| o.contains(id))
+    }
+
+    fn owners(&self) -> Vec<String> {
+        self.owners.lock().map(|o| o.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Projekt chatu: zvolený přes /projekt, jinak z nastavení.
+    fn project(&self, st: &ChatState) -> Option<String> {
+        st.project.clone().or(self.cfg.project.clone()).or_else(|| self.hub.link_project(self.channel.app()))
+    }
+
+    pub(crate) fn chat(&self, id: &str) -> ChatState {
+        self.chats.lock().ok().and_then(|c| c.get(id).cloned()).unwrap_or_default()
+    }
+
+    pub(crate) fn update_chat(&self, id: &str, f: impl FnOnce(&mut ChatState)) {
+        if let Ok(mut c) = self.chats.lock() {
+            f(c.entry(id.to_string()).or_default());
+            if let Some(dir) = self.cfg.state_file.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Ok(s) = serde_json::to_string_pretty(&*c) {
+                let _ = std::fs::write(&self.cfg.state_file, s);
+            }
+        }
+    }
+
+    async fn audit(&self, kind: &str, payload: Value) {
+        let _ = self.hub.store().append(Event::draft(kind, payload)).await;
+    }
+
+    /// Odeslání zprávy – jen vlastníkům a tomu, kdo napsal veřejnému chatbotovi.
+    pub(crate) async fn send(&self, chat: &str, text: &str, buttons: Option<Buttons>) -> Option<String> {
+        let public = self.public_chats.lock().map(|p| p.contains(chat)).unwrap_or(false);
+        if !self.is_owner(chat) && !public {
+            tracing::warn!("{}: zpráva pro {chat} neodešla, není to spárovaný uživatel", self.name());
+            return None;
+        }
+        let text = head_chars(text, self.channel.max_len());
+        match self.channel.send(chat, &text, &buttons.unwrap_or_default()).await {
+            Ok(id) => Some(id),
+            Err(e) => {
+                tracing::warn!("{e}");
+                None
+            }
+        }
+    }
+
+    async fn send_long(&self, chat: &str, text: &str, last: Option<Buttons>) {
+        let parts = split_message(text, self.channel.max_len());
+        let n = parts.len();
+        let mut last = last;
+        for (i, p) in parts.into_iter().enumerate() {
+            let b = if i + 1 == n { last.take() } else { None };
+            self.send(chat, &p, b).await;
+        }
+    }
+
+    async fn typing(&self, chat: &str) {
+        self.channel.typing(chat).await;
+    }
+
+    async fn edit(&self, chat: &str, msg: &str, text: &str, buttons: Option<Buttons>) {
+        let text = head_chars(text, self.channel.max_len());
+        if let Err(e) = self.channel.edit(chat, msg, &text, &buttons.unwrap_or_default()).await {
+            tracing::debug!("{e}");
+        }
+    }
+
+    /// Je odesílatel povolený? Neznámé zapíše (jednou) do logu a auditu.
+    pub async fn allowed(&self, from: &Sender) -> bool {
+        if self.is_owner(&from.id) {
+            return true;
+        }
+        let first = self.unknown_seen.lock().map(|mut s| s.insert(from.id.clone())).unwrap_or(false);
+        if first {
+            tracing::warn!("{}: neznámý uživatel {} (@{}) – přístup dostane, jen když se spáruje kódem z Nastavení", self.name(), from.id, from.username);
+            self.audit(&self.kind("unknown_user"), json!({"user_id": from.id, "username": from.username})).await;
+        }
+        false
+    }
+
+    async fn welcome(&self, from: &Sender) {
+        if let Ok(mut o) = self.owners.lock() {
+            o.insert(from.id.clone());
+        }
+        self.channel.paired().await;
+        self.send(&from.id, WELCOME, None).await;
+    }
+
+    /// Soukromá zpráva; `text` chybí u obrázků a podobně, `age_s` = stáří v sekundách.
+    pub async fn message(&self, from: &Sender, text: Option<&str>, age_s: i64) {
+        // první zpráva po připojení: kód, který Golem ukázal v okně
+        if let Some(text) = text
+            && self.hub.link_accept(self.channel.app(), text, from).await
+        {
+            return self.welcome(from).await;
+        }
+        if !self.is_owner(&from.id)
+            && let Some(public) = &self.cfg.public
+            && public.admits(&from.id)
+        {
+            return self.handle_public(from, text, age_s, public).await;
+        }
+        // Start bez kódu (bota otevřel jinak než odkazem z okna): rozhodne uživatel v okně
+        if !self.is_owner(&from.id)
+            && text.is_some_and(|t| t.trim() == "/start")
+            && let Some(answer) = self.hub.link_ask(self.channel.app(), from)
+        {
+            // `send` nespárovaným nepíše; výjimkou je jen tahle pevná věta tomu, kdo čeká na potvrzení
+            if let Err(e) = self.channel.send(&from.id, CONFIRM, &vec![]).await {
+                tracing::warn!("{e}");
+            }
+            if answer.await.is_ok() {
+                self.welcome(from).await;
+            }
+            return;
+        }
+        if !self.allowed(from).await {
+            return;
+        }
+        let chat = from.id.as_str();
+        if age_s > self.cfg.max_age_s {
+            let msg = format!("Zpráva je stará {} min (démon neběžel) – nic jsem nespustil. Jestli pořád platí, pošli ji znovu.", age_s / 60);
+            self.send(chat, &msg, None).await;
+            return;
+        }
+        let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+            self.send(chat, "Zatím umím jen textové zprávy.", None).await;
+            return;
+        };
+        match parse_command(text) {
+            Some((cmd, arg)) => {
+                let reply = self.command(chat, &cmd, &arg).await;
+                self.send_long(chat, &reply, None).await;
+            }
+            None => self.run_agent(chat, text.to_string(), None, Who::Owner).await,
+        }
+    }
+
+    /// Stisknuté tlačítko. Na práci agenta po schválení plánu nečeká.
+    pub async fn action(self: &Arc<Self>, from: &Sender, data: &str) -> Pressed {
+        let refused = |text: &str| Pressed { text: text.into(), ok: false, clear: false };
+        if !self.allowed(from).await {
+            return refused("Nemáš oprávnění.");
+        }
+        let parts: Vec<&str> = data.splitn(3, ':').collect();
+        match parts.as_slice() {
+            ["ap", request_id, answer] => {
+                let r = self
+                    .hub
+                    .handle(ClientMsg::Approve { request_id: request_id.to_string(), answer: answer.to_string() })
+                    .await;
+                if let Some(ServerMsg::Error { message }) = r {
+                    return refused(&message);
+                }
+                let who = json!({"request_id": request_id, "answer": answer, "user_id": from.id});
+                self.audit(&self.kind("approval"), who).await;
+                Pressed { text: answer_label(answer).into(), ok: true, clear: false }
+            }
+            ["plan", mode] | ["plan", mode, _] => {
+                let (me, chat, mode) = (self.clone(), from.id.clone(), mode.to_string());
+                tokio::spawn(async move {
+                    if mode == "feedback" {
+                        me.send(&chat, "Napiš připomínky k plánu další zprávou (režim zůstává plan).", None).await;
+                    } else if me.cfg.modes.contains(&mode) {
+                        me.update_chat(&chat, |c| c.mode = Some(mode.clone()));
+                        let text = golem_agent::plan::approved_message(&mode);
+                        me.run_agent(&chat, text, Some(mode), Who::Owner).await;
+                    }
+                });
+                Pressed { text: "Ok".into(), ok: true, clear: true }
+            }
+            _ => refused("Neznámá akce."),
+        }
+    }
+
+    /// Cizí člověk u veřejného chatbota.
+    async fn handle_public(&self, from: &Sender, text: Option<&str>, age_s: i64, public: &PublicBot) {
+        let chat = from.id.as_str();
+        if let Ok(mut p) = self.public_chats.lock() {
+            p.insert(chat.to_string());
+        }
+        if age_s > self.cfg.max_age_s {
+            return; // stará zpráva (bot neběžel) – tiše zahodit
+        }
+        let Some(text) = text else {
+            self.send(chat, "Umím jen textové zprávy.", None).await;
+            return;
+        };
+        if let Some((cmd, _)) = parse_command(text) {
+            let reply = match cmd.as_str() {
+                "start" | "help" | "pomoc" => format!(
+                    "Ahoj, jsem {}. {}\n\n/nova – začít novou konverzaci",
+                    public.name, public.description
+                ),
+                "nova" | "nová" | "new" => {
+                    self.update_chat(chat, |c| c.session_id = None);
+                    "Začínáme znovu.".into()
+                }
+                _ => "Tenhle příkaz neznám. /help".into(),
+            };
+            self.send(chat, &reply, None).await;
+            return;
+        }
+        if text.chars().count() > public.max_chars {
+            self.send(chat, &format!("Zpráva je moc dlouhá (nejvýš {} znaků).", public.max_chars), None)
+                .await;
+            return;
+        }
+        let limited = self
+            .rate
+            .lock()
+            .map(|mut r| {
+                let q = r.entry(chat.to_string()).or_default();
+                let hour = Duration::from_secs(3600);
+                while q.front().is_some_and(|t| t.elapsed() > hour) {
+                    q.pop_front();
+                }
+                if q.len() >= public.max_per_hour {
+                    true
+                } else {
+                    q.push_back(Instant::now());
+                    false
+                }
+            })
+            .unwrap_or(true);
+        if limited {
+            self.send(chat, "Teď už toho bylo hodně – zkus to prosím za chvíli.", None).await;
+            return;
+        }
+        self.audit(
+            &self.kind("public_message"),
+            json!({"user_id": from.id, "username": from.username,
+                   "persona": public.persona, "chars": text.chars().count()}),
+        )
+        .await;
+        self.run_agent(chat, text.to_string(), None, Who::Public).await;
+    }
+
+    /// Příkaz vlastníka (`/projekt`, `/stav`, …); vrací odpověď.
+    pub async fn command(&self, chat: &str, cmd: &str, arg: &str) -> String {
+        let st = self.chat(chat);
+        match cmd {
+            "start" | "help" | "pomoc" => {
+                help(self.name())
+            }
+            "projekt" if arg.is_empty() => {
+                let current = self.project(&st);
+                let known = self.hub.projects().await.unwrap_or_default();
+                let list: Vec<String> = known
+                    .iter()
+                    .take(12)
+                    .map(|p| format!("• {} – {}", p["name"].as_str().unwrap_or("?"), p["path"].as_str().unwrap_or("")))
+                    .collect();
+                format!(
+                        "Projekt: {}\n\nZnámé projekty:\n{}\n\nPřepnutí: /projekt <jméno nebo cesta>",
+                        current.as_deref().unwrap_or("není nastavený"),
+                        if list.is_empty() { "(žádné)".into() } else { list.join("\n") }
+                    )
+            }
+            "projekt" => {
+                let known = self.hub.projects().await.unwrap_or_default();
+                let by_name = known
+                    .iter()
+                    .find(|p| p["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(arg)))
+                    .and_then(|p| p["path"].as_str().map(str::to_string));
+                let path = by_name.unwrap_or_else(|| arg.to_string());
+                match golem_app::setup::clean_abs(Path::new(&path)) {
+                    Ok(p) if p.is_dir() => {
+                        let p = p.to_string_lossy().to_string();
+                        self.update_chat(chat, |c| {
+                            c.project = Some(p.clone());
+                            c.session_id = None;
+                        });
+                        format!("Projekt: {p}\nDalší zpráva začne novou relaci.")
+                    }
+                    _ => {
+                        format!("Složka {path} neexistuje a takový projekt neznám.")
+                    }
+                }
+            }
+            "nova" | "nová" | "new" => {
+                self.update_chat(chat, |c| c.session_id = None);
+                "Další zpráva začne novou relaci.".into()
+            }
+            "persona" if arg.is_empty() => {
+                let current = st.persona.clone();
+                let default = self.hub.find_persona(None).map(|p| p.id).unwrap_or_default();
+                let list: Vec<String> = self
+                    .hub
+                    .personas()
+                    .iter()
+                    .map(|p| {
+                        let id = p["id"].as_str().unwrap_or("?");
+                        let mark = if current.as_deref().unwrap_or(&default) == id { "▶ " } else { "• " };
+                        format!(
+                            "{mark}{id} – {}{}",
+                            p["name"].as_str().unwrap_or(""),
+                            if p["public"].as_bool() == Some(true) { " (veřejná, jen bezpečné nástroje)" } else { "" }
+                        )
+                    })
+                    .collect();
+                format!("Persony:\n{}\n\nPřepnutí: /persona <id>", list.join("\n"))
+            }
+            "persona" => match self.hub.find_persona(Some(arg)) {
+                Ok(p) => {
+                    self.update_chat(chat, |c| {
+                        c.persona = Some(p.id.clone());
+                        c.session_id = None;
+                    });
+                    let note = if p.is_public() {
+                        "\nVeřejná persona: jen bezpečné nástroje, pracuje ve vlastní složce, na nic se neptá."
+                    } else {
+                        ""
+                    };
+                    format!("Persona: {}. Další zpráva začne novou relaci.{note}", p.name)
+                }
+                Err(e) => {
+                    e.to_string()
+                }
+            },
+            "rezim" | "režim" | "mode" if arg.is_empty() => {
+                let mode = st.mode.clone().unwrap_or(self.cfg.mode.clone());
+                format!("Režim: {mode}\nPovolené: {}", self.cfg.modes.join(", "))
+            }
+            "rezim" | "režim" | "mode" => {
+                if self.cfg.modes.iter().any(|m| m == arg) {
+                    self.update_chat(chat, |c| c.mode = Some(arg.to_string()));
+                    format!("Režim: {arg}")
+                } else {
+                    format!("Režim {arg} přes {} nejde. Povolené: {}", self.name(), self.cfg.modes.join(", "))
+                }
+            }
+            "stop" => {
+                match st.session_id {
+                    Some(id) if self.hub.running_session().await.as_deref() == Some(id.as_str()) => {
+                        match self.hub.cancel(&id).await {
+                            Ok(()) => "Zastaveno.".to_string(),
+                            Err(e) => e.to_string(),
+                        }
+                    }
+                    _ => "V této relaci nic neběží.".into(),
+                }
+            }
+            "stav" | "status" => {
+                let running = self.hub.running_session().await;
+                let mine = running.is_some() && running == st.session_id;
+                format!(
+                        "Persona: {}\nProjekt: {}\nRelace: {}\nRežim: {}\nAgent: {}",
+                        st.persona.as_deref().unwrap_or("výchozí"),
+                        self.project(&st).as_deref().unwrap_or("není nastavený"),
+                        st.session_id.as_deref().unwrap_or("nová"),
+                        st.mode.unwrap_or(self.cfg.mode.clone()),
+                        match (mine, running.is_some()) {
+                            (true, _) => "pracuje v této relaci",
+                            (false, true) => "pracuje jinde (desktop/API)",
+                            _ => "volný",
+                        }
+                    )
+            }
+            _ => {
+                "Neznámý příkaz. /help ukáže, co umím.".into()
+            }
+        }
+    }
+
+    /// Zpráva pro agenta: běh v relaci chatu, průběh v jedné upravované zprávě.
+    async fn run_agent(
+        &self,
+        chat: &str,
+        text: String,
+        mode_override: Option<String>,
+        who: Who,
+    ) {
+        let st = self.chat(chat);
+        // persona: veřejný chatbot má pevnou, vlastník svou zvolenou (jinak výchozí)
+        let persona = match who {
+            Who::Public => self.cfg.public.as_ref().map(|p| p.persona.clone()),
+            Who::Owner => st.persona.clone(),
+        };
+        let public_persona = match persona.as_deref().map(|p| self.hub.find_persona(Some(p))) {
+            Some(Ok(p)) => p.is_public().then_some(p.id),
+            Some(Err(e)) => {
+                tracing::warn!("{}: {e}", self.name());
+                let msg = if who == Who::Public { "Teď nemůžu odpovědět, zkus to prosím později.".into() } else { e.to_string() };
+                self.send(chat, &msg, None).await;
+                return;
+            }
+            None => None,
+        };
+        // veřejná persona pracuje jen ve své složce, nikdy v projektu vlastníka
+        let project = match &public_persona {
+            Some(id) => self.hub.persona_workspace(id).ok().map(|p| p.to_string_lossy().to_string()),
+            None if who == Who::Public => None,
+            None => self.project(&st),
+        };
+        let Some(project) = project else {
+            let msg = match who {
+                Who::Owner => "Nejdřív nastav projekt: /projekt <cesta nebo jméno>",
+                Who::Public => "Teď nemůžu odpovědět, zkus to prosím později.",
+            };
+            self.send(chat, msg, None).await;
+            return;
+        };
+        if !self.active.lock().map(|mut a| a.insert(chat.to_string())).unwrap_or(false) {
+            let msg = match who {
+                Who::Owner => "Agent ještě pracuje na předchozí zprávě – /stop ho zastaví.",
+                Who::Public => "Ještě odpovídám na předchozí zprávu, chvilku strpení.",
+            };
+            self.send(chat, msg, None).await;
+            return;
+        }
+        let r = self
+            .run_agent_inner(chat, &project, text, mode_override, persona, who)
+            .await;
+        if let Ok(mut a) = self.active.lock() {
+            a.remove(chat);
+        }
+        if let Err(e) = r {
+            match who {
+                Who::Owner => {
+                    self.send(chat, &format!("✗ {e}"), None).await;
+                }
+                Who::Public => {
+                    tracing::warn!("{} (veřejný chat {chat}): {e}", self.name());
+                    let msg = if e.downcast_ref::<HubBusy>().is_some() {
+                        "Teď mám plné ruce, zkus to prosím za chvíli."
+                    } else {
+                        "Promiň, teď se mi odpověď nepovedla. Zkus to prosím později."
+                    };
+                    self.send(chat, msg, None).await;
+                }
+            }
+        }
+    }
+
+    async fn run_agent_inner(
+        &self,
+        chat: &str,
+        project: &str,
+        text: String,
+        mode_override: Option<String>,
+        persona: Option<String>,
+        who: Who,
+    ) -> anyhow::Result<()> {
+        let hub = &self.hub;
+        let st = self.chat(chat);
+        let quiet = who == Who::Public;
+        let session_id = match &st.session_id {
+            Some(id) if hub.open(project, Some(id), None).await.is_ok() => id.clone(),
+            _ => {
+                let view = hub.open(project, None, persona.as_deref()).await?;
+                let id = view["id"].as_str().context("relace bez id")?.to_string();
+                self.update_chat(chat, |c| c.session_id = Some(id.clone()));
+                id
+            }
+        };
+        let mode = if quiet {
+            "ask".to_string()
+        } else {
+            mode_override.or(st.mode).unwrap_or(self.cfg.mode.clone())
+        };
+        hub.set_mode(&session_id, &mode).await?;
+        let mut bus = hub.bus.subscribe();
+        let mut out = hub.out.subscribe();
+        if let Err(e) = hub.send(&session_id, &text).await {
+            if e.downcast_ref::<HubBusy>().is_some() && !quiet {
+                bail!("agent teď pracuje jinde (desktop/API) – zkus to za chvíli");
+            }
+            return Err(e);
+        }
+        self.audit(
+            &self.kind("message"),
+            json!({"chat_id": chat, "session_id": session_id, "project": project, "mode": mode,
+                   "chars": text.chars().count()}),
+        )
+        .await;
+        let progress = if quiet {
+            self.typing(chat).await;
+            None
+        } else {
+            self.send(chat, "⏳ Pracuji…", None).await
+        };
+        let started = Instant::now();
+        let mut steps: Vec<String> = Vec::new();
+        let mut answer = String::new();
+        let mut dirty = false;
+        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        tick.tick().await;
+        use tokio::sync::broadcast::error::RecvError;
+        let outcome = loop {
+            tokio::select! {
+                biased;
+                ev = bus.recv() => match ev {
+                    Ok(ev) if ev.session_id.as_ref().map(|s| s.0.as_str()) == Some(session_id.as_str()) => {
+                        let sub = ev.agent_id.as_ref().and_then(|a| a.0.strip_prefix("sub:").map(str::to_string));
+                        match ev.kind.as_str() {
+                            "message.assistant.delta" if sub.is_none() => {
+                                answer.push_str(ev.payload["text"].as_str().unwrap_or_default());
+                                dirty = true;
+                            }
+                            "message.assistant.done" if sub.is_none() => {
+                                if !answer.is_empty() && !answer.ends_with("\n\n") {
+                                    answer.push_str("\n\n");
+                                }
+                            }
+                            "tool.call.requested" => {
+                                let a = &ev.payload["args"];
+                                let detail = ["command", "path", "pattern", "query", "url", "description"]
+                                    .iter()
+                                    .find_map(|k| a[*k].as_str())
+                                    .unwrap_or_default();
+                                let who = sub.map(|s| format!("{s}: ")).unwrap_or_default();
+                                steps.push(format!("🔧 {who}{} {}", ev.payload["tool"].as_str().unwrap_or("?"),
+                                                   head_chars(&redact(detail), 80)));
+                                dirty = true;
+                            }
+                            "tool.call.denied" => {
+                                steps.push(format!("⛔ zamítnuto: {}", ev.payload["reason"].as_str().unwrap_or("")));
+                                dirty = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break Value::Null,
+                },
+                m = out.recv() => match m {
+                    Ok(ServerMsg::RunFinished { session_id: s, outcome }) if s == session_id => break outcome,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break Value::Null,
+                },
+                _ = tick.tick() => {
+                    if quiet {
+                        self.typing(chat).await;
+                    }
+                    if dirty && let Some(p) = &progress {
+                        dirty = false;
+                        let body = format!(
+                            "⏳ Pracuji… ({} s)\n{}{}",
+                            started.elapsed().as_secs(),
+                            steps.iter().rev().take(8).rev().cloned().collect::<Vec<_>>().join("\n"),
+                            if answer.trim().is_empty() { String::new() } else { format!("\n\n{}", redact(&tail_chars(answer.trim(), 600))) }
+                        );
+                        self.edit(chat, p, &body, None).await;
+                    }
+                }
+            }
+        };
+        let stop = outcome["stop"].as_str().unwrap_or("Error").to_string();
+        let summary = format!(
+            "{} · {} · {:.0} s",
+            match stop.as_str() {
+                "Completed" => "✓ Hotovo".to_string(),
+                "Cancelled" => "■ Zastaveno".to_string(),
+                s => format!("✗ Skončilo: {s}"),
+            },
+            tools_count(outcome["tool_calls"].as_u64().unwrap_or(0)),
+            outcome["elapsed_s"].as_f64().unwrap_or(started.elapsed().as_secs_f64())
+        );
+        if let Some(p) = &progress {
+            let mut body = summary.clone();
+            if !steps.is_empty() {
+                body.push('\n');
+                body.push_str(&steps.iter().rev().take(15).rev().cloned().collect::<Vec<_>>().join("\n"));
+            }
+            self.edit(chat, p, &body, None).await;
+        }
+        let final_text = outcome["final_text"].as_str().unwrap_or_default();
+        let reply = if !final_text.trim().is_empty() { final_text.to_string() } else { answer };
+        if quiet {
+            let reply = if reply.trim().is_empty() {
+                "Promiň, teď se mi odpověď nepovedla. Zkus to prosím znovu.".to_string()
+            } else {
+                redact(&reply)
+            };
+            self.send_long(chat, &reply, None).await;
+            return Ok(());
+        }
+        let keyboard = outcome["plan_ready"].as_bool().unwrap_or(false).then(|| {
+            vec![
+                vec![("Provést, úpravy bez ptaní".to_string(), "plan:accept-edits".to_string())],
+                vec![("Provést, každou změnu potvrdím".into(), "plan:ask".into())],
+                vec![("Napíšu připomínky".into(), "plan:feedback".into())],
+            ]
+        });
+        if !reply.trim().is_empty() {
+            self.send_long(chat, &redact(&reply), keyboard).await;
+        } else if keyboard.is_some() {
+            self.send(chat, "Plán je hotový.", keyboard).await;
+        }
+        Ok(())
+    }
+
+    /// Žádosti o schválení z hubu → zprávy s tlačítky; vyřízení → dopsat výsledek.
+    async fn watch_hub(self: Arc<Self>) {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut out = self.hub.out.subscribe();
+        loop {
+            match out.recv().await {
+                Ok(ServerMsg::ApprovalRequest { request_id, tool, args, reason, risk, .. })
+                    if self.cfg.approvals =>
+                {
+                    let text = format!(
+                        "🔐 Agent žádá o povolení\nNástroj: {tool} (riziko {})\nPravidlo: {reason}\n\n{}",
+                        serde_json::to_value(risk).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default(),
+                        approval_detail(&args)
+                    );
+                    let kb: Buttons = vec![
+                        [("Povolit jednou", "once"), ("V relaci", "session"), ("Zamítnout", "deny")]
+                            .map(|(label, answer)| (label.to_string(), format!("ap:{request_id}:{answer}")))
+                            .to_vec(),
+                    ];
+                    let mut sent = Vec::new();
+                    for user in self.owners() {
+                        if let Some(m) = self.send(&user, &text, Some(kb.clone())).await {
+                            sent.push(SentApproval { chat: user, msg: m, text: text.clone() });
+                        }
+                    }
+                    if let Ok(mut a) = self.approval_msgs.lock() {
+                        a.insert(request_id, sent);
+                    }
+                }
+                Ok(ServerMsg::ApprovalResolved { request_id, answer }) => {
+                    let msgs = self
+                        .approval_msgs
+                        .lock()
+                        .ok()
+                        .and_then(|mut a| a.remove(&request_id))
+                        .unwrap_or_default();
+                    for a in msgs {
+                        self.edit(&a.chat, &a.msg, &format!("{}\n\n→ {}", a.text, answer_label(&answer)), None)
+                            .await;
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+
+    /// Notifikace démonu vlastníkům bota. Bez druhů, které bot posílá sám (schvalování, cron
+    /// úlohy) a bez konce běhu agenta (relace odsud hlásí bot, ostatní patří do UI).
+    async fn watch_notifications(self: Arc<Self>, mut rx: broadcast::Receiver<golem_app::notify::Notification>) {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match rx.recv().await {
+                Ok(n) => {
+                    if skips(&n.kind) {
+                        continue;
+                    }
+                    let icon = match n.level.as_str() {
+                        "error" => "⛔",
+                        "warn" => "⚠️",
+                        _ => "🔔",
+                    };
+                    let text = format!("{icon} {}\n{}", n.title, redact(&head_chars(&n.body, 1000)));
+                    for user in self.owners() {
+                        self.send(&user, &text, None).await;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+
+    /// Výsledky naplánovaných úloh (`golem cron`).
+    async fn watch_tasks(self: Arc<Self>, mut rx: broadcast::Receiver<Value>) {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match rx.recv().await {
+                Ok(t) => {
+                    let text = format!(
+                        "🗓 Úloha {}: {} za {:.0} s\n\n{}",
+                        t["name"].as_str().filter(|s| !s.is_empty()).or(t["task_id"].as_str()).unwrap_or("?"),
+                        t["status"].as_str().unwrap_or("?"),
+                        t["elapsed_s"].as_f64().unwrap_or(0.0),
+                        redact(&head_chars(
+                            t["final_text"].as_str().filter(|s| !s.trim().is_empty())
+                                .or(t["error"].as_str()).unwrap_or(""),
+                            3000
+                        ))
+                    );
+                    for user in self.owners() {
+                        self.send_long(&user, &text, None).await;
+                    }
+                }
+                Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands() {
+        assert_eq!(parse_command("/projekt C:\\x y"), Some(("projekt".into(), "C:\\x y".into())));
+        assert_eq!(parse_command("/STOP@golem_bot"), Some(("stop".into(), String::new())));
+        assert_eq!(parse_command("ahoj /stop"), None);
+    }
+
+    #[test]
+    fn splitting() {
+        assert_eq!(split_message("ahoj", 10), vec!["ahoj"]);
+        let long = format!("{}\n{}", "a".repeat(8), "b".repeat(8));
+        assert_eq!(split_message(&long, 10), vec!["a".repeat(8), "b".repeat(8)]);
+        let parts = split_message(&"č".repeat(25), 10);
+        assert_eq!(parts.iter().map(|p| p.chars().count()).collect::<Vec<_>>(), vec![10, 10, 5]);
+        assert_eq!(split_message("", 10), vec![""]);
+    }
+
+    #[test]
+    fn redaction() {
+        let r = redact("export API_KEY=abc123 a token: xyz; heslo = tajne");
+        assert!(!r.contains("abc123") && !r.contains("xyz") && !r.contains("tajne"), "{r}");
+        let r = redact("curl -H 'Authorization: Bearer eyJabc.def' https://x");
+        assert!(!r.contains("eyJabc"), "{r}");
+        let r = redact("klíč sk-proj-AAAAAAAAAAAAAAAAAAAA a ghp_BBBBBBBBBBBBBBBBBBBBBBBB");
+        assert!(!r.contains("sk-proj") && !r.contains("ghp_"), "{r}");
+        let r = redact("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----\nkonec");
+        assert!(!r.contains("MIIabc") && r.contains("konec"), "{r}");
+        assert_eq!(redact("cargo test --workspace"), "cargo test --workspace");
+    }
+
+    #[test]
+    fn plural() {
+        assert_eq!(tools_count(0), "0 nástrojů");
+        assert_eq!(tools_count(1), "1 nástroj");
+        assert_eq!(tools_count(3), "3 nástroje");
+        assert_eq!(tools_count(12), "12 nástrojů");
+    }
+
+    #[test]
+    fn approval_text() {
+        let d = approval_detail(&json!({"path": "a.txt", "content": "x".repeat(2000)}));
+        assert!(d.starts_with("a.txt\n\n") && d.chars().count() < 900);
+        assert_eq!(approval_detail(&json!({"command": "git push"})), "git push");
+    }
+}

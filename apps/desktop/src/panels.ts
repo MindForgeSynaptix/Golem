@@ -45,14 +45,52 @@ export type Tune = {
   download: ModelsState["download"];
 };
 
-export type TelegramState = {
+export type ModuleItem = {
+  id: string;
+  name: string;
+  about: string;
+  /** Verze v nabídce. */
+  version: string;
+  homepage: string;
+  license: string;
+  download: number;
+  disk: number;
+  examples: string[];
+  options: { id: string; name: string; about: string; bytes: number }[];
+  /** Nainstalovaná verze. */
+  installed: string | null;
+  enabled: boolean;
+  tools: number | null;
+  chosen: string[] | null;
+  /** Uživatel si ho zapojil sám, mimo obchod. */
+  own: boolean;
+  /** Složka s výsledky, když už existuje. */
+  output: string | null;
+};
+
+export type ModulesState = {
+  items: ModuleItem[];
+  disk_free: number | null;
+  /** Instalace, která běží nebo skončila naposledy. */
+  job: { id: string; progress: ModelsState["download"] } | null;
+};
+
+/** Komunikátor, přes který jde Golemovi psát. */
+export type ChatApp = "telegram" | "discord";
+
+export type ChatLink = {
   token: boolean;
   bot: string | null;
+  /** ID bota a aplikace, jen Discord. */
+  bot_id: string;
+  app_id: string;
   enabled: boolean;
   running: boolean;
-  users: { id: number; name: string | null }[];
+  users: { id: string; name: string | null }[];
   /** Jednorázový kód, dokud se čeká na spárování. */
   code: string | null;
+  /** Kdo botovi stiskl Start bez kódu a čeká na potvrzení. */
+  asking: { id: string; name: string }[];
   project: string | null;
   error: string | null;
 };

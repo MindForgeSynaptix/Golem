@@ -8,6 +8,7 @@ mod eval;
 mod evolve;
 mod judge;
 use golem_app::{session, setup};
+mod modules;
 mod telegram;
 mod connect;
 mod monitor;
@@ -161,6 +162,11 @@ enum Command {
     Models {
         #[command(subcommand)]
         action: Option<models::ModelsAction>,
+    },
+    /// Obchod s moduly: programy, které Golem sám stáhne, nastaví a připojí jako nástroje
+    Module {
+        #[command(subcommand)]
+        action: Option<modules::ModuleAction>,
     },
     /// Nastaví Golema podle tohohle počítače: model, kontext a výkonnostní volby
     Tune {
@@ -1424,6 +1430,7 @@ async fn run() -> anyhow::Result<()> {
             println!("[F2] workflow {workflow} zatím není implementován")
         }
         (None, Some(Command::Tune { apply, undo, measure })) => tune(*apply, *undo, *measure).await?,
+        (None, Some(Command::Module { action })) => modules::run(&GolemEnv::load()?, action.clone()).await?,
         (None, Some(Command::Status)) => status(&cli).await?,
         (None, Some(Command::Models { action })) => {
             let code = models::run(&GolemEnv::load()?, action.clone()).await?;

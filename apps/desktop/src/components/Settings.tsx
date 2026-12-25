@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { panel, usePanel, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState, type UpdateState } from "../panels";
+import { panel, usePanel, type ChatApp, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState, type UpdateState } from "../panels";
 import { gb } from "../format";
 import { useGolem } from "../store";
 import { enConfig } from "../en-config";
 import { ModelSearch } from "./ModelSearch";
-import { TelegramSetup } from "./TelegramSetup";
+import { ChatSetup } from "./ChatSetup";
 import { TuneCard } from "./TuneCard";
 import { LOCALE, lang, applyLanguage, td, tr } from "../i18n";
 
@@ -108,7 +108,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
   {
     title: tr("Na pozadí"),
     rows: [
-      { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Golem zůstane u hodin, takže dál funguje Telegram, rutiny a noční zlepšování. Vypnuté = křížek Golema ukončí.") },
+      { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Golem zůstane u hodin, takže dál funguje Telegram, Discord, rutiny a noční zlepšování. Vypnuté = křížek Golema ukončí.") },
       { path: "scheduler.enabled", label: tr("Rutiny"), hint: tr("Úkoly spouštěné v daný čas") },
       { path: "backup.enabled", label: tr("Noční zálohy") },
       { path: "backup.keep_days", label: tr("Zálohy nechávat"), unit: tr("dní"), min: 1, max: 365 },
@@ -620,25 +620,47 @@ function Personality({ fields, save }: { fields: Map<string, SettingField>; save
   );
 }
 
-// ---------------------------------------------------------------- Telegram
+// ---------------------------------------------------------------- zprávy z telefonu
 
-const TELEGRAM: Row[] = [
-  { path: "connectors.telegram.enabled", label: tr("Telegram zapnutý") },
-  { path: "connectors.telegram.project", label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt") },
-  { path: "connectors.telegram.mode", label: tr("Kdy se ptá na svolení"), options: MODE_OPTIONS },
-  { path: "connectors.telegram.approvals", label: tr("Posílat žádosti o svolení"), hint: tr("I z práce, kterou jsi zadal v tomhle okně") },
-  { path: "connectors.telegram.notify_tasks", label: tr("Posílat výsledky rutin") },
-  { path: "notifications.telegram", label: tr("Posílat i ostatní oznámení") },
-  { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Bez toho Telegram po zavření okna přestane odpovídat") },
+const chatRows = (app: ChatApp, name: string): Row[] => [
+  { path: `connectors.${app}.enabled`, label: tr("{0} zapnutý", name) },
+  { path: `connectors.${app}.project`, label: tr("Složka, ve které pracuje"), hint: tr("V chatu ji přepneš příkazem /projekt") },
+  { path: `connectors.${app}.mode`, label: tr("Kdy se ptá na svolení"), options: MODE_OPTIONS },
+  { path: `connectors.${app}.approvals`, label: tr("Posílat žádosti o svolení"), hint: tr("I z práce, kterou jsi zadal v tomhle okně") },
+  { path: `connectors.${app}.notify_tasks`, label: tr("Posílat výsledky rutin") },
+  { path: `notifications.${app}`, label: tr("Posílat i ostatní oznámení") },
+  { path: "app.close_to_tray", label: tr("Po zavření okna běžet dál"), hint: tr("Bez toho bot po zavření okna přestane odpovídat") },
 ];
 
-function Telegram({ fields, save, reload }: { fields: Map<string, SettingField>; save: Save; reload: () => void }) {
+const CHATS: { app: ChatApp; name: string }[] = [
+  { app: "telegram", name: "Telegram" },
+  { app: "discord", name: "Discord" },
+];
+
+function Chats({ fields, save, reload }: { fields: Map<string, SettingField>; save: Save; reload: () => void }) {
+  const [app, setApp] = useState<ChatApp>("telegram");
+  const name = CHATS.find((c) => c.app === app)!.name;
   return (
     <>
       <p className="mb-4 max-w-[64ch] text-chalk-dim">{tr("Zadávej Golemovi úkoly z telefonu a schvaluj, co smí udělat. Funguje, když je počítač zapnutý a Golem běží.")}</p>
-      <TelegramSetup onChange={reload} />
+      <div role="radiogroup" aria-label={tr("Komunikátor")} className="mb-4 inline-flex gap-1 rounded-xl bg-rock-850 p-1">
+        {CHATS.map((c) => (
+          <button
+            key={c.app}
+            type="button"
+            role="radio"
+            aria-checked={app === c.app}
+            onClick={() => setApp(c.app)}
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 ${app === c.app ? "bg-rock-700 text-chalk" : "text-chalk-dim hover:text-chalk"}`}
+          >
+            {c.name}
+            {fields.get(`connectors.${c.app}.enabled`)?.value === true && <span title={tr("Zapnuto")} className="h-1.5 w-1.5 rounded-full bg-moss" />}
+          </button>
+        ))}
+      </div>
+      <ChatSetup key={app} app={app} onChange={reload} />
       <Heading>{tr("Chování")}</Heading>
-      <Rows rows={TELEGRAM} fields={fields} save={save} />
+      <Rows rows={chatRows(app, name)} fields={fields} save={save} />
     </>
   );
 }
@@ -704,7 +726,7 @@ const TABS = [
   { id: "personality", label: tr("Osobnost") },
   { id: "models", label: tr("Lokální modely") },
   { id: "cloud", label: tr("Cloud a poradce") },
-  { id: "telegram", label: tr("Telegram") },
+  { id: "chats", label: tr("Zprávy z telefonu") },
   { id: "advanced", label: tr("Pokročilé") },
 ] as const;
 export type SettingsTab = (typeof TABS)[number]["id"];
@@ -793,7 +815,7 @@ export function Settings() {
         {data && tab === "personality" && <Personality fields={fields} save={save} />}
         {data && tab === "models" && <Models save={save} onInstalled={reload} />}
         {data && tab === "cloud" && <Cloud fields={fields} save={save} />}
-        {data && tab === "telegram" && <Telegram fields={fields} save={save} reload={reload} />}
+        {data && tab === "chats" && <Chats fields={fields} save={save} reload={reload} />}
         {data && tab === "advanced" && <Advanced fields={data.fields} save={save} />}
       </div>
     </div>

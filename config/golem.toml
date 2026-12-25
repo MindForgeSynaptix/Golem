@@ -7,7 +7,7 @@
 [app]
 name = "GOLEM"
 language = "cs"            # jazyk UI, hlasu a výchozích odpovědí
-close_to_tray = false      # křížek okna: false = Golema ukončí, true = nechá ho běžet u hodin (Telegram, rutiny, noční zlepšování)
+close_to_tray = true       # křížek okna: true = zavře jen okno a Golem běží dál u hodin (zprávy z telefonu, rutiny, noční zlepšování), false = ukončí ho celého
 data_dir = "data"
 
 [paths]
@@ -585,6 +585,19 @@ users = []                             # prázdné = kdokoli; jinak jen tato ID
 max_messages_per_hour = 20             # na uživatele
 max_chars = 2000                       # nejdelší zpráva
 
+# Discord: stejné možnosti jako Telegram. Připojení provede průvodce v Nastavení (Discord), token
+# uloží do Credential Manageru a do allowed_user_ids přidá toho, kdo botovi pošle jeho kód.
+[connectors.discord]
+enabled = false
+token_account = "golem-discord"
+allowed_user_ids = []
+project = ""
+mode = "ask"
+modes = ["ask", "plan", "accept-edits"]
+approvals = true
+notify_tasks = true
+max_age_s = 300
+
 # Notifikace démonu: konec delší úlohy agenta, čekající schválení, doběhlý příkaz/subagent na
 # pozadí, cron úloha, selhaná záloha, nová aktualizace, pád modelu. V okně desktopu vždy;
 # systémová notifikace Windows jen, když okno nemá fokus (nebo neběží). Test: golem notify test
@@ -593,6 +606,7 @@ enabled = true
 toast = true                           # systémová notifikace Windows
 sound = true
 telegram = false                       # přeposlat vlastníkovi bota ([connectors.telegram]); schvalování a cron úlohy posílá bot sám
+discord = false                        # totéž pro [connectors.discord]
 min_run_s = 30                         # konec úlohy agenta hlásit až od této délky
 kinds = []                             # jen tyto druhy (prázdné = všechny): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed, evolve.proposed
 
@@ -621,7 +635,8 @@ keep_recent = 3                        # tolik nejnovějších zůstane vždy
 # sloty bez relace v golem.db (testy, smazané relace) se mažou po hodině
 
 # Zálohy data/ (docs/11 kap. 6): databáze jako konzistentní snímek (i za běhu), ostatní soubory
-# kopií, bloby sdílené s minulou zálohou. Bez kv-slots (cache modelu), logs a auth.token.
+# kopií, bloby sdílené s minulou zálohou. Bez kv-slots (cache modelu),
+# modules (stažené programy modulů), logs a auth.token.
 # Plánuje golem-daemon; zmeškaný termín (vypnutý počítač) dožene po startu.
 # Ručně: golem backup [list|now|verify|restore]
 [backup]

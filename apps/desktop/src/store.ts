@@ -80,6 +80,10 @@ export interface MonitorSnapshot {
     bytes: number;
     last: { id: string; created_at: string; files: number; bytes: number; chain_ok: boolean } | null;
     next: string | null;
+    /** Uživatel si vybral vlastní místo. */
+    own_dir: boolean;
+    /** Disk se zálohami je připojený. */
+    reachable: boolean;
   };
   kv_slots?: { count: number; bytes: number; limit_bytes: number; gc: boolean };
 }
@@ -94,7 +98,7 @@ export interface MonitorPoint {
 }
 
 /** Co je v hlavní ploše. */
-export type View = "chat" | "monitor" | "memory" | "routines" | "skills" | "evolve" | "train" | "documents" | "settings";
+export type View = "chat" | "monitor" | "memory" | "routines" | "skills" | "evolve" | "train" | "documents" | "modules" | "settings";
 /** Panely vpravo; jde jich mít otevřených víc. */
 export type DockPanel = "plan" | "processes" | "context" | "connectors" | "images" | "changes";
 
@@ -145,6 +149,9 @@ interface State {
   monitorHistory: MonitorPoint[];
   view: View;
   setView: (view: View) => void;
+  /** Stránky, ze kterých se přišlo na tu současnou. */
+  past: View[];
+  back: () => void;
   dock: DockPanel[];
   toggleDock: (panel: DockPanel) => void;
   /** Záloha: běží / výsledek poslední ruční zálohy. */
@@ -368,8 +375,16 @@ export const useGolem = create<State>((set, get) => ({
     set({ backupBusy: true, backupNote: null });
     wsSend({ type: "backup_now" });
   },
+  past: [],
+  back: () => {
+    const past = [...get().past];
+    const view = past.pop() ?? "chat";
+    get().setView(view);
+    set({ past });
+  },
   setView: (view) => {
-    set({ view });
+    const { view: from, past } = get();
+    if (view !== from) set({ view, past: view === "chat" ? [] : [...past, from].slice(-20) });
     if (view === "memory") useMemory.getState().refresh();
     if (view === "monitor") wsSend({ type: "monitor" });
     scheduleMonitor(get);
@@ -446,7 +461,7 @@ export const useGolem = create<State>((set, get) => ({
   newSession: (project) => {
     if (project) get().selectProject(project);
     localStorage.removeItem("golem.session");
-    set({ session: null, items: [], notice: null, planReady: false, view: "chat", stats: { prompt: 0, genTokS: 0, cached: 0 } });
+    set({ session: null, items: [], notice: null, planReady: false, view: "chat", past: [], stats: { prompt: 0, genTokS: 0, cached: 0 } });
   },
 
   selectPersona: (id) => {
@@ -461,7 +476,7 @@ export const useGolem = create<State>((set, get) => ({
     if (!samePath(path, get().project)) get().selectProject(path);
     firstMessage = null;
     pendingOpen = true;
-    set({ notice: null, planReady: false, view: "chat" });
+    set({ notice: null, planReady: false, view: "chat", past: [] });
     wsSend({ type: "open_session", project: path, session_id: id });
   },
 

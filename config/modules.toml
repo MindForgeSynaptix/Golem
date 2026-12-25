@@ -1,0 +1,76 @@
+# Obchod s moduly (Moduly v aplikaci, `golem module`): programy, které si Golem sám stáhne, nastaví
+# a připojí jako nástroje. Každý soubor má pevnou verzi a otisk SHA-256, nic jiného se nespustí.
+# Vše leží v data/modules, do systému se nic neinstaluje. Nový modul = další záznam tady.
+#
+# Proměnné v `run`, `mcp` a `env`: ${module} složka programu, ${tools} pomocné programy, ${cache}
+# stažené knihovny, ${golem} složka Golema, ${PATH} cesta systému.
+
+[transcripta]
+name = "Transcripta"
+about = "Z videa udělá text, shrnutí nebo návod. Umí YouTube, další weby i soubory z disku a všechno zpracuje na tvém počítači."
+version = "1.0.0"
+homepage = "https://github.com/MindForgeSynaptix/Transcripta"
+license = "Apache-2.0"
+# kolik se celkem stáhne a kolik místa zabere (knihovny pro rozpoznání řeči na grafické kartě)
+download = 1_350_000_000
+disk = 2_600_000_000
+program = "Transcripta"      # složka uvnitř balíčku
+skills = "skills"            # dovednosti, které se s modulem přidají
+output = "data/transcripta"  # výsledky; odebrání modulu je nechá být
+examples = [
+  "Udělej mi z tohohle videa návod: ",
+  "Shrň mi tohle video do pěti bodů: ",
+  "Najdi v tomhle videu, kde se mluví o: ",
+]
+
+[[transcripta.file]]
+url = "https://github.com/MindForgeSynaptix/Transcripta/releases/download/v1.0.0/Transcripta-1.0.0.zip"
+size = 876371
+sha256 = "fae62935b526287011198dc5547927b3d5a1f7a003e5cd79df99c83da6c930ef"
+path = "data/modules/transcripta"
+unzip = true
+license = "Apache-2.0"
+
+# uv připraví Python a knihovny, Deno potřebuje stahování z YouTube
+[[transcripta.file]]
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+size = 15809813
+sha256 = "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
+path = "data/modules/tools"
+unzip = true
+license = "MIT OR Apache-2.0"
+
+[[transcripta.file]]
+url = "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip"
+size = 44231544
+sha256 = "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d"
+path = "data/modules/tools"
+unzip = true
+license = "MIT"
+
+[[transcripta.step]]
+name = "Připravuji Python a knihovny"
+run = ["${tools}/uv.exe", "sync", "--no-dev", "--frozen"]
+bytes = 1_300_000_000
+
+[[transcripta.option]]
+id = "speech"
+name = "Připravit i rozpoznávání řeči"
+about = "Pro videa bez titulků. Bez toho se model stáhne, až bude poprvé potřeba."
+bytes = 1_620_000_000
+step = "Stahuji model pro rozpoznání řeči"
+run = ["${tools}/uv.exe", "run", "--no-sync", "python", "-c", "from faster_whisper import download_model; from video_prepis.config import get_settings; download_model(get_settings().whisper_model)"]
+
+# jméno serveru je i v pravidlech (config/policy), díky tomu se Golem na čtení přepisů neptá
+[transcripta.mcp]
+name = "video-prepis"
+command = "${module}/.venv/Scripts/video-prepis-mcp.exe"
+timeout_s = 3600
+
+[transcripta.env]
+VIDEO_PREPIS_DATA_DIR = "${golem}/data/transcripta"
+
+# bez karty NVIDIA by byl výchozí model na procesoru příliš pomalý
+[transcripta.env_cpu]
+VIDEO_PREPIS_WHISPER_MODEL = "small"
+VIDEO_PREPIS_WHISPER_DEVICE = "cpu"

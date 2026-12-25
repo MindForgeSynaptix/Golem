@@ -1,6 +1,8 @@
 import { useState } from "react";
-import { useGolem, type MonitorPoint, type MonitorSnapshot } from "../store";
-import { LOCALE, tr } from "../i18n";
+import { panel } from "../panels";
+import { useGolem, wsSend, type MonitorPoint, type MonitorSnapshot } from "../store";
+import { LOCALE, td, tr } from "../i18n";
+import { FolderPicker } from "./FolderPicker";
 
 const nf = (v: number, digits = 0) => v.toLocaleString(LOCALE, { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const time = (t: number) => new Date(t).toLocaleTimeString(LOCALE);
@@ -125,9 +127,19 @@ function Backups({ b, kv }: { b: NonNullable<MonitorSnapshot["backup"]>; kv?: Mo
   const { backupBusy, backupNote, backupNow } = useGolem();
   const when = (t: string) => new Date(t).toLocaleString(LOCALE, { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" });
   const mb = (n: number) => `${nf(n / 1048576, 1)} MB`;
+  const [picking, setPicking] = useState(false);
+  const [moved, setMoved] = useState<{ ok: boolean; text: string } | null>(null);
+  const move = (path?: string) =>
+    panel<{ dir: string; left: number; old: string }>({ op: "backup_dir", path })
+      .then((r) => {
+        setMoved(r.left > 0 ? { ok: true, text: tr("Hotovo. Dřívější zálohy zůstaly v {0}", r.old) } : null);
+        useGolem.setState({ backupNote: null });
+        wsSend({ type: "monitor" });
+      })
+      .catch((e: Error) => setMoved({ ok: false, text: td(e.message) }));
   const stale = b.last ? Date.now() - Date.parse(b.last.created_at) > 3 * 24 * 3600 * 1000 : true;
   return (
-    <Section title={tr("Zálohy")} aside={b.dir}>
+    <Section title={tr("Zálohy")}>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border border-rock-700 bg-rock-850 px-4 py-3 text-[14px]">
         <span>
           {b.last ? (
@@ -152,6 +164,32 @@ function Backups({ b, kv }: { b: NonNullable<MonitorSnapshot["backup"]>; kv?: Mo
           {backupBusy ? tr("Zálohuji…") : tr("Zálohovat teď")}
         </button>
       </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]">
+        <span className="min-w-0 break-all text-chalk-dim">
+          {tr("Ukládají se do")} <span className="font-mono text-[13px] text-chalk">{b.dir}</span>
+        </span>
+        <button type="button" onClick={() => setPicking(true)} disabled={backupBusy} className="rounded-lg border border-rock-600 px-3 py-1 hover:bg-rock-800 disabled:opacity-45">
+          {tr("Vybrat jiné místo")}
+        </button>
+        {b.own_dir && (
+          <button type="button" onClick={() => void move()} disabled={backupBusy} className="rounded-lg px-2 py-1 text-chalk-dim hover:bg-rock-800 disabled:opacity-45">
+            {tr("Vrátit do složky Golema")}
+          </button>
+        )}
+      </div>
+      {!b.reachable && <p className="mt-1 text-[13.5px] text-brass">{tr("Tahle složka teď není dostupná. Připoj disk, nebo vyber jiné místo. Do té doby se nezálohuje.")}</p>}
+      {moved && <p className={`mt-1 text-[13.5px] break-all ${moved.ok ? "text-chalk-dim" : "text-cinnabar"}`}>{moved.text}</p>}
+      {picking && (
+        <FolderPicker
+          onClose={() => setPicking(false)}
+          choice={{
+            title: tr("Kam ukládat zálohy"),
+            hint: tr("Vyber disk nebo složku, třeba na externím disku. Golem si v ní založí vlastní složku Golem zálohy."),
+            action: tr("Ukládat do"),
+            onChoose: (path) => void move(path),
+          }}
+        />
+      )}
       {backupNote && <p className={`mt-2 text-[13.5px] ${backupNote.ok ? "text-chalk-dim" : "text-cinnabar"}`}>{backupNote.text}</p>}
       <p className="mt-1 text-[12.5px] text-rock-400">{tr("Obnova jen z příkazové řádky se zastaveným démonem: golem backup restore latest")}</p>
       {kv && (

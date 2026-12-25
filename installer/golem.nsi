@@ -597,6 +597,8 @@ Section "un.$(T_Core)" UnSec_Core
   SectionIn RO
   Call un.CloseGolem
   !insertmacro GolemRemove
+  ; stažené programy modulů nejsou uživatelova data, jejich výsledky leží jinde
+  RMDir /r "$INSTDIR\data\modules"
   Delete "$SMPROGRAMS\Golem.lnk"
   Delete "$DESKTOP\Golem.lnk"
   DeleteRegKey HKCU "${UNINST}"

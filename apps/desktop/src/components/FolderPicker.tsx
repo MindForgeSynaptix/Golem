@@ -5,8 +5,16 @@ import { Dialog } from "./Dialog";
 import { Icon } from "./Icon";
 import { tr } from "../i18n";
 
-/** Nový projekt: výběr (nebo založení) složky, ve které bude agent pracovat. */
-export function FolderPicker({ onClose }: { onClose: () => void }) {
+interface Choice {
+  title: string;
+  hint: string;
+  /** Text tlačítka před názvem složky. */
+  action: string;
+  onChoose: (path: string) => void;
+}
+
+/** Výběr (nebo založení) složky; bez `choice` založí nový projekt, ve kterém bude agent pracovat. */
+export function FolderPicker({ onClose, choice }: { onClose: () => void; choice?: Choice }) {
   const newSession = useGolem((s) => s.newSession);
   const [at, setAt] = useState<Folder | null>(null);
   const [path, setPath] = useState("");
@@ -24,11 +32,12 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
       })
       .catch((e: Error) => setError(e.message));
   useEffect(() => {
+    if (choice) return void go();
     // začít vedle posledního projektu, tam další nejspíš bude taky
     const last = useGolem.getState().project;
     const parent = last?.replace(/[\\/][^\\/]+[\\/]?$/, "");
     void go(parent ? (/^[A-Za-z]:$/.test(parent) ? parent + "\\" : parent) : undefined);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const join = (dir: string) => `${at!.path.replace(/[\\/]$/, "")}\\${dir}`;
   const create = async () => {
@@ -43,8 +52,8 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title={tr("Nový projekt")} onClose={onClose}>
-      <p className="px-5 pb-3 text-chalk-dim">{tr("Vyber složku, ve které má Golem pracovat.")}</p>
+    <Dialog title={choice?.title ?? tr("Nový projekt")} onClose={onClose}>
+      <p className="px-5 pb-3 text-chalk-dim">{choice?.hint ?? tr("Vyber složku, ve které má Golem pracovat.")}</p>
       <form
         className="flex gap-2 px-5"
         onSubmit={(e) => {
@@ -129,12 +138,13 @@ export function FolderPicker({ onClose }: { onClose: () => void }) {
           type="button"
           disabled={!at}
           onClick={() => {
-            newSession(at!.path);
+            if (choice) choice.onChoose(at!.path);
+            else newSession(at!.path);
             onClose();
           }}
           className="ml-auto max-w-full truncate rounded-lg bg-glow px-4 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-40"
         >
-          {tr("Otevřít")} {at ? at.path.split(/[\\/]/).filter(Boolean).pop() : ""}
+          {choice?.action ?? tr("Otevřít")} {at ? at.path.split(/[\\/]/).filter(Boolean).pop() : ""}
         </button>
       </div>
     </Dialog>

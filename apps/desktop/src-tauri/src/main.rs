@@ -1,6 +1,6 @@
 // GOLEM Desktop: okno s UI a ikona u hodin; vše ostatní dělá démon (ws://127.0.0.1:7700/ws).
-// Aplikace démona spustí, když neběží. Křížek i „Ukončit“ u ikony vypnou i démona; s volbou
-// `[app] close_to_tray` křížek okno jen schová.
+// Aplikace démona spustí, když neběží. Křížek okno jen schová, úplně Golema vypne
+// „Ukončit“ u ikony; s `[app] close_to_tray = false` ho vypne i křížek.
 // Bez konzolového okna v release buildu.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -66,10 +66,10 @@ fn text(cs: &'static str, en: &'static str) -> &'static str {
     if lang == Some("en") { en } else { cs }
 }
 
-/// Zůstat po zavření okna u hodin? (`[app] close_to_tray`; platí hned, bez restartu)
+/// Zůstat po zavření okna u hodin? (`[app] close_to_tray`, výchozí ano; platí hned, bez restartu)
 fn close_to_tray() -> bool {
     let cfg = config(&golem_home());
-    cfg.get("app").and_then(|a| a.get("close_to_tray")).and_then(|v| v.as_bool()) == Some(true)
+    cfg.get("app").and_then(|a| a.get("close_to_tray")).and_then(|v| v.as_bool()) != Some(false)
 }
 
 fn missing(program: &str) -> String {
@@ -244,6 +244,12 @@ fn busy_hotkey(state: tauri::State<'_, BusyHotkey>) -> Option<String> {
     state.0.clone()
 }
 
+/// Otevře odkaz z okna venku; `app` je tentýž cíl přímo v nainstalovaném programu (Telegram).
+#[tauri::command]
+fn open_link(url: String, app: Option<String>) -> Result<(), String> {
+    win::open_link(&url, app.as_deref())
+}
+
 /// Adresa a token démona podle `config/golem.toml` ([server] host, port, auth_token_file).
 #[tauri::command]
 fn connection() -> Result<Connection, String> {
@@ -304,7 +310,7 @@ fn main() {
             app.manage(BusyHotkey(busy));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connection, busy_hotkey])
+        .invoke_handler(tauri::generate_handler![connection, busy_hotkey, open_link])
         .run(tauri::generate_context!())
         .expect("GOLEM Desktop se nepodařilo spustit");
 }

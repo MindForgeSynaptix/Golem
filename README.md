@@ -30,9 +30,10 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 | Oblast | Co GOLEM umí |
 |---|---|
 | **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
-| **Rozhraní** | Desktopová aplikace, terminál, Telegram, API kompatibilní s OpenAI a protokol MCP. |
+| **Rozhraní** | Desktopová aplikace, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
 | **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
-| **Připojené nástroje** | Servery MCP včetně obrázků, které vracejí. Vyzkoušeno s [Transcriptou](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
+| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
+| **Připojené nástroje** | Vlastní servery MCP včetně obrázků, které vracejí. |
 | **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
 | **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |
 | **Osobnost** | Základ bez zvláštní povahy, nebo profil s vlastním tónem a hlasem. První je Stoik podle antických stoiků. |
@@ -135,9 +136,9 @@ Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
 ## Použití
 
 Spustíš ho ikonou **Golem** na ploše nebo v nabídce Start (ze složky s kódem přes **`Start Golem.cmd`**). Démona s modely
-si pustí sám. **Křížkem okna** ho celý ukončíš a uvolníš paměť grafiky; když zrovna pracuje, nejdřív se zeptá. Mají-li
-dál běžet rutiny, Telegram nebo noční zlepšování, zapni **Nastavení → Obecné → Po zavření okna běžet dál**: křížek pak
-okno jen schová k hodinám.
+si pustí sám. **Křížek** zavře jen okno, Golem běží dál u hodin: odpovídá na zprávy z telefonu, spouští rutiny a v noci se
+učí. Úplně ho vypneš (a uvolníš paměť grafiky) **pravým tlačítkem na ikoně u hodin → Ukončit Golema**. Jestli má Golema
+vypínat už křížek, vypni **Nastavení → Obecné → Po zavření okna běžet dál**.
 
 ### Nastavení podle počítače
 
@@ -145,11 +146,22 @@ Při prvním spuštění Golem nabídne návrh pro tvoji sestavu. Kdykoli pozdě
 napíšeš do chatu „nastav se tak, abys na tomhle počítači pracoval co nejrychleji“, nebo v terminálu spustíš `golem tune`
 (`--apply` nastaví, `--undo` vrátí, `--measure` změří rychlost). Golem ukáže, co změní, a před zápisem se zeptá.
 
-### Telegram
+### Moduly
 
-**Nastavení → Telegram** provede připojením: tlačítko nebo QR kód otevře BotFathera, jeho odpověď vložíš do pole a svůj
-telefon propojíš klepnutím na Start. Stačí i napsat Golemovi „nevím, jak tě připojit k Telegramu“, průvodce se ukáže
-přímo v chatu. Token bota zůstává ve Správci přihlašovacích údajů Windows a model ho nevidí.
+V levém panelu otevři **Moduly** a stiskni **Nainstalovat**. Golem stáhne přesně danou verzi, zkontroluje její otisk,
+připraví, co program potřebuje, vyzkouší ho a zapojí; v dalším chatu ho rovnou používá. Všechno leží ve složce
+`data/modules`, do Windows se nic neinstaluje a **Odebrat** to zase smaže (hotové přepisy zůstanou). Stačí i napsat
+Golemovi, že chceš návod z videa, a nabídku ukáže sám. V terminálu: `golem module`.
+
+### Zprávy z telefonu
+
+**Nastavení → Zprávy z telefonu** provede připojením Telegramu nebo Discordu. Stačí i napsat Golemovi „nevím, jak tě
+připojit k Telegramu“, průvodce se ukáže přímo v chatu.
+
+- **Telegram**: tlačítko nebo QR kód otevře BotFathera, jeho odpověď vložíš do pole a telefon propojíš klepnutím na Start.
+- **Discord**: na stránce Discordu založíš bota, vložíš jeho token, přidáš ho na svůj server a pošleš mu jednorázový kód.
+
+Bot odpovídá jen tobě a jen v soukromém chatu. Token zůstává ve Správci přihlašovacích údajů Windows a model ho nevidí.
 
 ### Aktualizace
 
@@ -253,7 +265,7 @@ Co je hotové a co se chystá, popisuje [roadmapa](docs/14_ROADMAPA.md).
 ## Architektura
 
 ```
- Desktop · Terminál · Telegram · API
+ Desktop · Terminál · Telegram · Discord · API
                  │
           golem-daemon ─────── pravidla, schvalování, audit
                  │

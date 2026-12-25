@@ -65,6 +65,7 @@ pub struct NotifyConfig {
     pub toast: bool,
     pub sound: bool,
     pub telegram: bool,
+    pub discord: bool,
     /// Nadpisy systémových oznámení anglicky (`[app] language`).
     pub english: bool,
     /// Konec běhu agenta hlásit až od takové délky (s).
@@ -75,7 +76,7 @@ pub struct NotifyConfig {
 
 impl Default for NotifyConfig {
     fn default() -> Self {
-        Self { enabled: true, toast: true, sound: true, telegram: false, english: false, min_run_s: 30.0, kinds: Vec::new() }
+        Self { enabled: true, toast: true, sound: true, telegram: false, discord: false, english: false, min_run_s: 30.0, kinds: Vec::new() }
     }
 }
 
@@ -88,6 +89,7 @@ impl NotifyConfig {
             toast: get("toast").and_then(|v| v.as_bool()).unwrap_or(d.toast),
             sound: get("sound").and_then(|v| v.as_bool()).unwrap_or(d.sound),
             telegram: get("telegram").and_then(|v| v.as_bool()).unwrap_or(d.telegram),
+            discord: get("discord").and_then(|v| v.as_bool()).unwrap_or(d.discord),
             english: env.language() == "en",
             min_run_s: get("min_run_s")
                 .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))

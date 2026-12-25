@@ -12,6 +12,7 @@ import { Routines } from "./components/Routines";
 import { Documents } from "./components/Documents";
 import { Evolve } from "./components/Evolve";
 import { Train } from "./components/Train";
+import { ModuleStore } from "./components/ModuleStore";
 import { Settings } from "./components/Settings";
 import { Skills } from "./components/Skills";
 import { Sidebar } from "./components/Sidebar";
@@ -169,7 +170,7 @@ function Drawer({ side, onClose, children }: { side: "left" | "right"; onClose: 
 }
 
 export function App() {
-  const { session, notice, connect, view, dock, toggleDock, newSession, draft } = useGolem();
+  const { session, notice, connect, view, back, dock, toggleDock, newSession, draft } = useGolem();
   const items = useGolem((s) => s.items.length);
   usePushToTalk();
   const wide = useWide(760);
@@ -233,6 +234,12 @@ export function App() {
           <button type="button" onClick={toggleSide} aria-label={tr("Zobrazit nebo skrýt levý panel")} title={tr("Levý panel (Ctrl+B)")} className="rounded-lg p-1.5 text-rock-400 hover:bg-rock-800 hover:text-chalk">
             <Icon name="menu" />
           </button>
+          {view !== "chat" && (
+            <button type="button" onClick={back} className="flex items-center gap-1.5 rounded-lg py-1.5 pr-3 pl-1.5 text-[14.5px] text-chalk-dim hover:bg-rock-800 hover:text-chalk">
+              <Icon name="back" />
+              {tr("Zpět")}
+            </button>
+          )}
           {view === "chat" && (
             <div className="flex min-w-0 items-baseline gap-2">
               <h1 className="min-w-0 truncate text-[14.5px] font-medium">{session ? session.title?.trim() || tr("Nová relace") : tr("Nová relace")}</h1>
@@ -268,6 +275,8 @@ export function App() {
             <Train />
           ) : view === "documents" ? (
             <Documents />
+          ) : view === "modules" ? (
+            <ModuleStore />
           ) : view === "settings" ? (
             <Settings />
           ) : (

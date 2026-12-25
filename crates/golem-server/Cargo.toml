@@ -39,3 +39,6 @@ bytes.workspace = true
 ulid.workspace = true
 regex.workspace = true
 similar.workspace = true
+tokio-tungstenite.workspace = true
+rustls.workspace = true
+rustls-platform-verifier.workspace = true

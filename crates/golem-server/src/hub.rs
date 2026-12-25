@@ -233,14 +233,15 @@ pub struct Hub {
     /// Po ukončení se má démon spustit znovu.
     pub(crate) restart: std::sync::atomic::AtomicBool,
     pub(crate) downloads: crate::settings::Downloads,
+    pub(crate) module_job: crate::modules::Job,
     pub(crate) updating: std::sync::Mutex<crate::settings::Updating>,
-    pub(crate) telegram: crate::telegram_link::TelegramLink,
+    pub(crate) links: crate::link::Links,
     /// Čekající schválení: odpověď + zpráva pro klienty připojené později.
     approvals: std::sync::Mutex<HashMap<String, (oneshot::Sender<String>, ServerMsg)>>,
     /// Relace, jejíž KV je teď ve slotu 0.
     pub(crate) slot_owner: Mutex<Option<String>>,
     clients: std::sync::atomic::AtomicUsize,
-    monitor: golem_app::monitor::Monitor,
+    pub(crate) monitor: golem_app::monitor::Monitor,
     notifier: Arc<golem_app::notify::Notifier>,
     started: std::time::Instant,
     /// GPU arbiter démona (docs/03 kap. 9).
@@ -332,8 +333,9 @@ impl Hub {
             quit: tokio::sync::Notify::new(),
             restart: Default::default(),
             downloads: Default::default(),
+            module_job: Default::default(),
             updating: Default::default(),
-            telegram: Default::default(),
+            links: Default::default(),
             approvals: std::sync::Mutex::new(HashMap::new()),
             slot_owner: Mutex::new(None),
             clients: std::sync::atomic::AtomicUsize::new(0),
@@ -753,6 +755,11 @@ impl Hub {
     /// Po změně účtů nebo nastavení cloudu a poradce: chaty si model i nástroje sestaví znovu.
     pub(crate) async fn reset_cloud(&self) {
         self.cloud.lock().await.clear();
+        self.reset_projects().await;
+    }
+
+    /// Další zpráva načte nástroje, MCP servery a dovednosti znovu; servery bez běžícího agenta skončí.
+    pub(crate) async fn reset_projects(&self) {
         self.projects.lock().await.clear();
     }
 

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { panel, usePanel, type TelegramState } from "../panels";
+import { panel, usePanel, type ChatApp, type ChatLink } from "../panels";
 import { qr } from "../qr";
 import { td, tr } from "../i18n";
+import { telegram } from "../links";
 
 const input = "rounded-lg border border-rock-600 bg-rock-900 px-3 py-1.5 placeholder:text-rock-500 focus-visible:outline-2 focus-visible:outline-glow";
 const quiet = "rounded-lg border border-rock-600 px-3 py-1 text-[13.5px] hover:bg-rock-800 disabled:opacity-45";
 const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-45";
 
-const BOTFATHER = "https://t.me/BotFather?text=%2Fnewbot";
+const DISCORD_APPS = "https://discord.com/developers/applications?new_application=true";
+const BOTFATHER = telegram("BotFather", { text: "/newbot" });
 
 function Qr({ url, label }: { url: string; label: string }) {
   const path = useMemo(
@@ -60,10 +62,10 @@ function Step({ n, title, done, children }: { n: number; title: string; done?: b
   );
 }
 
-/** Průvodce připojením Telegramu; stejný je v Nastavení i v chatu. */
-export function TelegramSetup({ onChange }: { onChange?: () => void }) {
+/** Průvodce připojením Telegramu nebo Discordu; stejný je v Nastavení i v chatu. */
+export function ChatSetup({ app, onChange }: { app: ChatApp; onChange?: () => void }) {
   const [wait, setWait] = useState(false);
-  const { data, error, setData } = usePanel<TelegramState>({ op: "telegram" }, wait ? 2000 : 0);
+  const { data, error, setData } = usePanel<ChatLink>({ op: "link", app }, wait ? 2000 : 0);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -79,7 +81,7 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
   const act = (request: { op: string; [k: string]: unknown }) => {
     setBusy(true);
     setFailed(null);
-    return panel<TelegramState>(request)
+    return panel<ChatLink>({ ...request, app })
       .then(setData)
       .catch((e: Error) => setFailed(e.message))
       .finally(() => {
@@ -89,14 +91,33 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
       });
   };
   if (!data) return error ? <p className="text-cinnabar">{error}</p> : null;
+  const field = app === "discord" ? tr("Token bota z Discordu") : tr("Zpráva nebo token od BotFathera");
   const problem = failed ?? (data.error && td(data.error));
   const pairing = data.token && data.code !== null;
-  const link = `https://t.me/${data.bot}?start=${data.code}`;
+  const discord = app === "discord";
+  const link = discord ? { href: `https://discord.com/users/${data.bot_id}`, target: "_blank", rel: "noreferrer" } : telegram(data.bot ?? "", data.code ? { start: data.code } : {});
+  const invite = `https://discord.com/oauth2/authorize?client_id=${data.app_id}&scope=bot&permissions=0`;
 
   const disconnect = data.token && (
-    <button type="button" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? void act({ op: "telegram_disconnect" }) : setSure(true))} className={`${quiet} ${sure ? "text-cinnabar" : ""}`}>
+    <button type="button" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? void act({ op: "link_disconnect" }) : setSure(true))} className={`${quiet} ${sure ? "text-cinnabar" : ""}`}>
       {sure ? tr("Opravdu odpojit?") : tr("Odpojit")}
     </button>
+  );
+  // kdo stiskl Start bez kódu, toho pustí až potvrzení tady
+  const asking = pairing && data.asking.length > 0 && (
+    <ul aria-live="polite" className="mt-3 space-y-2">
+      {data.asking.map((u) => (
+        <li key={u.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-brass/60 bg-rock-850 px-4 py-3">
+          <span className="min-w-[200px] flex-1">{tr("{0} se chce propojit s Golemem. Jsi to ty?", u.name || tr("Uživatel {0}", u.id))}</span>
+          <button type="button" disabled={busy} onClick={() => void act({ op: "link_answer", id: u.id, yes: true })} className={primary}>
+            {tr("Ano, propojit")}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void act({ op: "link_answer", id: u.id, yes: false })} className={quiet}>
+            {tr("Ne")}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
   const alert = problem && (
     <p role="alert" className="mt-2 max-w-[60ch] text-cinnabar">
@@ -110,8 +131,8 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
         <p>
           <span className={data.running && !data.error ? "text-moss" : "text-brass"}>{data.running && !data.error ? tr("Propojeno.") : tr("Bot teď neběží.")}</span>{" "}
           {data.bot && (
-            <a href={`https://t.me/${data.bot}`} target="_blank" rel="noreferrer" className="text-glow hover:underline">
-              @{data.bot}
+            <a {...link} className="text-glow hover:underline">
+              {discord ? data.bot : `@${data.bot}`}
             </a>
           )}
         </p>
@@ -120,15 +141,15 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
           {data.users.map((u) => (
             <li key={u.id} className="flex items-center gap-3 py-2">
               <span className="min-w-0 flex-1 truncate">{u.name || tr("Uživatel {0}", u.id)}</span>
-              <button type="button" disabled={busy} onClick={() => void act({ op: "telegram_unpair", id: u.id })} className="rounded-lg px-2 py-1 text-[13.5px] text-chalk-dim hover:bg-rock-800">
+              <button type="button" disabled={busy} onClick={() => void act({ op: "link_unpair", id: u.id })} className="rounded-lg px-2 py-1 text-[13.5px] text-chalk-dim hover:bg-rock-800">
                 {tr("Odebrat přístup")}
               </button>
             </li>
           ))}
         </ul>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={() => void act({ op: "telegram_pair" })} className={quiet}>
-            {tr("Přidat další telefon")}
+          <button type="button" disabled={busy} onClick={() => void act({ op: "link_pair" })} className={quiet}>
+            {discord ? tr("Přidat dalšího člověka") : tr("Přidat další telefon")}
           </button>
           {disconnect}
         </div>
@@ -138,12 +159,27 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
   return (
     <div>
       <ol className="divide-y divide-rock-700">
-        <Step n={1} done={data.token} title={tr("Založ bota u BotFathera")}>
-          {!data.token && (
+        <Step n={1} done={data.token} title={discord ? tr("Založ bota na Discordu") : tr("Založ bota u BotFathera")}>
+          {!data.token && discord && (
+            <div className="mt-2 max-w-[60ch] text-chalk-dim">
+              <p>{tr("Bota si založíš na stránce Discordu pro vývojáře. Programovat nic nemusíš, trvá to pár minut a nic to nestojí.")}</p>
+              <a href={DISCORD_APPS} target="_blank" rel="noreferrer" className={`${primary} my-3 inline-block`}>
+                {tr("Otevřít stránku Discordu")}
+              </a>
+              <ul className="list-disc space-y-1 pl-5">
+                <li>
+                  {tr("Stiskni New Application a napiš jméno, třeba")} <Copy text="Golem" />
+                </li>
+                <li>{tr("Vlevo otevři stránku Bot")}</li>
+                <li>{tr("Stiskni Reset Token a zobrazený token zkopíruj, Discord ho ukáže jen jednou")}</li>
+              </ul>
+            </div>
+          )}
+          {!data.token && !discord && (
             <div className="mt-2 flex flex-wrap gap-5">
               <div className="min-w-[240px] flex-1 text-chalk-dim">
                 <p>{tr("BotFather je oficiální robot Telegramu, který zakládá ostatní boty. Trvá to minutu a nic to nestojí.")}</p>
-                <a href={BOTFATHER} target="_blank" rel="noreferrer" className={`${primary} my-3 inline-block`}>
+                <a {...BOTFATHER} className={`${primary} my-3 inline-block`}>
                   {tr("Otevřít BotFathera")}
                 </a>
                 <ul className="list-disc space-y-1 pl-5">
@@ -158,20 +194,20 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
                   </li>
                 </ul>
               </div>
-              <Qr url={BOTFATHER} label={tr("Otevřít v telefonu")} />
+              <Qr url={BOTFATHER.href} label={tr("Otevřít v telefonu")} />
             </div>
           )}
         </Step>
-        <Step n={2} done={data.token} title={tr("Vlož jeho odpověď")}>
+        <Step n={2} done={data.token} title={discord ? tr("Vlož token") : tr("Vlož jeho odpověď")}>
           {!data.token && (
             <form
               onSubmit={(e: FormEvent) => {
                 e.preventDefault();
-                void act({ op: "telegram_connect", token });
+                void act({ op: "link_connect", token });
               }}
               className="mt-2"
             >
-              <p className="text-chalk-dim">{tr("Zkopíruj celou zprávu, ve které je token, Golem si ho v ní najde.")}</p>
+              {!discord && <p className="text-chalk-dim">{tr("Zkopíruj celou zprávu, ve které je token, Golem si ho v ní najde.")}</p>}
               <div className="mt-2 flex flex-wrap gap-2">
                 <input
                   type="password"
@@ -179,8 +215,8 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
                   spellCheck={false}
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder={tr("Zpráva nebo token od BotFathera")}
-                  aria-label={tr("Zpráva nebo token od BotFathera")}
+                  placeholder={field}
+                  aria-label={field}
                   className={`${input} w-[320px] max-w-full`}
                 />
                 <button type="submit" disabled={busy || token.trim().length < 30} className={primary}>
@@ -191,26 +227,57 @@ export function TelegramSetup({ onChange }: { onChange?: () => void }) {
             </form>
           )}
         </Step>
-        <Step n={3} title={tr("Propoj svůj telefon")}>
-          {pairing && data.bot && (
+        {discord && (
+          <Step n={3} title={tr("Přidej bota na svůj server")}>
+            {pairing && (
+              <div className="mt-2 max-w-[60ch] text-chalk-dim">
+                <p>{tr("Discord dovolí psát jen botovi, se kterým máš společný server. Bot na něm nic nečte, odpovídá jen v soukromých zprávách.")}</p>
+                <a href={invite} target="_blank" rel="noreferrer" className={`${primary} my-3 inline-block`}>
+                  {tr("Přidat bota na server")}
+                </a>
+                <p className="text-[13px] text-rock-400">{tr("Nemáš vlastní server? V Discordu stiskni vlevo plus a založ si ho, stačí prázdný.")}</p>
+              </div>
+            )}
+          </Step>
+        )}
+        <Step n={discord ? 4 : 3} title={discord ? tr("Pošli mu kód") : tr("Propoj svůj telefon")}>
+          {pairing && discord && (
             <div className="mt-2 flex flex-wrap gap-5">
               <div className="min-w-[240px] flex-1 text-chalk-dim">
-                <p>{tr("Otevři svého bota a klepni na Start. Golem tě pozná podle jednorázového kódu, nikoho jiného nepustí.")}</p>
-                <a href={link} target="_blank" rel="noreferrer" className={`${primary} my-3 inline-block`}>
+                <p>
+                  {tr("Otevři bota, stiskni Zpráva a pošli mu kód")} <Copy text={data.code!} />
+                </p>
+                <p className="mt-1">{tr("Golem tě podle něj pozná, nikoho jiného nepustí.")}</p>
+                <a {...link} className={`${primary} my-3 inline-block`}>
+                  {tr("Otevřít chat s botem")}
+                </a>
+                <p aria-live="polite" className="text-[13px] text-rock-400">
+                  {tr("Golem čeká, až se ozveš…")}
+                </p>
+              </div>
+              <Qr url={link.href} label={tr("Otevřít v telefonu")} />
+            </div>
+          )}
+          {pairing && !discord && data.bot && (
+            <div className="mt-2 flex flex-wrap gap-5">
+              <div className="min-w-[240px] flex-1 text-chalk-dim">
+                <p>{tr("Otevři svého bota a klepni na Start. Když se tu pak Golem zeptá, jestli jsi to ty, potvrď to.")}</p>
+                <a {...link} className={`${primary} my-3 inline-block`}>
                   {tr("Otevřít @{0}", data.bot)}
                 </a>
                 <p>
-                  {tr("Nebo mu pošli kód")} <Copy text={data.code!} />
+                  {tr("Místo Startu mu můžeš poslat kód")} <Copy text={data.code!} />
                 </p>
                 <p aria-live="polite" className="mt-3 text-[13px] text-rock-400">
                   {tr("Golem čeká, až se ozveš…")}
                 </p>
               </div>
-              <Qr url={link} label={tr("Otevřít v telefonu")} />
+              <Qr url={link.href} label={tr("Otevřít v telefonu")} />
             </div>
           )}
+          {asking}
           {data.token && !pairing && (
-            <button type="button" disabled={busy} onClick={() => void act({ op: "telegram_pair" })} className={`${primary} mt-2`}>
+            <button type="button" disabled={busy} onClick={() => void act({ op: "link_pair" })} className={`${primary} mt-2`}>
               {tr("Ukázat nový kód")}
             </button>
           )}

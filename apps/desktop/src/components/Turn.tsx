@@ -24,6 +24,8 @@ function argSummary(args: unknown, root?: string, preview?: string): string {
     return [a.text ?? a.keys ?? a.find, target].filter((v) => typeof v === "string").join(" → ");
   }
   if (a.topic === "telegram") return "Telegram";
+  if (a.topic === "discord") return "Discord";
+  if (a.topic === "modules") return tr("moduly");
   if (a.topic === "computer") return tr("podle počítače");
   const s = JSON.stringify(a);
   return s === "{}" ? "" : s;

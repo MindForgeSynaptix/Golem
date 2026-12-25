@@ -39,7 +39,7 @@ impl FileEntry {
         self.url.rsplit('/').next().unwrap_or(&self.url)
     }
 
-    fn stamp(&self, root: &Path) -> PathBuf {
+    pub(crate) fn stamp(&self, root: &Path) -> PathBuf {
         root.join(&self.path).join(format!(".{}.sha256", self.name()))
     }
 
@@ -320,7 +320,20 @@ struct Job<'a> {
     speed_from: (Instant, u64),
 }
 
-impl Job<'_> {
+impl<'a> Job<'a> {
+    fn new(root: &'a Path, cancel: &'a AtomicBool, report: Report<'a>, total: u64) -> anyhow::Result<Self> {
+        Ok(Self {
+            root,
+            client: reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build()?,
+            cancel,
+            report,
+            p: Progress { state: "running".into(), total, ..Default::default() },
+            base: 0,
+            shown: Instant::now(),
+            speed_from: (Instant::now(), 0),
+        })
+    }
+
     fn canceled(&self) -> anyhow::Result<()> {
         if self.cancel.load(Ordering::Relaxed) {
             bail!("zrušeno");
@@ -537,16 +550,7 @@ pub async fn install(root: &Path, ids: &[String], cancel: &AtomicBool, report: R
         .flat_map(|(_, g)| g.missing(root))
         .map(|f| f.size)
         .sum();
-    let mut job = Job {
-        root,
-        client: reqwest::Client::builder().connect_timeout(Duration::from_secs(30)).build()?,
-        cancel,
-        report,
-        p: Progress { state: "running".into(), total, ..Default::default() },
-        base: 0,
-        shown: Instant::now(),
-        speed_from: (Instant::now(), 0),
-    };
+    let mut job = Job::new(root, cancel, report, total)?;
     for (_, g) in all.iter().filter(|(id, _)| ids.contains(id)) {
         job.p.item = g.name.clone();
         // seznam se počítá postupně: soubor sdílený dvěma skupinami se stáhne jednou
@@ -559,6 +563,18 @@ pub async fn install(root: &Path, ids: &[String], cancel: &AtomicBool, report: R
     job.p.state = "done".into();
     job.p.done = job.p.total;
     report(&job.p);
+    Ok(())
+}
+
+/// Stáhne a ověří soubory mimo katalog modelů (moduly); co je na místě, přeskočí.
+pub(crate) async fn fetch_files(root: &Path, item: &str, files: &[FileEntry], cancel: &AtomicBool, report: Report<'_>) -> anyhow::Result<()> {
+    let _lock = lock(root)?;
+    let missing: Vec<&FileEntry> = files.iter().filter(|f| !f.present(root)).collect();
+    let mut job = Job::new(root, cancel, report, missing.iter().map(|f| f.size).sum())?;
+    job.p.item = item.into();
+    for f in missing {
+        job.fetch(f, &[]).await?;
+    }
     Ok(())
 }
 

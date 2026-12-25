@@ -1,15 +1,18 @@
 //! Nastavení v UI: volby z configu, cloudové účty, lokální modely, aktualizace a restart démona.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
+use golem_app::backup::BackupConfig;
 use golem_app::{catalog, cloud, settings, tune, update};
 use golem_llm::cloud::Provider;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Hub;
+use crate::link::ChatApp;
 
 /// Klíč z UI. V logu ani v ladicím výpisu se neobjeví.
 #[derive(Clone, Deserialize)]
@@ -66,13 +69,36 @@ impl Hub {
     pub(crate) async fn setting_set(&self, path: &str, value: Value) -> anyhow::Result<Value> {
         settings::set(&self.env().root, path, value.clone())?;
         self.audit("settings.changed", json!({"path": path, "value": value})).await;
+        if path.starts_with("backup.") {
+            self.monitor.set_backup(BackupConfig::from_env(self.env())).await;
+        }
         if path.starts_with("cloud.") || path.starts_with("advisor.") {
             self.reset_cloud().await;
         }
-        if path.starts_with("connectors.telegram.") {
-            self.telegram_start().await;
+        for app in ChatApp::ALL {
+            if path.starts_with(&format!("connectors.{}.", app.id())) {
+                self.link_start(app).await;
+            }
         }
         self.settings()
+    }
+
+    /// Přesune ukládání záloh do vybrané složky; `None` = zpátky do složky Golema. Hotové zálohy
+    /// zůstanou, kde jsou.
+    pub(crate) async fn backup_dir(&self, path: Option<&str>) -> anyhow::Result<Value> {
+        let env = self.env();
+        let old = BackupConfig::from_env(env).dir;
+        let value = match path {
+            Some(p) => {
+                let dir = golem_app::backup::prepare_dir(&env.data_dir(), Path::new(p), self.language() == "en")?;
+                json!(dir.to_string_lossy())
+            }
+            None => Value::Null,
+        };
+        self.setting_set("backup.dir", value).await?;
+        let new = BackupConfig::from_env(env).dir;
+        let left = if new == old { 0 } else { golem_app::backup::list(&old).len() };
+        Ok(json!({"dir": new, "left": left, "old": old}))
     }
 
     pub(crate) fn cloud(&self) -> Value {
@@ -264,6 +290,9 @@ impl Hub {
         }
         if self.downloads.cancel.lock().is_ok_and(|c| c.is_some()) {
             bail!("ještě se stahuje model; počkej, nebo stahování zastav");
+        }
+        if self.module_job.busy() {
+            bail!("ještě se instaluje modul; počkej, nebo instalaci zastav");
         }
         self.restart.store(true, Ordering::SeqCst);
         self.request_shutdown();

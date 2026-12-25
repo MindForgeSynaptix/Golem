@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::Hub;
 use crate::hub::parse_mode;
+use crate::link::ChatApp;
 
 const MAX_DIRS: usize = 2000;
 const MAX_RESULT_CHARS: usize = 40_000;
@@ -214,17 +215,51 @@ pub enum PanelRequest {
     TuneUndo,
     /// Krátká zkouška rychlosti běžícího modelu.
     TuneMeasure,
-    /// Připojení Telegramu: stav pro průvodce.
-    Telegram,
-    /// Token od BotFathera; stačí celá jeho zpráva.
-    TelegramConnect {
+    /// Obchod s moduly: nabídka a průběh instalace.
+    Modules,
+    ModuleInstall {
+        id: String,
+        #[serde(default)]
+        options: Vec<String>,
+    },
+    ModuleStop,
+    ModuleEnable {
+        id: String,
+        enabled: bool,
+    },
+    ModuleRemove {
+        id: String,
+    },
+    /// Telegram nebo Discord: stav pro průvodce.
+    Link {
+        app: ChatApp,
+    },
+    /// Token bota; u Telegramu stačí celá zpráva od BotFathera.
+    LinkConnect {
+        app: ChatApp,
         token: crate::settings::Secret,
     },
-    TelegramPair,
-    TelegramUnpair {
-        id: i64,
+    LinkPair {
+        app: ChatApp,
     },
-    TelegramDisconnect,
+    LinkUnpair {
+        app: ChatApp,
+        id: String,
+    },
+    /// Potvrzení nebo odmítnutí člověka, který botovi stiskl Start.
+    LinkAnswer {
+        app: ChatApp,
+        id: String,
+        yes: bool,
+    },
+    /// Kam ukládat zálohy; bez cesty zpátky do složky Golema.
+    BackupDir {
+        #[serde(default)]
+        path: Option<String>,
+    },
+    LinkDisconnect {
+        app: ChatApp,
+    },
     Restart,
     /// Verze Golema a co je nového (z poslední kontroly).
     Update,
@@ -256,11 +291,18 @@ impl Hub {
             TuneApply => self.tune_apply().await?,
             TuneUndo => self.tune_undo().await?,
             TuneMeasure => self.tune_measure().await?,
-            Telegram => self.telegram_state().await,
-            TelegramConnect { token } => self.telegram_connect(&token).await?,
-            TelegramPair => self.telegram_pair().await?,
-            TelegramUnpair { id } => self.telegram_unpair(id).await?,
-            TelegramDisconnect => self.telegram_disconnect().await?,
+            Modules => self.modules()?,
+            ModuleInstall { id, options } => self.module_install(id, options).await?,
+            ModuleStop => self.module_stop()?,
+            ModuleEnable { id, enabled } => self.module_enable(&id, enabled).await?,
+            ModuleRemove { id } => self.module_remove(&id).await?,
+            Link { app } => self.link_state(app).await,
+            LinkConnect { app, token } => self.link_connect(app, &token).await?,
+            LinkPair { app } => self.link_pair(app).await?,
+            LinkUnpair { app, id } => self.link_unpair(app, &id).await?,
+            LinkAnswer { app, id, yes } => self.link_answer(app, &id, yes).await?,
+            BackupDir { path } => self.backup_dir(path.as_deref()).await?,
+            LinkDisconnect { app } => self.link_disconnect(app).await?,
             Restart => self.restart().await?,
             Update => self.update_state(),
             UpdateCheck => self.update_check(),
@@ -457,17 +499,11 @@ impl Hub {
         let mut add = |id: &str, name: &str, state: &str, detail: String| {
             items.push(json!({"id": id, "name": name, "state": state, "detail": detail}));
         };
-        let tg = self.telegram_state().await["running"] == true;
-        add(
-            "telegram",
-            "Telegram",
-            if tg { "on" } else { "off" },
-            if tg {
-                "psaní s agentem a schvalování z mobilu".into()
-            } else {
-                "zapíná se v Nastavení".into()
-            },
-        );
+        for app in ChatApp::ALL {
+            let on = self.link_state(app).await["running"] == true;
+            let detail = if on { "psaní s agentem a schvalování z mobilu" } else { "zapíná se v Nastavení" };
+            add(app.id(), app.name(), if on { "on" } else { "off" }, detail.into());
+        }
         let web = env.web_config().is_some();
         add(
             "web",

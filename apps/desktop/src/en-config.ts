@@ -1,7 +1,7 @@
 // Anglické vysvětlivky voleb (Nastavení, Pokročilé) podle cesty volby; české jsou komentáře v config/golem.toml.
 export const enConfig: Record<string, string> = {
   "app.language": "language of the interface, the voice and default answers",
-  "app.close_to_tray": "true = closing the window keeps Golem by the clock (Telegram, routines, nightly improvement); false = it quits, like other programs",
+  "app.close_to_tray": "true = closing the window keeps Golem by the clock (phone messages, routines, nightly improvement); false = it quits completely",
   "connectors.telegram.project": "folder the bot works in until you pick another with /projekt; empty = the last one used",
   "cloud.skills_index_max_tokens": "space for the skill list of cloud models; local models use [context]",
   "skills.claude_code": "Claude in the chat also gets the skills saved for Claude Code (~/.claude/skills)",
@@ -194,6 +194,7 @@ export const enConfig: Record<string, string> = {
   "connectors.telegram.public.max_messages_per_hour": "per user",
   "connectors.telegram.public.max_chars": "longest message",
   "notifications.toast": "Windows notification",
+  "notifications.discord": "the same for [connectors.discord]",
   "notifications.telegram": "forward to the bot's owner; the bot sends approvals and scheduled tasks by itself",
   "notifications.min_run_s": "announce the end of a task only from this length",
   "notifications.kinds": "only these kinds (empty = all): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed, evolve.proposed",

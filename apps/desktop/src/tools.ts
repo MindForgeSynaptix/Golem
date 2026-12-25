@@ -40,6 +40,9 @@ export function toolLabel(tool: string): string {
   if (LABELS[tool]) return LABELS[tool];
   if (tool.startsWith("browser_")) return tr("Prohlížeč: {0}", tool.slice(8));
   if (tool.startsWith("lsp_")) return tr("Kód: {0}", tool.slice(4));
+  // nástroj připojeného programu: mcp__video-prepis__video_info
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+  if (mcp) return `${mcp[1]}: ${mcp[2].replace(/_/g, " ")}`;
   return tool;
 }
 

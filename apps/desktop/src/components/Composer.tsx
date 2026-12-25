@@ -115,6 +115,8 @@ export function Composer() {
   }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    // ze stavu, ne z vykreslení: při dvojím spuštění efektu by se text vložil dvakrát
+    const insert = useGolem.getState().insert;
     if (insert === null) return;
     setText((t) => (t.trim() ? `${t.trimEnd()} ${insert}` : insert));
     setInsert(null);

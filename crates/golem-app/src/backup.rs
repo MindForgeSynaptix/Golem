@@ -43,9 +43,39 @@ pub struct BackupConfig {
     pub data_dir: PathBuf,
 }
 
+/// Složka, kterou Golem založí na vybraném místě; pozná ji v obou jazycích.
+const FOLDERS: [&str; 2] = ["Golem zálohy", "Golem backups"];
+
+/// Připraví vybrané místo pro zálohy a vrátí složku, do které se bude ukládat. Zálohy dostanou
+/// vlastní podsložku, ať se nemíchají s cizími soubory; už používanou složku vezme, jak je.
+pub fn prepare_dir(data_dir: &Path, picked: &Path, english: bool) -> anyhow::Result<PathBuf> {
+    let picked = crate::setup::clean_abs(picked)?;
+    let data = crate::setup::clean_abs(data_dir)?;
+    if picked.starts_with(&data) {
+        anyhow::bail!("tahle složka patří datům Golema, vyber jinou");
+    }
+    let own = picked.file_name().is_some_and(|n| FOLDERS.iter().any(|f| n == *f));
+    let dir = if own || !list(&picked).is_empty() { picked } else { picked.join(FOLDERS[english as usize]) };
+    let probe = dir.join(format!("{PREFIX}zkouska.tmp"));
+    fs::create_dir_all(&dir)
+        .and_then(|()| fs::write(&probe, "zkouška"))
+        .and_then(|()| fs::remove_file(&probe))
+        .map_err(|e| anyhow::anyhow!("do složky {} nejde zapisovat: {e}", dir.display()))?;
+    Ok(dir)
+}
+
 impl BackupConfig {
+    /// Jde teď do složky zálohovat? Odpojený disk ne; složka založená z okna na něm musí být,
+    /// jinak by zálohy skončily na cizím disku se stejným písmenem.
+    pub fn reachable(&self) -> bool {
+        let made_by_app = self.dir.file_name().is_some_and(|n| FOLDERS.iter().any(|f| n == *f));
+        self.dir.is_dir() || (!made_by_app && self.dir.ancestors().last().is_some_and(Path::exists))
+    }
+
     pub fn from_env(env: &GolemEnv) -> Self {
-        let get = |k: &str| env.get(&["backup", k]);
+        // živé nastavení: složku jde změnit z okna bez restartu
+        let live = env.live();
+        let get = |k: &str| live.get("backup").and_then(|b| b.get(k));
         let path = |k: &str| {
             get(k)
                 .and_then(|v| v.as_str())
@@ -172,6 +202,10 @@ fn excluded(cfg: &BackupConfig, rel: &str) -> bool {
         .map(rel_string)
         .filter(|s| !s.is_empty());
     top == "kv-slots"
+        // výchozí složka záloh i po přesunu jinam, ať se staré zálohy nezálohují znovu
+        || top == "backups"
+        // stažené programy modulů: gigabajty, které jdou kdykoli stáhnout znovu
+        || top == "modules"
         || (top == "logs" && !cfg.include_logs)
         || rel == "auth.token"
         || top.starts_with(ASIDE_PREFIX)
@@ -182,7 +216,7 @@ fn excluded(cfg: &BackupConfig, rel: &str) -> bool {
 }
 
 fn excluded_list(cfg: &BackupConfig) -> Vec<String> {
-    let mut v = vec!["kv-slots".to_string(), "auth.token".into(), "*-wal, *-shm".into()];
+    let mut v = vec!["kv-slots".to_string(), "modules".into(), "auth.token".into(), "*-wal, *-shm".into()];
     if !cfg.include_logs {
         v.push("logs".into());
     }
@@ -326,6 +360,9 @@ fn copy_tree(src: &Path, dest: &Path) -> io::Result<()> {
 /// Vytvoří zálohu, provede rotaci a případně kopii do `sync_dir`.
 pub async fn create(cfg: &BackupConfig) -> anyhow::Result<BackupResult> {
     let started = Instant::now();
+    if !cfg.reachable() {
+        anyhow::bail!("složka pro zálohy {} není dostupná; připoj disk, nebo v Monitoringu vyber jiné místo", cfg.dir.display());
+    }
     let _lock = Lock::take(&cfg.dir)?;
     let now = Utc::now();
     let mut id = format!("{PREFIX}{}", now.with_timezone(&Local).format("%Y%m%d-%H%M%S"));
@@ -717,13 +754,14 @@ mod tests {
     async fn backup_verify_restore_replay() {
         let root = std::env::temp_dir().join(format!("golem-backup-{}", ulid::Ulid::new()));
         let data = root.join("data");
-        for d in ["blobs/ab", "kv-slots", "logs", "sessions"] {
+        for d in ["blobs/ab", "kv-slots", "logs", "sessions", "modules/tools"] {
             fs::create_dir_all(data.join(d)).unwrap();
         }
         fs::write(data.join("blobs/ab/abc"), "blob").unwrap();
         fs::write(data.join("sessions/s.json"), "{}").unwrap();
         fs::write(data.join("kv-slots/x.bin"), vec![0u8; 1000]).unwrap();
         fs::write(data.join("logs/l.log"), "log").unwrap();
+        fs::write(data.join("modules/tools/uv.exe"), "program").unwrap();
         fs::write(data.join("auth.token"), "secret").unwrap();
         let store = seed(&data, 3).await; // démon „běží“: databáze je otevřená
         let c = cfg(&root);
@@ -763,7 +801,7 @@ mod tests {
         assert_eq!(rep.events_seq, Some(5));
         assert!(!data.join("sessions/new.json").exists());
         assert!(rep.moved_aside.join("sessions/new.json").exists(), "původní data odsunutá, ne smazaná");
-        assert!(data.join("kv-slots/x.bin").exists() && data.join("auth.token").exists());
+        assert!(data.join("kv-slots/x.bin").exists() && data.join("modules/tools/uv.exe").exists() && data.join("auth.token").exists());
         let restored = SqliteStore::open(data.join("golem.db")).await.unwrap();
         restored.verify_chain().await.unwrap();
         restored.pool().close().await;
@@ -772,6 +810,37 @@ mod tests {
         let r3 = create(&c).await.unwrap();
         let m3 = read_manifest(&r3.info.path).unwrap();
         assert!(m3.files.iter().all(|f| !f.path.starts_with(ASIDE_PREFIX)));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn chosen_folder_and_missing_drive() {
+        let root = std::env::temp_dir().join(format!("golem-bdir-{}", ulid::Ulid::new()));
+        let (data, usb) = (root.join("data"), root.join("usb"));
+        for d in [&data.join("backups/golem-stara"), &usb.join("fotky")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(data.join("backups/golem-stara/x"), "stará záloha").unwrap();
+        fs::write(data.join("a.json"), "{}").unwrap();
+        assert!(prepare_dir(&data, &data.join("backups"), false).is_err(), "do dat ne");
+        assert!(prepare_dir(&data, &root.join("neni"), false).is_err());
+        let dir = prepare_dir(&data, &usb, false).unwrap();
+        assert_eq!(dir.file_name().unwrap(), "Golem zálohy");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "zkušební soubor zmizel");
+        assert_eq!(prepare_dir(&data, &dir, true).unwrap(), dir, "založenou složku nevnořuje");
+        assert!(prepare_dir(&data, &usb, true).unwrap().ends_with("Golem backups"));
+
+        let c = BackupConfig { dir: dir.clone(), sync_dir: None, ..cfg(&root) };
+        let r = create(&c).await.unwrap();
+        let files = read_manifest(&r.info.path).unwrap().files;
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["a.json"], "staré zálohy se nezálohují");
+
+        // odpojený disk: srozumitelná chyba a složka nevznikne jinde
+        fs::rename(&dir, usb.join("pryc")).unwrap();
+        let e = create(&c).await.unwrap_err().to_string();
+        assert!(e.contains("není dostupná"), "{e}");
+        assert!(!dir.exists());
+        assert!(!BackupConfig { dir: PathBuf::from("Q:\\zalohy"), ..c }.reachable() || Path::new("Q:\\").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
