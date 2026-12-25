@@ -1,0 +1,256 @@
+{
+  "label": "K3-nemotron-q4-1",
+  "url": "http://127.0.0.1:7762",
+  "model": "golem-main",
+  "ts": "2026-12-24 22:01:30",
+  "cases": {
+    "chat": {
+      "ttft_s": 1.109,
+      "total_s": 7.369,
+      "out_tokens": 200,
+      "gen_tok_s": 31.79,
+      "prompt_tokens": 47,
+      "server_timings": {
+        "cache_n": 6,
+        "prompt_n": 41,
+        "prompt_ms": 1084.235,
+        "prompt_per_token_ms": 26.444756097560973,
+        "prompt_per_second": 37.814680396777455,
+        "predicted_n": 200,
+        "predicted_ms": 6259.407,
+        "predicted_per_token_ms": 31.454306532663317,
+        "predicted_per_second": 31.79214900069607
+      },
+      "cached_tokens": 6,
+      "tool_call_chunks": 0,
+      "text": "Mixture of Experts (MoE) je architektura umělé inteligence (konkrétně pak Large Language Modelů), která umožňuje modelu mít obrovské množství znalostí a dovedností, aniž by musel nést všechny tyto informace v jednom obyčejném „tukovém“ neuronovém síti.\n\nZde je vysvětlení v deseti bodech:\n\n1. **Kombi"
+    },
+    "code": {
+      "ttft_s": 1.142,
+      "total_s": 10.758,
+      "out_tokens": 300,
+      "gen_tok_s": 31.09,
+      "prompt_tokens": 60,
+      "server_timings": {
+        "cache_n": 6,
+        "prompt_n": 54,
+        "prompt_ms": 1116.381,
+        "prompt_per_token_ms": 20.673722222222224,
+        "prompt_per_second": 48.3705831611251,
+        "predicted_n": 300,
+        "predicted_ms": 9614.13,
+        "predicted_per_token_ms": 32.154280936454846,
+        "predicted_per_second": 31.100057935559434
+      },
+      "cached_tokens": 6,
+      "tool_call_chunks": 0,
+      "text": "```python\nfrom collections import OrderedDict\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Kapacita musí být kladné číslo.\")\n        \n        self.capacity = capacity\n        # Klíčem je 'key', hodnotou tuple (value, frequency)\n     "
+    },
+    "p4k": {
+      "ttft_s": 6.243,
+      "total_s": 7.19,
+      "out_tokens": 32,
+      "gen_tok_s": 32.73,
+      "prompt_tokens": 6037,
+      "server_timings": {
+        "cache_n": 6,
+        "prompt_n": 6031,
+        "prompt_ms": 6199.309,
+        "prompt_per_token_ms": 1.0279073122201956,
+        "prompt_per_second": 972.8503612257431,
+        "predicted_n": 32,
+        "predicted_ms": 947.086,
+        "predicted_per_token_ms": 30.551161290322582,
+        "predicted_per_second": 32.73197998914566
+      },
+      "cached_tokens": 6,
+      "tool_call_chunks": 0,
+      "text": "Tento text obsahuje rozsáhlý seznam technických termínů a frází souvisejících s umělou inteligencí, jako jsou proces"
+    },
+    "p16k": {
+      "ttft_s": 25.543,
+      "total_s": 26.621,
+      "out_tokens": 32,
+      "gen_tok_s": 28.74,
+      "prompt_tokens": 24307,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 24307,
+        "prompt_ms": 25468.984,
+        "prompt_per_token_ms": 1.0478045007610977,
+        "prompt_per_second": 954.3765075198917,
+        "predicted_n": 32,
+        "predicted_ms": 1078.095,
+        "predicted_per_token_ms": 34.77725806451613,
+        "predicted_per_second": 28.754423311489248
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Zadaný text obsahuje pouze chaoticky se opakující názvy proměnných a klíčová slova z oblasti optimalizace LLM"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 5.847,
+          "total_s": 7.36,
+          "out_tokens": 49,
+          "gen_tok_s": 31.74,
+          "prompt_tokens": 3240,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3240,
+            "prompt_ms": 5719.719,
+            "prompt_per_token_ms": 1.7653453703703703,
+            "prompt_per_second": 566.4613943447222,
+            "predicted_n": 49,
+            "predicted_ms": 1511.372,
+            "predicted_per_token_ms": 31.48691666666667,
+            "predicted_per_second": 31.75922274595533
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 0,
+          "text": "Soubor obsahuje přibližně 650 slov. Nejčastějším slovem je „token“ (vyskytuje se přibližně 82krát), což je více než jakékoli jiné slovo."
+        },
+        {
+          "ttft_s": 3.705,
+          "total_s": 5.22,
+          "out_tokens": 52,
+          "gen_tok_s": 33.65,
+          "prompt_tokens": 6109,
+          "server_timings": {
+            "cache_n": 3288,
+            "prompt_n": 2821,
+            "prompt_ms": 3675.006,
+            "prompt_per_token_ms": 1.3027316554413328,
+            "prompt_per_second": 767.6177943655059,
+            "predicted_n": 52,
+            "predicted_ms": 1515.363,
+            "predicted_per_token_ms": 29.713,
+            "predicted_per_second": 33.655302392892004
+          },
+          "cached_tokens": 3288,
+          "tool_call_chunks": 0,
+          "text": "Soubor obsahuje přibližně 680 slov. Nejčastějším slovem je „token“ (vyskytuje se přibližně 71krát), což je výrazně častěji než jakékoli jiné slovo."
+        },
+        {
+          "ttft_s": 3.624,
+          "total_s": 5.18,
+          "out_tokens": 52,
+          "gen_tok_s": 32.77,
+          "prompt_tokens": 8938,
+          "server_timings": {
+            "cache_n": 6160,
+            "prompt_n": 2778,
+            "prompt_ms": 3604.608,
+            "prompt_per_token_ms": 1.2975550755939524,
+            "prompt_per_second": 770.6801960157665,
+            "predicted_n": 52,
+            "predicted_ms": 1554.495,
+            "predicted_per_token_ms": 30.480294117647055,
+            "predicted_per_second": 32.80808236758562
+          },
+          "cached_tokens": 6160,
+          "tool_call_chunks": 0,
+          "text": "Soubor obsahuje přibližně 700 slov. Nejčastějším slovem je „token“ (vyskytuje se přibližně 76krát), což je výrazně častěji než jakékoli jiné slovo."
+        },
+        {
+          "ttft_s": 3.64,
+          "total_s": 5.189,
+          "out_tokens": 52,
+          "gen_tok_s": 32.93,
+          "prompt_tokens": 11776,
+          "server_timings": {
+            "cache_n": 8989,
+            "prompt_n": 2787,
+            "prompt_ms": 3620.011,
+            "prompt_per_token_ms": 1.29889163975601,
+            "prompt_per_second": 769.8871633262993,
+            "predicted_n": 52,
+            "predicted_ms": 1548.342,
+            "predicted_per_token_ms": 30.35964705882353,
+            "predicted_per_second": 32.938459332628064
+          },
+          "cached_tokens": 8989,
+          "tool_call_chunks": 0,
+          "text": "Soubor obsahuje přibližně 700 slov. Nejčastějším slovem je „token“ (vyskytuje se přibližně 76krát), což je výrazně častěji než jakékoli jiné slovo."
+        },
+        {
+          "ttft_s": 3.679,
+          "total_s": 5.236,
+          "out_tokens": 52,
+          "gen_tok_s": 32.77,
+          "prompt_tokens": 14664,
+          "server_timings": {
+            "cache_n": 11827,
+            "prompt_n": 2837,
+            "prompt_ms": 3652.035,
+            "prompt_per_token_ms": 1.2872876277758194,
+            "prompt_per_second": 776.8271662237629,
+            "predicted_n": 52,
+            "predicted_ms": 1555.696,
+            "predicted_per_token_ms": 30.5038431372549,
+            "predicted_per_second": 32.78275447131059
+          },
+          "cached_tokens": 11827,
+          "tool_call_chunks": 0,
+          "text": "Soubor obsahuje přibližně 700 slov. Nejčastějším slovem je „token“ (vyskytuje se přibližně 76krát), což je výrazně častěji než jakékoli jiné slovo."
+        }
+      ],
+      "ttft_s_median": 3.6595,
+      "gen_tok_s_median": 32.77,
+      "total_s": 28.18
+    },
+    "tool": {
+      "ttft_s": 2.601,
+      "total_s": 3.906,
+      "out_tokens": 41,
+      "gen_tok_s": 30.65,
+      "prompt_tokens": 418,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 418,
+        "prompt_ms": 2531.226,
+        "prompt_per_token_ms": 6.055564593301436,
+        "prompt_per_second": 165.13736821603445,
+        "predicted_n": 41,
+        "predicted_ms": 1302.908,
+        "predicted_per_token_ms": 32.5727,
+        "predicted_per_second": 30.70055598706893
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "<|tool_calls>\n<invoke name=\"read_file\">\n<parameter path>\n/home/user/workspace/repo/README.md\n</parameter>\n</function>\n</tool_call>\n</invoke>\n</tool_call>\n"
+    }
+  },
+  "engines": [
+    "llama-server.exe (PID 19232)"
+  ],
+  "meta": {
+    "start_s": 16.0,
+    "vram_po_startu_mib": 7331.0,
+    "vram_max_mib": 7465.0,
+    "vykon_w_prumer": 46.2,
+    "teplota_max": 79.92,
+    "gpu_vyuziti_prumer": 71,
+    "tri_naraz_tok_s": 39.9,
+    "ram_procesu_mb": 22827,
+    "ram_volno_mb": 178,
+    "volby": [
+      "--fit",
+      "off",
+      "-ngl",
+      "99",
+      "--cpu-moe",
+      "-b",
+      "2048",
+      "-t",
+      "6",
+      "--moe-cache-mib",
+      "4200",
+      "--moe-cache-cpu-share",
+      "1",
+      "-ub",
+      "2048"
+    ]
+  }
+}

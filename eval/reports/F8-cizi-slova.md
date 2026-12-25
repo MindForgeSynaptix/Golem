@@ -83,7 +83,8 @@ Uložený začátek rozhovoru se kvůli zákazu znovu nečte.
 
 - `crates/golem-llm/src/scripts.rs`: roztřídí slovník podle písma. Čte ho z hlavičky GGUF modelu, který
   server právě má, takže funguje i po výměně modelu. Když soubor nejde přečíst, zákaz se nepoužije.
-- `[llm] block_foreign_script`: jeden vypínač pro všechny profily, platí po restartu. Chybějící klíč = zapnuto.
+- `[llm] block_foreign_script`: jeden vypínač pro všechny profily, platí po restartu. Výchozí je vypnuto
+  (změněno 24. 12. 2026 na přání uživatele), zapíná se v Nastavení.
 - **Povolené písmo:** to, které je v zadání nebo v přečteném souboru. Všechna písma povolí zmínka o cizím
   jazyce v zadání a přiložený obrázek (může to být naskenovaná stránka). Výsledky webu a vlastní zprávy
   modelu zákaz neruší.

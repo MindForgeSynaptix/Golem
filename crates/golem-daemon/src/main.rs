@@ -153,7 +153,16 @@ async fn run() -> anyhow::Result<()> {
             .and_then(Value::as_bool)
             .unwrap_or(true)
         && backend == "llama.cpp";
+    // před startem modelů: kolik je volno na kartě, rozhoduje o cache expertů (jen s jednou kartou)
+    let hardware = match golem_gpu::telemetry::gpus().await.as_slice() {
+        [g] => golem_gpu::telemetry::ram_total_mib().map(|ram_total_mib| llama::Hardware {
+            vram_free_mib: g.vram_total_mib.saturating_sub(g.vram_used_mib),
+            ram_total_mib,
+        }),
+        _ => None,
+    };
     let overrides = llama::Overrides {
+        hardware,
         ctx_size: args.ctx.or_else(|| {
             sup_get(&cfg, "ctx_size")
                 .and_then(Value::as_integer)
@@ -201,6 +210,9 @@ async fn run() -> anyhow::Result<()> {
         }
         for w in &c.warnings {
             tracing::warn!("{w}");
+        }
+        for n in &c.notes {
+            tracing::info!("{n}");
         }
         Some(c)
     } else {
@@ -664,7 +676,7 @@ async fn run() -> anyhow::Result<()> {
                             "update.available",
                             "info",
                             "Jsou k dispozici aktualizace",
-                            format!("{text} – podrobnosti: golem update"),
+                            format!("{text}. Aktualizuješ v Nastavení, Obecné."),
                         ));
                     }
                 }

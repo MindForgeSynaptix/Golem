@@ -201,6 +201,10 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
   stáhne build llama.cpp jen s SHA-256 digestem z GitHubu (jinak odmítne), ověří ho, rozbalí
   vedle (`data/llama.cpp/<tag>`) a zkusí `--version`; pin `[paths] llamacpp_dir` nemění
   ([F2-auto-update](../eval/reports/F2-auto-update.md)).
+- **Aktualizace GOLEMu** spouští jen uživatel (Nastavení, `Update Golem.cmd`, `golem update install`), démon ji sám
+  nezačne. Instalátor se stahuje z vydání `[update] golem_repo`, bez SHA-256 z GitHubu nebo při neshodě se smaže a nic
+  se nespustí. Ze zdrojů se bere jen rychlý posun větve `main` (`git merge --ff-only`), vlastní úpravy zůstanou.
+  Otisk i soubor jsou ze stejného místa, takže nechrání před převzetím účtu na GitHubu; to vyřeší až podpis (docs/15).
 - **Licenční hranice:** kód s AGPL-3.0 (Unsloth Studio) se do GOLEMu nekopíruje; MIT/Apache-2.0
   (Strata, Unsloth Core) jen s licencí a uvedením autora (`notices/`).
 

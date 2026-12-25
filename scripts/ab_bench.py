@@ -10,6 +10,7 @@ Měří běžící OpenAI-kompatibilní server (llama.cpp nebo Strata) stejnou s
 
 Případy (každý prompt začíná unikátní značkou, aby cache nezkreslila „čerstvý“ prefill):
   chat      krátká otázka, 200 tokenů odpovědi (generování)
+  code      krátké zadání, 300 tokenů kódu (generování; tady nejvíc pomáhá předvídání tokenů)
   p4k/p16k  čerstvý prompt ~4K / ~16K tokenů, 32 tokenů odpovědi (prefill, TTFT)
   agent     5 tahů: systémový prompt + 3 nástroje, každý tah přidá ~1 500 slov souboru a pokračuje
             z vlastních odpovědí (jak to dělají agentní klienti) – prefill přírůstku, TTFT, generování
@@ -21,9 +22,12 @@ Tokeny odpovědi se počítají z `usage.completion_tokens` (nebo z počtu chunk
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import os
 import random
 import statistics
+import subprocess
 import sys
 import time
 import urllib.request
@@ -36,6 +40,7 @@ WORDS = ("model expert cache prefill decode token vrstva paměť grafika proceso
          "plán úloha kontext slot kvantizace router zpráva odpověď rychlost měření výsledek").split()
 FAST = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "presence_penalty": 1.5,
         "chat_template_kwargs": {"enable_thinking": False, "reasoning_effort": "off"}}
+AUTH: dict = {}   # hlavička Authorization, když ji server vyžaduje (--key)
 TOOLS = [{"type": "function", "function": {"name": n, "description": d, "parameters": {
     "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
     for n, d in [("read_file", "Přečte soubor."), ("write_file", "Zapíše soubor."), ("list_dir", "Vypíše složku.")]]
@@ -52,7 +57,7 @@ def stream_chat(url: str, model: str, messages: list, max_tokens: int, **extra) 
     body.update(FAST)
     body.update(extra)
     req = urllib.request.Request(f"{url}/v1/chat/completions", data=json.dumps(body).encode(),
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json", **AUTH})
     t0 = time.perf_counter()
     first = None
     chunks = 0
@@ -113,6 +118,9 @@ def run(url: str, model: str, label: str) -> dict:
 
     case("chat", lambda: stream_chat(url, model, [{"role": "user", "content":
          f"[{tag}-c] Popiš v deseti větách, jak funguje mixture-of-experts model."}], 200, ignore_eos=True))
+    case("code", lambda: stream_chat(url, model, [{"role": "user", "content":
+         f"[{tag}-k] Napiš v Pythonu třídu LRU cache s metodami get, put a delete a k ní testy v pytest. Jen kód."}],
+         300, ignore_eos=True))
     case("p4k", lambda: stream_chat(url, model, [{"role": "user", "content":
          f"[{tag}-4] " + words(3300, tag) + "\nShrň to jednou větou."}], 32))
     case("p16k", lambda: stream_chat(url, model, [{"role": "user", "content":
@@ -139,6 +147,31 @@ def run(url: str, model: str, label: str) -> dict:
     return res
 
 
+ENGINES = ("llama-server", "bel-server", "qwen4_fast", "magnitude-inference", "strata")
+
+
+def check_clean(url: str) -> tuple[list[str], str | None]:
+    """Zapomenutá kopie enginu bere VRAM a zkreslí časy. Vrátí běžící enginy a případný důvod, proč neměřit."""
+    if os.name != "nt":
+        return [], None
+
+    def lines(*cmd: str) -> list[str]:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="replace").stdout.splitlines()
+
+    found = [(row[0], row[1]) for row in csv.reader(lines("tasklist", "/FO", "CSV", "/NH"))
+             if len(row) > 1 and row[0].lower().startswith(ENGINES)]
+    shown = [f"{name} (PID {pid})" for name, pid in found]
+    port = url.rstrip("/").rsplit(":", 1)[-1]
+    cols = [line.split() for line in lines("netstat", "-ano", "-p", "TCP")]
+    listeners = {c[4] for c in cols if len(c) >= 5 and c[1].endswith(f":{port}") and c[2].endswith(":0")}
+    if len(listeners) > 1:
+        return shown, f"na portu {port} poslouchá víc procesů (PID {', '.join(sorted(listeners))})"
+    # Magnitude má vždy řídicí a pracovní proces, ostatní enginy jeden
+    names = [name for name, _ in found if not name.startswith("magnitude")]
+    kinds = len(names) + (len(names) < len(found))
+    return shown, "běží víc enginů naráz" if kinds > 1 else None
+
+
 def summary(folder: Path) -> None:
     rows = []
     for f in sorted(folder.glob("*.json")):
@@ -148,10 +181,10 @@ def summary(folder: Path) -> None:
         p4 = c.get("p4k") or {}
         p16 = c.get("p16k") or {}
         pre = lambda p: round(p["prompt_tokens"] / p["ttft_s"]) if p.get("prompt_tokens") and p.get("ttft_s") else None  # noqa: E731
-        rows.append((r["label"], g("chat", "gen_tok_s"), g("p4k", "ttft_s"), pre(p4), g("p16k", "ttft_s"), pre(p16),
+        rows.append((r["label"], g("chat", "gen_tok_s"), g("code", "gen_tok_s"), g("p4k", "ttft_s"), pre(p4), g("p16k", "ttft_s"), pre(p16),
                      g("agent", "ttft_s_median"), g("agent", "gen_tok_s_median"), g("agent", "total_s"),
                      "ano" if g("tool", "tool_call_chunks") else "ne"))
-    head = ("běh", "chat gen tok/s", "4K TTFT s", "4K prefill tok/s", "16K TTFT s", "16K prefill tok/s",
+    head = ("běh", "chat gen tok/s", "kód gen tok/s", "4K TTFT s", "4K prefill tok/s", "16K TTFT s", "16K prefill tok/s",
             "agent TTFT s (med.)", "agent gen tok/s", "agent 5 tahů s", "tool call")
     print("| " + " | ".join(head) + " |")
     print("|" + "---|" * len(head))
@@ -166,17 +199,31 @@ def main() -> int:
     ap.add_argument("--out")
     ap.add_argument("--url")
     ap.add_argument("--summary")
+    ap.add_argument("--model", help="id modelu (výchozí: první z /v1/models)")
+    ap.add_argument("--allow-others", action="store_true",
+                    help="měřit, i když vedle běží další engine (např. embedding model)")
+    ap.add_argument("--key", help="klíč do hlavičky Authorization")
     a = ap.parse_args()
     if a.summary:
         summary(Path(a.summary))
         return 0
     cfg = load_config()
     url = a.url or main_llm_url(cfg)
-    with urllib.request.urlopen(f"{url}/v1/models", timeout=30) as r:
-        ids = [m["id"] for m in json.load(r).get("data", [])]
-    model = ids[0] if ids else "golem-main"
+    engines, problem = check_clean(url)
+    print(f"běžící enginy: {', '.join(engines) or 'žádný známý'}")
+    if problem and not a.allow_others:
+        print(f"NEMĚŘÍM: {problem}. Zapomenutou kopii ukonči; když tam patří, přidej --allow-others.")
+        return 2
+    if a.key:
+        AUTH["Authorization"] = f"Bearer {a.key}"
+    model = a.model
+    if not model:
+        with urllib.request.urlopen(urllib.request.Request(f"{url}/v1/models", headers=AUTH), timeout=30) as r:
+            ids = [m["id"] for m in json.load(r).get("data", [])]
+        model = ids[0] if ids else "golem-main"
     print(f"{a.label}: {url} model={model}")
     res = run(url, model, a.label)
+    res["engines"] = engines
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8")

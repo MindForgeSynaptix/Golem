@@ -233,6 +233,7 @@ pub struct Hub {
     /// Po ukončení se má démon spustit znovu.
     pub(crate) restart: std::sync::atomic::AtomicBool,
     pub(crate) downloads: crate::settings::Downloads,
+    pub(crate) updating: std::sync::Mutex<crate::settings::Updating>,
     /// Čekající schválení: odpověď + zpráva pro klienty připojené později.
     approvals: std::sync::Mutex<HashMap<String, (oneshot::Sender<String>, ServerMsg)>>,
     /// Relace, jejíž KV je teď ve slotu 0.
@@ -330,6 +331,7 @@ impl Hub {
             quit: tokio::sync::Notify::new(),
             restart: Default::default(),
             downloads: Default::default(),
+            updating: Default::default(),
             approvals: std::sync::Mutex::new(HashMap::new()),
             slot_owner: Mutex::new(None),
             clients: std::sync::atomic::AtomicUsize::new(0),

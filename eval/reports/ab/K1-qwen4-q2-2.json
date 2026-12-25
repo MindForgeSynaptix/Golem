@@ -1,0 +1,254 @@
+{
+  "label": "K1-qwen4-q2-2",
+  "url": "http://127.0.0.1:7762",
+  "model": "golem-main",
+  "ts": "2026-12-24 21:57:29",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.47,
+      "total_s": 4.872,
+      "out_tokens": 200,
+      "gen_tok_s": 45.2,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 39,
+        "prompt_ms": 447.055,
+        "prompt_per_token_ms": 11.462948717948718,
+        "prompt_per_second": 87.237588216215,
+        "predicted_n": 200,
+        "predicted_ms": 4402.05,
+        "predicted_per_token_ms": 22.120854271356784,
+        "predicted_per_second": 45.206210742722135
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je archiura neuronové sítě, která místo jednoho velkého modelu používá několik specializovaných podsítí zvaných „experti\". Každý expert se specializuje na jiný typ vstupů nebo úloh. Při zpracování požadavku rozhoduje takzvaný router (směrovač), který je obvykle implementován"
+    },
+    "code": {
+      "ttft_s": 0.574,
+      "total_s": 7.562,
+      "out_tokens": 300,
+      "gen_tok_s": 42.79,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 52,
+        "prompt_ms": 544.287,
+        "prompt_per_token_ms": 10.467057692307693,
+        "prompt_per_second": 95.53783206286388,
+        "predicted_n": 300,
+        "predicted_ms": 6984.027,
+        "predicted_per_token_ms": 23.35794983277592,
+        "predicted_per_second": 42.81197652872763
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"LRU (Least Recently Used) cache omezené kapacitou.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Kapacita musí být kladné číslo.\")\n        self._capacity = capac"
+    },
+    "p4k": {
+      "ttft_s": 5.528,
+      "total_s": 6.347,
+      "out_tokens": 32,
+      "gen_tok_s": 37.88,
+      "prompt_tokens": 6389,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6389,
+        "prompt_ms": 5480.523,
+        "prompt_per_token_ms": 0.8578060729378619,
+        "prompt_per_second": 1165.7646542127457,
+        "predicted_n": 32,
+        "predicted_ms": 817.767,
+        "predicted_per_token_ms": 26.37958064516129,
+        "predicted_per_second": 37.908108299796886
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Vstupní text představuje dlouhou sekvenci opakujících se technických termínů souvisejících s infrastrukturou pro zpracování j"
+    },
+    "p16k": {
+      "ttft_s": 21.052,
+      "total_s": 21.797,
+      "out_tokens": 32,
+      "gen_tok_s": 41.65,
+      "prompt_tokens": 25153,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25153,
+        "prompt_ms": 20969.92,
+        "prompt_per_token_ms": 0.8336945891146185,
+        "prompt_per_second": 1199.4800170911478,
+        "predicted_n": 32,
+        "predicted_ms": 744.49,
+        "predicted_per_token_ms": 24.015806451612903,
+        "predicted_per_second": 41.63924297169875
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Text představuje dlouhý, nesoudržný seznam náhodně generovaných českých slov a frází souvisejících s IT a "
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 3.37,
+          "total_s": 3.68,
+          "out_tokens": 13,
+          "gen_tok_s": 38.74,
+          "prompt_tokens": 3217,
+          "server_timings": {
+            "cache_n": 271,
+            "prompt_n": 2946,
+            "prompt_ms": 3192.337,
+            "prompt_per_token_ms": 1.0836174473862865,
+            "prompt_per_second": 922.8349012024732,
+            "predicted_n": 13,
+            "predicted_ms": 309.184,
+            "predicted_per_token_ms": 25.765333333333334,
+            "predicted_per_second": 38.811840198716624
+          },
+          "cached_tokens": 271,
+          "tool_call_chunks": 0,
+          "text": "Najčastějším slovem je **cache**."
+        },
+        {
+          "ttft_s": 3.096,
+          "total_s": 3.385,
+          "out_tokens": 13,
+          "gen_tok_s": 41.52,
+          "prompt_tokens": 6164,
+          "server_timings": {
+            "cache_n": 3229,
+            "prompt_n": 2935,
+            "prompt_ms": 3076.12,
+            "prompt_per_token_ms": 1.0480817717206132,
+            "prompt_per_second": 954.1240263708828,
+            "predicted_n": 13,
+            "predicted_ms": 289.094,
+            "predicted_per_token_ms": 24.091166666666666,
+            "predicted_per_second": 41.508990155451166
+          },
+          "cached_tokens": 3229,
+          "tool_call_chunks": 0,
+          "text": "Najčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.08,
+          "total_s": 3.35,
+          "out_tokens": 13,
+          "gen_tok_s": 44.47,
+          "prompt_tokens": 9120,
+          "server_timings": {
+            "cache_n": 6176,
+            "prompt_n": 2944,
+            "prompt_ms": 3071.61,
+            "prompt_per_token_ms": 1.0433457880434782,
+            "prompt_per_second": 958.4550121923031,
+            "predicted_n": 13,
+            "predicted_ms": 269.673,
+            "predicted_per_token_ms": 22.47275,
+            "predicted_per_second": 44.49833687465931
+          },
+          "cached_tokens": 6176,
+          "tool_call_chunks": 0,
+          "text": "Najčastějším slovem je **cache**."
+        },
+        {
+          "ttft_s": 3.099,
+          "total_s": 3.366,
+          "out_tokens": 13,
+          "gen_tok_s": 44.83,
+          "prompt_tokens": 12068,
+          "server_timings": {
+            "cache_n": 9132,
+            "prompt_n": 2936,
+            "prompt_ms": 3088.426,
+            "prompt_per_token_ms": 1.05191621253406,
+            "prompt_per_second": 950.6460572472839,
+            "predicted_n": 13,
+            "predicted_ms": 267.028,
+            "predicted_per_token_ms": 22.252333333333336,
+            "predicted_per_second": 44.93910750932486
+          },
+          "cached_tokens": 9132,
+          "tool_call_chunks": 0,
+          "text": "Najčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.131,
+          "total_s": 3.473,
+          "out_tokens": 16,
+          "gen_tok_s": 43.92,
+          "prompt_tokens": 15013,
+          "server_timings": {
+            "cache_n": 12080,
+            "prompt_n": 2933,
+            "prompt_ms": 3104.0,
+            "prompt_per_token_ms": 1.0583020797817935,
+            "prompt_per_second": 944.9097938144331,
+            "predicted_n": 16,
+            "predicted_ms": 340.607,
+            "predicted_per_token_ms": 22.707133333333335,
+            "predicted_per_second": 44.03902444753043
+          },
+          "cached_tokens": 12080,
+          "tool_call_chunks": 0,
+          "text": "Najčastějším slovem je **kvantizace**."
+        }
+      ],
+      "ttft_s_median": 3.0975,
+      "gen_tok_s_median": 43.92,
+      "total_s": 17.25
+    },
+    "tool": {
+      "ttft_s": 0.683,
+      "total_s": 1.147,
+      "out_tokens": 26,
+      "gen_tok_s": 53.81,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 271,
+        "prompt_n": 38,
+        "prompt_ms": 412.106,
+        "prompt_per_token_ms": 10.844894736842106,
+        "prompt_per_second": 92.20928596040825,
+        "predicted_n": 26,
+        "predicted_ms": 634.503,
+        "predicted_per_token_ms": 25.38012,
+        "predicted_per_second": 39.40091693813898
+      },
+      "cached_tokens": 271,
+      "tool_call_chunks": 6,
+      "text": ""
+    }
+  },
+  "engines": [
+    "llama-server.exe (PID 13040)"
+  ],
+  "meta": {
+    "start_s": 11.9,
+    "vram_po_startu_mib": 7207.0,
+    "vram_max_mib": 7431.0,
+    "vykon_w_prumer": 65.2,
+    "teplota_max": 86.38,
+    "gpu_vyuziti_prumer": 82,
+    "tri_naraz_tok_s": 79.4,
+    "ram_procesu_mb": 21178,
+    "ram_volno_mb": 3804,
+    "volby": [
+      "--fit",
+      "off",
+      "-ngl",
+      "99",
+      "--cpu-moe",
+      "-b",
+      "2048",
+      "-t",
+      "6",
+      "--moe-cache-mib",
+      "3600",
+      "-ub",
+      "2048"
+    ]
+  }
+}

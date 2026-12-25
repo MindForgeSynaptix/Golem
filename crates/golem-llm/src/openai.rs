@@ -37,7 +37,7 @@ pub fn profiles_from_toml(config_text: &str) -> Result<HashMap<String, SamplingP
     let mut root: Root =
         toml::from_str(config_text).map_err(|e| LlmError::Config(format!("profily: {e}")))?;
     for p in root.llm.profiles.values_mut() {
-        p.block_foreign_script = root.llm.block_foreign_script.unwrap_or(true);
+        p.block_foreign_script = root.llm.block_foreign_script.unwrap_or(false);
     }
     Ok(root.llm.profiles)
 }
@@ -874,9 +874,9 @@ mod tests {
     #[test]
     fn one_switch_covers_all_profiles() {
         let repo = include_str!("../../../config/golem.toml");
-        assert!(profiles_from_toml(repo).unwrap().values().all(|p| p.block_foreign_script));
+        assert!(profiles_from_toml(repo).unwrap().values().all(|p| !p.block_foreign_script));
         let profile = "[llm.profiles.a]\ntemperature=1.0\ntop_p=1.0\ntop_k=1\n";
-        for (text, on) in [("[llm]\nblock_foreign_script=false\n", false), ("", true)] {
+        for (text, on) in [("[llm]\nblock_foreign_script=true\n", true), ("", false)] {
             let p = profiles_from_toml(&format!("{text}{profile}")).unwrap();
             assert_eq!(p["a"].block_foreign_script, on);
         }

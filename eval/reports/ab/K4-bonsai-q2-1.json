@@ -1,0 +1,252 @@
+{
+  "label": "K4-bonsai-q2-1",
+  "url": "http://127.0.0.1:7762",
+  "model": "golem-main",
+  "ts": "2026-12-24 22:04:47",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.365,
+      "total_s": 16.623,
+      "out_tokens": 200,
+      "gen_tok_s": 12.24,
+      "prompt_tokens": 41,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 41,
+        "prompt_ms": 318.369,
+        "prompt_per_token_ms": 7.765097560975611,
+        "prompt_per_second": 128.7813826094877,
+        "predicted_n": 200,
+        "predicted_ms": 16257.504,
+        "predicted_per_token_ms": 81.696,
+        "predicted_per_second": 12.240501370936153
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Mixture of Experts (MoE) je architektonická varianta neuronové sítě, která kombinuje několik menších submodelů nazvaných experti. Tento systém je navrhnut tak, aby zvýšil výpočet výkonu bez přímého rozšíření hloubky nebo šířky celého modelu. Každý expert je samostatná neurální síť, která se speciali"
+    },
+    "code": {
+      "ttft_s": 0.394,
+      "total_s": 24.926,
+      "out_tokens": 300,
+      "gen_tok_s": 12.19,
+      "prompt_tokens": 54,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 54,
+        "prompt_ms": 342.096,
+        "prompt_per_token_ms": 6.335111111111111,
+        "prompt_per_second": 157.8504279500491,
+        "predicted_n": 300,
+        "predicted_ms": 24531.928,
+        "predicted_per_token_ms": 82.04658193979932,
+        "predicted_per_second": 12.188198171786581
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "```python\nimport pytest\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    def __init__(self, capacity: int):\n        self.capacity = capacity\n        self.cache = OrderedDict()\n\n    def get(self, key) -> int:\n        if key not in self.cache:\n            return -1\n        self.cache.move_to_"
+    },
+    "p4k": {
+      "ttft_s": 12.007,
+      "total_s": 15.213,
+      "out_tokens": 32,
+      "gen_tok_s": 9.67,
+      "prompt_tokens": 6271,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6271,
+        "prompt_ms": 11910.189,
+        "prompt_per_token_ms": 1.8992487641524478,
+        "prompt_per_second": 526.5239703584889,
+        "predicted_n": 32,
+        "predicted_ms": 3205.499,
+        "predicted_per_token_ms": 103.4031935483871,
+        "predicted_per_second": 9.670881195096303
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Toto je rozšířené a opakovité seznam slov souvisejících s optimalizací AI modelů, které zahrnuje koncept"
+    },
+    "p16k": {
+      "ttft_s": 54.429,
+      "total_s": 59.593,
+      "out_tokens": 32,
+      "gen_tok_s": 6.0,
+      "prompt_tokens": 25354,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25354,
+        "prompt_ms": 54306.375,
+        "prompt_per_token_ms": 2.1419253372248956,
+        "prompt_per_second": 466.86968150608465,
+        "predicted_n": 32,
+        "predicted_ms": 5163.285,
+        "predicted_per_token_ms": 166.5575806451613,
+        "predicted_per_second": 6.003929668805809
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Text je nekoherentní a nesmyslný seznam náhodných slov souvisejících s umělou inteligencí, machine learning"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 7.359,
+          "total_s": 9.227,
+          "out_tokens": 27,
+          "gen_tok_s": 13.92,
+          "prompt_tokens": 3338,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3338,
+            "prompt_ms": 6494.742,
+            "prompt_per_token_ms": 1.945698621929299,
+            "prompt_per_second": 513.954210960189,
+            "predicted_n": 27,
+            "predicted_ms": 2455.438,
+            "predicted_per_token_ms": 94.43992307692308,
+            "predicted_per_second": 10.588742212183732
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 7,
+          "text": ""
+        },
+        {
+          "ttft_s": 6.04,
+          "total_s": 6.152,
+          "out_tokens": 2,
+          "gen_tok_s": 8.96,
+          "prompt_tokens": 6264,
+          "server_timings": {
+            "cache_n": 3334,
+            "prompt_n": 2930,
+            "prompt_ms": 6030.313,
+            "prompt_per_token_ms": 2.0581273037542664,
+            "prompt_per_second": 485.8785936982044,
+            "predicted_n": 2,
+            "predicted_ms": 111.642,
+            "predicted_per_token_ms": 111.642,
+            "predicted_per_second": 8.95720248651941
+          },
+          "cached_tokens": 3334,
+          "tool_call_chunks": 0,
+          "text": "OK"
+        },
+        {
+          "ttft_s": 6.265,
+          "total_s": 6.389,
+          "out_tokens": 2,
+          "gen_tok_s": 8.09,
+          "prompt_tokens": 9170,
+          "server_timings": {
+            "cache_n": 6265,
+            "prompt_n": 2905,
+            "prompt_ms": 6254.059,
+            "prompt_per_token_ms": 2.1528602409638555,
+            "prompt_per_second": 464.4983362005379,
+            "predicted_n": 2,
+            "predicted_ms": 123.228,
+            "predicted_per_token_ms": 123.228,
+            "predicted_per_second": 8.115038789885416
+          },
+          "cached_tokens": 6265,
+          "tool_call_chunks": 0,
+          "text": "OK"
+        },
+        {
+          "ttft_s": 6.705,
+          "total_s": 6.835,
+          "out_tokens": 2,
+          "gen_tok_s": 7.71,
+          "prompt_tokens": 12128,
+          "server_timings": {
+            "cache_n": 9171,
+            "prompt_n": 2957,
+            "prompt_ms": 6691.11,
+            "prompt_per_token_ms": 2.2628035170781198,
+            "prompt_per_second": 441.92966488370394,
+            "predicted_n": 2,
+            "predicted_ms": 129.538,
+            "predicted_per_token_ms": 129.538,
+            "predicted_per_second": 7.71974246939122
+          },
+          "cached_tokens": 9171,
+          "tool_call_chunks": 0,
+          "text": "OK"
+        },
+        {
+          "ttft_s": 6.737,
+          "total_s": 6.881,
+          "out_tokens": 2,
+          "gen_tok_s": 6.96,
+          "prompt_tokens": 15001,
+          "server_timings": {
+            "cache_n": 12129,
+            "prompt_n": 2872,
+            "prompt_ms": 6691.146,
+            "prompt_per_token_ms": 2.3297862116991643,
+            "prompt_per_second": 429.2239326417328,
+            "predicted_n": 2,
+            "predicted_ms": 143.261,
+            "predicted_per_token_ms": 143.261,
+            "predicted_per_second": 6.9802667857965535
+          },
+          "cached_tokens": 12129,
+          "tool_call_chunks": 0,
+          "text": "OK"
+        }
+      ],
+      "ttft_s_median": 6.484999999999999,
+      "gen_tok_s_median": 8.09,
+      "total_s": 35.48
+    },
+    "tool": {
+      "ttft_s": 1.69,
+      "total_s": 3.247,
+      "out_tokens": 26,
+      "gen_tok_s": 16.05,
+      "prompt_tokens": 412,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 412,
+        "prompt_ms": 1027.18,
+        "prompt_per_token_ms": 2.4931553398058255,
+        "prompt_per_second": 401.09815222259,
+        "predicted_n": 26,
+        "predicted_ms": 2068.34,
+        "predicted_per_token_ms": 82.73360000000001,
+        "predicted_per_second": 12.086987632594253
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 6,
+      "text": ""
+    }
+  },
+  "engines": [
+    "llama-server.exe (PID 22992)"
+  ],
+  "meta": {
+    "start_s": 9.8,
+    "vram_po_startu_mib": 7443.0,
+    "vram_max_mib": 7495.0,
+    "vykon_w_prumer": 61.8,
+    "teplota_max": 88.5,
+    "gpu_vyuziti_prumer": 85,
+    "tri_naraz_tok_s": 18.5,
+    "ram_procesu_mb": 16953,
+    "ram_volno_mb": 8219,
+    "volby": [
+      "--fit",
+      "off",
+      "-ngl",
+      "99",
+      "-t",
+      "6",
+      "-b",
+      "2048",
+      "-ub",
+      "512",
+      "--no-kv-offload"
+    ]
+  }
+}

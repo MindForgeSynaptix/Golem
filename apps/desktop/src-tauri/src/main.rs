@@ -236,7 +236,7 @@ fn connection() -> Result<Connection, String> {
 }
 
 fn main() {
-    // `--quit`: ukončit běžící aplikaci (Vypnout Golem.cmd)
+    // `--quit`: ukončit běžící aplikaci (Stop Golem.cmd)
     let quitting = std::env::args().any(|a| a == "--quit");
     let signal = if quitting { win::Signal::Quit } else { win::Signal::Show };
     let Some(instance) = win::Instance::first(&golem_home(), signal) else {

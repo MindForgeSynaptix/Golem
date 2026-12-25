@@ -265,7 +265,7 @@ enum Command {
         /// test
         what: String,
     },
-    /// Aktualizace: kontrola GOLEMu a llama.cpp, instalace nového buildu llama.cpp
+    /// Aktualizace: kontrola GOLEMu a llama.cpp, instalace nové verze GOLEMu nebo buildu llama.cpp
     Update {
         #[command(subcommand)]
         action: Option<update::UpdateAction>,

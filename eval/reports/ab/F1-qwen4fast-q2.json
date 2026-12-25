@@ -1,0 +1,185 @@
+{
+  "label": "F1-qwen4fast-q2",
+  "url": "http://127.0.0.1:7761",
+  "model": "qwen4",
+  "ts": "2026-12-24 19:12:55",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.686,
+      "total_s": 8.43,
+      "out_tokens": 200,
+      "gen_tok_s": 25.7,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "prefill_tokens_per_second": 78.3,
+        "decode_tokens_per_second": 25.7,
+        "spec_avg_accept": 1.54,
+        "prompt_tokens": 52,
+        "completion_tokens": 200
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "# Mixture-of-Experts (MoE) — popis v deseti větách\n\n1. **Mixture-of-Experts** je architektura neuronové sítě, která místo jedné velké sítě používá několik specializovaných podsítí zvaných „experti\".\n\n2. Každý expert je samostatná feed-forward neural network (FFNN), přičemž model může obsahovat řádov"
+    },
+    "code": {
+      "ttft_s": 0.388,
+      "total_s": 5.271,
+      "out_tokens": 300,
+      "gen_tok_s": 61.23,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "prefill_tokens_per_second": 174.2,
+        "decode_tokens_per_second": 61.2,
+        "spec_avg_accept": 4.67,
+        "prompt_tokens": 65,
+        "completion_tokens": 300
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\n\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"Least Recently Used cache with a fixed maximum capacity.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be a positive integer.\")\n        self._capa"
+    },
+    "p4k": {
+      "ttft_s": 4.284,
+      "total_s": 6.21,
+      "out_tokens": 32,
+      "gen_tok_s": 16.09,
+      "prompt_tokens": 6394,
+      "server_timings": {
+        "prefill_tokens_per_second": 1504.9,
+        "decode_tokens_per_second": 16.1,
+        "spec_avg_accept": 1.11,
+        "prompt_tokens": 6394,
+        "completion_tokens": 32
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "Výše uvedený text je dlouhý, nesouvislý seznam českých slov souvisejících s infrastrukturou a procesy umělé"
+    },
+    "p16k": {
+      "ttft_s": 14.041,
+      "total_s": 15.336,
+      "out_tokens": 32,
+      "gen_tok_s": 23.95,
+      "prompt_tokens": 25284,
+      "server_timings": {
+        "prefill_tokens_per_second": 1807.7,
+        "decode_tokens_per_second": 24.0,
+        "spec_avg_accept": 1.19,
+        "prompt_tokens": 25284,
+        "completion_tokens": 32
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "Poskytnutý text je dlouhý, náhodný sled opakujících se českých slov souvisejících s ropy (j"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 2.799,
+          "total_s": 3.403,
+          "out_tokens": 13,
+          "gen_tok_s": 19.85,
+          "prompt_tokens": 3259,
+          "server_timings": {
+            "prefill_tokens_per_second": 1174.6,
+            "decode_tokens_per_second": 19.9,
+            "spec_avg_accept": 1.56,
+            "prompt_tokens": 3259,
+            "completion_tokens": 13
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **token**."
+        },
+        {
+          "ttft_s": 2.531,
+          "total_s": 2.786,
+          "out_tokens": 14,
+          "gen_tok_s": 50.96,
+          "prompt_tokens": 6174,
+          "server_timings": {
+            "prefill_tokens_per_second": 1644.8,
+            "decode_tokens_per_second": 51.0,
+            "spec_avg_accept": 3.0,
+            "prompt_tokens": 6174,
+            "completion_tokens": 14
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **vrstva**."
+        },
+        {
+          "ttft_s": 1.944,
+          "total_s": 2.146,
+          "out_tokens": 13,
+          "gen_tok_s": 59.42,
+          "prompt_tokens": 9045,
+          "server_timings": {
+            "prefill_tokens_per_second": 1510.9,
+            "decode_tokens_per_second": 59.5,
+            "spec_avg_accept": 3.5,
+            "prompt_tokens": 9045,
+            "completion_tokens": 13
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **router**."
+        },
+        {
+          "ttft_s": 2.232,
+          "total_s": 2.387,
+          "out_tokens": 13,
+          "gen_tok_s": 77.33,
+          "prompt_tokens": 12036,
+          "server_timings": {
+            "prefill_tokens_per_second": 1738.3,
+            "decode_tokens_per_second": 77.5,
+            "spec_avg_accept": 4.67,
+            "prompt_tokens": 12036,
+            "completion_tokens": 13
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **token**."
+        },
+        {
+          "ttft_s": 2.762,
+          "total_s": 2.84,
+          "out_tokens": 13,
+          "gen_tok_s": 154.55,
+          "prompt_tokens": 14977,
+          "server_timings": {
+            "prefill_tokens_per_second": 1725.1,
+            "decode_tokens_per_second": 155.0,
+            "spec_avg_accept": 7.0,
+            "prompt_tokens": 14977,
+            "completion_tokens": 13
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **token**."
+        }
+      ],
+      "ttft_s_median": 2.3815,
+      "gen_tok_s_median": 59.42,
+      "total_s": 13.56
+    },
+    "tool": {
+      "ttft_s": 1.158,
+      "total_s": 1.17,
+      "out_tokens": 26,
+      "gen_tok_s": 2175.14,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "prefill_tokens_per_second": 495.8,
+        "decode_tokens_per_second": 46.1,
+        "spec_avg_accept": 4.5,
+        "prompt_tokens": 309,
+        "completion_tokens": 26
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 1,
+      "text": ""
+    }
+  }
+}

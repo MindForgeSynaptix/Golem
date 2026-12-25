@@ -1,0 +1,245 @@
+{
+  "label": "B7-strata-compact",
+  "url": "http://127.0.0.1:7701",
+  "model": "qwen4-35b-a3b-compact",
+  "ts": "2026-12-24 19:37:41",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.513,
+      "total_s": 15.058,
+      "out_tokens": 200,
+      "gen_tok_s": 13.68,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 52,
+        "prompt_ms": 509.0,
+        "prompt_per_token_ms": 9.788,
+        "prompt_per_second": 102.2,
+        "predicted_n": 200,
+        "predicted_ms": 14544.0,
+        "predicted_per_token_ms": 72.72,
+        "predicted_per_second": 13.8,
+        "draft_n": 185,
+        "draft_n_accepted": 59
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "# Mixture-of-Experts (MoE) model\n\nMixture-of-experts je architektní přístup v hlubokém učení, který zvyšuje kapacitu modelu bez úměrného zvýšení výpočetní náročnosti. Základem je nahrazení jedné velké \"hlubokě learnovací\" vrstvy sadou specializovaných submodelů nazývaných experti, z nichž každý je s"
+    },
+    "code": {
+      "ttft_s": 0.803,
+      "total_s": 20.309,
+      "out_tokens": 300,
+      "gen_tok_s": 15.33,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 65,
+        "prompt_ms": 797.7,
+        "prompt_per_token_ms": 12.272,
+        "prompt_per_second": 81.5,
+        "predicted_n": 300,
+        "predicted_ms": 19506.5,
+        "predicted_per_token_ms": 65.022,
+        "predicted_per_second": 15.4,
+        "draft_n": 232,
+        "draft_n_accepted": 151
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\n\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"LRU (Least Recently Used) Cache.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Kapacita musí být kladné číslo.\")\n        self.capacity = capacity\n        self._"
+    },
+    "p4k": {
+      "ttft_s": 13.556,
+      "total_s": 15.44,
+      "out_tokens": 32,
+      "gen_tok_s": 16.45,
+      "prompt_tokens": 6304,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6304,
+        "prompt_ms": 13548.5,
+        "prompt_per_token_ms": 2.149,
+        "prompt_per_second": 465.3,
+        "predicted_n": 32,
+        "predicted_ms": 1883.9,
+        "predicted_per_token_ms": 58.872,
+        "predicted_per_second": 17.0,
+        "draft_n": 25,
+        "draft_n_accepted": 10
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí opakovaných českých slov (jako „token\", „model\", \"grafika\" atd.),"
+    },
+    "p16k": {
+      "ttft_s": 49.814,
+      "total_s": 51.823,
+      "out_tokens": 32,
+      "gen_tok_s": 15.43,
+      "prompt_tokens": 25276,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25276,
+        "prompt_ms": 49798.7,
+        "prompt_per_token_ms": 1.97,
+        "prompt_per_second": 507.6,
+        "predicted_n": 32,
+        "predicted_ms": 2008.6,
+        "predicted_per_token_ms": 62.769,
+        "predicted_per_second": 15.9,
+        "draft_n": 25,
+        "draft_n_accepted": 10
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí opakovaných českých slov popisujících technické pojmy související s zpracováním"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 8.291,
+          "total_s": 9.026,
+          "out_tokens": 14,
+          "gen_tok_s": 17.68,
+          "prompt_tokens": 3209,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3209,
+            "prompt_ms": 8247.1,
+            "prompt_per_token_ms": 2.57,
+            "prompt_per_second": 389.1,
+            "predicted_n": 14,
+            "predicted_ms": 735.3,
+            "predicted_per_token_ms": 52.521,
+            "predicted_per_second": 19.0,
+            "draft_n": 13,
+            "draft_n_accepted": 7
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **kontext**."
+        },
+        {
+          "ttft_s": 6.442,
+          "total_s": 6.902,
+          "out_tokens": 13,
+          "gen_tok_s": 26.08,
+          "prompt_tokens": 6107,
+          "server_timings": {
+            "cache_n": 3223,
+            "prompt_n": 2884,
+            "prompt_ms": 6435.8,
+            "prompt_per_token_ms": 2.232,
+            "prompt_per_second": 448.1,
+            "predicted_n": 13,
+            "predicted_ms": 460.1,
+            "predicted_per_token_ms": 35.392,
+            "predicted_per_second": 28.3,
+            "draft_n": 9,
+            "draft_n_accepted": 7
+          },
+          "cached_tokens": 3223,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 6.487,
+          "total_s": 6.994,
+          "out_tokens": 13,
+          "gen_tok_s": 23.69,
+          "prompt_tokens": 8981,
+          "server_timings": {
+            "cache_n": 6119,
+            "prompt_n": 2862,
+            "prompt_ms": 6480.7,
+            "prompt_per_token_ms": 2.264,
+            "prompt_per_second": 441.6,
+            "predicted_n": 13,
+            "predicted_ms": 506.5,
+            "predicted_per_token_ms": 38.962,
+            "predicted_per_second": 25.7,
+            "draft_n": 10,
+            "draft_n_accepted": 6
+          },
+          "cached_tokens": 6119,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **model**."
+        },
+        {
+          "ttft_s": 6.629,
+          "total_s": 7.151,
+          "out_tokens": 13,
+          "gen_tok_s": 22.98,
+          "prompt_tokens": 11912,
+          "server_timings": {
+            "cache_n": 8993,
+            "prompt_n": 2919,
+            "prompt_ms": 6621.8,
+            "prompt_per_token_ms": 2.269,
+            "prompt_per_second": 440.8,
+            "predicted_n": 13,
+            "predicted_ms": 522.3,
+            "predicted_per_token_ms": 40.177,
+            "predicted_per_second": 24.9,
+            "draft_n": 10,
+            "draft_n_accepted": 6
+          },
+          "cached_tokens": 8993,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 6.856,
+          "total_s": 7.377,
+          "out_tokens": 14,
+          "gen_tok_s": 24.94,
+          "prompt_tokens": 14871,
+          "server_timings": {
+            "cache_n": 11924,
+            "prompt_n": 2947,
+            "prompt_ms": 6847.5,
+            "prompt_per_token_ms": 2.324,
+            "prompt_per_second": 430.4,
+            "predicted_n": 14,
+            "predicted_ms": 520.8,
+            "predicted_per_token_ms": 37.2,
+            "predicted_per_second": 26.9,
+            "draft_n": 10,
+            "draft_n_accepted": 7
+          },
+          "cached_tokens": 11924,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **kontext**."
+        }
+      ],
+      "ttft_s_median": 6.558,
+      "gen_tok_s_median": 23.69,
+      "total_s": 37.45
+    },
+    "tool": {
+      "ttft_s": 2.38,
+      "total_s": 3.086,
+      "out_tokens": 26,
+      "gen_tok_s": 35.39,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 309,
+        "prompt_ms": 1835.6,
+        "prompt_per_token_ms": 5.94,
+        "prompt_per_second": 168.3,
+        "predicted_n": 26,
+        "predicted_ms": 1230.9,
+        "predicted_per_token_ms": 47.342,
+        "predicted_per_second": 21.1,
+        "draft_n": 18,
+        "draft_n_accepted": 16
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 7,
+      "text": ""
+    }
+  }
+}

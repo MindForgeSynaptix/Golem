@@ -209,6 +209,11 @@ pub enum PanelRequest {
         model: Option<String>,
     },
     Restart,
+    /// Verze Golema a co je nového (z poslední kontroly).
+    Update,
+    UpdateCheck,
+    /// Aktualizuje Golema; ten se přitom zavře a znovu spustí.
+    UpdateInstall,
 }
 
 impl Hub {
@@ -231,6 +236,9 @@ impl Hub {
             ModelAdd { repo, quant } => self.model_add(&repo, &quant).await?,
             SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
             Restart => self.restart().await?,
+            Update => self.update_state(),
+            UpdateCheck => self.update_check(),
+            UpdateInstall => self.update_install().await?,
             Processes => self.processes().await?,
             StopProcess { id } => {
                 json!({"stopped": golem_tools::shell::jobs::ShellJobs::global().stop(&id)})

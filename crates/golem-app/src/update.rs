@@ -1,8 +1,10 @@
 //! Aktualizace (docs/05 „Automatické aktualizace“, docs/11 kap. 7):
 //!
-//! - **GOLEM:** kontrola nových commitů ve vzdáleném repozitáři (`git fetch` + počet commitů
-//!   napřed). GOLEM se staví ze zdrojů, takže aktualizace je `git pull` + `cargo build`. Tauri
-//!   updater potřebuje podepsaná vydání a ta zatím nejsou.
+//! - **GOLEM ze zdrojů** (složka z gitu): kontrola nových commitů (`git fetch` + počet commitů
+//!   napřed), aktualizace je `scripts/golem.ps1 update` v novém okně: stáhne změny, sestaví a při
+//!   chybě vrátí původní verzi.
+//! - **GOLEM z instalátoru:** kontrola posledního vydání na GitHubu; aktualizace stáhne instalátor,
+//!   ověří SHA-256 z GitHubu a pustí ho potichu (`/S /UPDATE`). Golema zavře a pak znovu spustí on.
 //! - **llama.cpp:** kontrola posledního buildu (`bNNNNN`, GitHub je od 12/2026 značí jako
 //!   prerelease, vychází desítky denně; jen ty mají binárky) proti nainstalovanému; stabilní
 //!   vydání (`v1.1.1`, bez binárek) se jen ukáže. Ohlásí se až odstup `notify_build_gap` buildů,
@@ -13,7 +15,8 @@
 //!   = nový pin + benchmark + smoke test, ne automaticky.“
 //!
 //! Démon kontroluje jednou za `interval_h` a o novinkách dá vědět (`system.update.available`,
-//! notifikace, monitoring). Sám nic nestahuje ani neinstaluje.
+//! notifikace, monitoring). Sám nic nestahuje ani neinstaluje, aktualizaci spouští uživatel
+//! (Nastavení, `golem update install`, `Update Golem.cmd`).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -30,6 +33,9 @@ const STATE_FILE: &str = "update.json";
 pub struct UpdateConfig {
     pub check: bool,
     pub interval_h: u64,
+    pub golem_repo: String,
+    /// Jazyk rozhraní (cs/en) pro instalátor.
+    pub language: String,
     pub llama_repo: String,
     /// Část názvu zipu pro tuto platformu, např. `win-cuda-12.4-x64`.
     pub llama_asset: String,
@@ -65,6 +71,8 @@ impl UpdateConfig {
         Self {
             check: env.get(&["update", "check"]).and_then(|v| v.as_bool()).unwrap_or(true),
             interval_h: env.get(&["update", "interval_h"]).and_then(|v| v.as_integer()).unwrap_or(24).max(1) as u64,
+            golem_repo: get("golem_repo").unwrap_or_else(|| "MindForgeSynaptix/Golem".into()),
+            language: env.language(),
             llama_repo: get("llama_repo").unwrap_or_else(|| "ggml-org/llama.cpp".into()),
             llama_asset: get("llama_asset").unwrap_or_else(|| "win-cuda-12.4-x64".into()),
             api_base: get("api_base").unwrap_or_else(|| "https://api.github.com".into()),
@@ -89,6 +97,56 @@ pub struct GitStatus {
     pub dirty: bool,
     /// Nové commity (nejnovější první, nejvýš 10): „hash zpráva“.
     pub commits: Vec<String>,
+}
+
+/// Jak je Golem nainstalovaný, a tedy jak se aktualizuje.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Složka z gitu, programy se sestavují tady.
+    Source,
+    /// Z instalátoru Golem-Setup.
+    Setup,
+    /// Něco jiného (třeba rozbalený zip): aktualizuje se ručně.
+    Other,
+}
+
+pub fn kind(root: &Path) -> Kind {
+    if root.join(".git").exists() {
+        Kind::Source
+    } else if root.join("uninstall.exe").is_file() {
+        Kind::Setup
+    } else {
+        Kind::Other
+    }
+}
+
+/// Poslední vydání Golema proti téhle verzi.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct GolemRelease {
+    pub installed: String,
+    pub latest: String,
+    pub url: String,
+    pub published_at: Option<DateTime<Utc>>,
+}
+
+/// `v1.2.0` → [1, 2, 0]; chybějící část je nula.
+fn version(tag: &str) -> Option<[u64; 3]> {
+    let mut out = [0; 3];
+    let parts: Vec<&str> = tag.trim_start_matches('v').split('.').collect();
+    if parts.len() > 3 {
+        return None;
+    }
+    for (o, p) in out.iter_mut().zip(parts) {
+        *o = p.parse().ok()?;
+    }
+    Some(out)
+}
+
+impl GolemRelease {
+    pub fn newer(&self) -> bool {
+        matches!((version(&self.installed), version(&self.latest)), (Some(i), Some(l)) if l > i)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,7 +228,11 @@ impl LlamaStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UpdateStatus {
     pub checked_at: Option<DateTime<Utc>>,
+    /// Golem ze zdrojů.
     pub golem: Option<GitStatus>,
+    /// Golem z instalátoru.
+    #[serde(default)]
+    pub release: Option<GolemRelease>,
     pub llama: Option<LlamaStatus>,
     pub errors: Vec<String>,
 }
@@ -183,6 +245,9 @@ impl UpdateStatus {
             && g.behind > 0
         {
             parts.push(format!("golem:{}", g.commits.first().cloned().unwrap_or_default()));
+        }
+        if let Some(r) = self.release.as_ref().filter(|r| r.newer()) {
+            parts.push(format!("golem:{}", r.latest));
         }
         // jednou na nainstalovaný build (nové buildy vycházejí denně)
         if let Some(l) = &self.llama
@@ -200,6 +265,9 @@ impl UpdateStatus {
             && g.behind > 0
         {
             parts.push(format!("GOLEM: {} nových commitů v {}", g.behind, g.branch));
+        }
+        if let Some(r) = self.release.as_ref().filter(|r| r.newer()) {
+            parts.push(format!("Golem {} (máš {})", r.latest.trim_start_matches('v'), r.installed));
         }
         if let Some(l) = &self.llama
             && l.worth_notice()
@@ -221,7 +289,11 @@ pub fn load_state(cfg: &UpdateConfig) -> Option<(UpdateStatus, Option<String>)> 
         status: UpdateStatus,
         notified: Option<String>,
     }
-    let s: S = serde_json::from_slice(&std::fs::read(cfg.data_dir.join(STATE_FILE)).ok()?).ok()?;
+    let mut s: S = serde_json::from_slice(&std::fs::read(cfg.data_dir.join(STATE_FILE)).ok()?).ok()?;
+    // stav mohla uložit předchozí verze, kterou aktualizace nahradila
+    if let Some(r) = &mut s.status.release {
+        r.installed = env!("CARGO_PKG_VERSION").into();
+    }
     Some((s.status, s.notified))
 }
 
@@ -319,8 +391,8 @@ fn http() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-async fn github<T: serde::de::DeserializeOwned>(cfg: &UpdateConfig, path: &str) -> Result<T, String> {
-    let url = format!("{}/repos/{}/{path}", cfg.api_base.trim_end_matches('/'), cfg.llama_repo);
+async fn github<T: serde::de::DeserializeOwned>(cfg: &UpdateConfig, repo: &str, path: &str) -> Result<T, String> {
+    let url = format!("{}/repos/{repo}/{path}", cfg.api_base.trim_end_matches('/'));
     let r = http()
         .get(&url)
         .header("Accept", "application/vnd.github+json")
@@ -336,9 +408,9 @@ async fn github<T: serde::de::DeserializeOwned>(cfg: &UpdateConfig, path: &str) 
 /// Vydání llama.cpp: konkrétní tag, nebo nejnovější build (`bNNNNN`) se zipem pro platformu.
 pub async fn fetch_release(cfg: &UpdateConfig, tag: Option<&str>) -> Result<Release, String> {
     if let Some(t) = tag {
-        return github(cfg, &format!("releases/tags/{t}")).await;
+        return github(cfg, &cfg.llama_repo, &format!("releases/tags/{t}")).await;
     }
-    let all: Vec<Release> = github(cfg, "releases?per_page=30").await?;
+    let all: Vec<Release> = github(cfg, &cfg.llama_repo, "releases?per_page=30").await?;
     newest_build(all, &cfg.llama_asset).ok_or_else(|| format!("mezi 30 posledními vydáními není build se zipem „{}“", cfg.llama_asset))
 }
 
@@ -351,15 +423,30 @@ pub fn newest_build(all: Vec<Release>, asset: &str) -> Option<Release> {
 
 /// Poslední stabilní vydání (`/releases/latest`).
 pub async fn stable_release(cfg: &UpdateConfig) -> Result<Release, String> {
-    github(cfg, "releases/latest").await
+    github(cfg, &cfg.llama_repo, "releases/latest").await
+}
+
+async fn golem_release(cfg: &UpdateConfig) -> Result<(GolemRelease, Release), String> {
+    let r: Release = github(cfg, &cfg.golem_repo, "releases/latest").await?;
+    let status = GolemRelease {
+        installed: env!("CARGO_PKG_VERSION").into(),
+        latest: r.tag_name.clone(),
+        url: r.html_url.clone(),
+        published_at: r.published_at,
+    };
+    Ok((status, r))
 }
 
 /// Úplná kontrola; chyby jednotlivých částí se sbírají, kontrola pokračuje.
 pub async fn check(cfg: &UpdateConfig) -> UpdateStatus {
     let mut st = UpdateStatus { checked_at: Some(Utc::now()), ..Default::default() };
-    match golem_status(cfg).await {
-        Ok(g) => st.golem = Some(g),
-        Err(e) => st.errors.push(format!("GOLEM: {e}")),
+    let golem = if kind(&cfg.root) == Kind::Source {
+        golem_status(cfg).await.map(|g| st.golem = Some(g))
+    } else {
+        golem_release(cfg).await.map(|(r, _)| st.release = Some(r))
+    };
+    if let Err(e) = golem {
+        st.errors.push(format!("GOLEM: {e}"));
     }
     let installed = installed_llama(&cfg.llama_dir).await;
     if let Err(e) = &installed {
@@ -401,6 +488,136 @@ pub fn due(cfg: &UpdateConfig, now: DateTime<Utc>) -> bool {
         && load_state(cfg)
             .and_then(|(s, _)| s.checked_at)
             .is_none_or(|t| now - t >= chrono::Duration::hours(cfg.interval_h as i64))
+}
+
+/// Stáhne soubor z vydání do `to` a ověří ho podle SHA-256 z GitHubu; bez otisku nebo při neshodě
+/// po něm nic nezůstane.
+async fn fetch_verified(client: &reqwest::Client, a: &Asset, to: &Path) -> Result<(), String> {
+    let want = a
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .ok_or_else(|| format!("{}: GitHub neuvádí SHA-256 – bez ověření neinstaluji", a.name))?
+        .to_lowercase();
+    let get = async {
+        let mut r = client
+            .get(&a.url)
+            .timeout(Duration::from_secs(1800))
+            .send()
+            .await
+            .map_err(|e| format!("{}: {e}", a.name))?;
+        if !r.status().is_success() {
+            return Err(format!("{}: HTTP {}", a.name, r.status()));
+        }
+        let mut f = tokio::fs::File::create(to).await.map_err(|e| e.to_string())?;
+        while let Some(chunk) = r.chunk().await.map_err(|e| format!("{}: {e}", a.name))? {
+            tokio::io::AsyncWriteExt::write_all(&mut f, &chunk).await.map_err(|e| e.to_string())?;
+        }
+        tokio::io::AsyncWriteExt::flush(&mut f).await.map_err(|e| e.to_string())?;
+        drop(f);
+        let file = to.to_path_buf();
+        let got = tokio::task::spawn_blocking(move || sha256_file(&file)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+        if got != want {
+            return Err(format!("{}: SHA-256 nesedí (čekáno {want}, staženo {got}) – nic se neinstaluje", a.name));
+        }
+        Ok(())
+    };
+    let done = get.await;
+    if done.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    done
+}
+
+/// Stáhne instalátor novějšího vydání do `data/update` a ověří ho.
+async fn fetch_setup(cfg: &UpdateConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<PathBuf, String> {
+    let (status, release) = golem_release(cfg).await?;
+    if !status.newer() {
+        return Err(format!("máš nejnovější verzi {}", status.installed));
+    }
+    // jméno souboru se skládá z ověřeného čísla verze, ne z toho, co pošle server
+    let v = version(&status.latest).unwrap_or_default().map(|n| n.to_string()).join(".");
+    let name = format!("Golem-Setup-{v}.exe");
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| format!("vydání {} nemá {name}", release.tag_name))?;
+    let dir = cfg.data_dir.join("update");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // starší stažené instalátory už nejsou k ničemu
+    for old in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let n = old.file_name().to_string_lossy().to_string();
+        if n.starts_with("Golem-Setup-") && n.ends_with(".exe") {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+    progress(format!("stahuji {name} ({:.0} MB)…", asset.size as f64 / 1_048_576.0));
+    let file = dir.join(&name);
+    fetch_verified(&http(), asset, &file).await?;
+    Ok(file)
+}
+
+/// Spustí aktualizaci Golema. Vlastní práci dělá jiný program (skript, nebo instalátor), protože
+/// běžící programy přepsat nejdou: Golema zavře, vymění a znovu spustí.
+pub async fn install_golem(cfg: &UpdateConfig, progress: &(dyn Fn(String) + Send + Sync)) -> Result<(), String> {
+    match kind(&cfg.root) {
+        Kind::Source => start_script(cfg),
+        Kind::Setup => {
+            let setup = fetch_setup(cfg, progress).await?;
+            progress("instaluji novou verzi, Golem se zavře a znovu spustí…".into());
+            start_setup(cfg, &setup)
+        }
+        Kind::Other => Err(format!("tahle složka není z instalátoru ani z gitu; novou verzi stáhneš z https://github.com/{}/releases", cfg.golem_repo)),
+    }
+}
+
+/// `scripts/golem.ps1 update` ve vlastním okně, kde je vidět průběh sestavení.
+#[cfg(windows)]
+fn start_script(cfg: &UpdateConfig) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    let script = cfg.root.join("scripts").join("golem.ps1");
+    if !script.is_file() {
+        return Err(format!("{} nenalezen", script.display()));
+    }
+    std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&script)
+        .arg("update")
+        .current_dir(&cfg.root)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("powershell: {e}"))
+}
+
+#[cfg(windows)]
+fn start_setup(cfg: &UpdateConfig, setup: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new(setup);
+    // `/D=` musí být poslední a bez uvozovek, i když je v cestě mezera (pravidlo NSIS)
+    for arg in setup_args(&cfg.language, &cfg.root) {
+        cmd.raw_arg(arg);
+    }
+    cmd.current_dir(setup.parent().unwrap_or(&cfg.data_dir));
+    cmd.spawn().map(drop).map_err(|e| format!("{}: {e}", setup.display()))
+}
+
+#[cfg(not(windows))]
+fn start_script(_: &UpdateConfig) -> Result<(), String> {
+    Err("tady aktualizuj ručně: git pull a cargo build --release".into())
+}
+
+#[cfg(not(windows))]
+fn start_setup(_: &UpdateConfig, _: &Path) -> Result<(), String> {
+    Err("instalátor je jen pro Windows".into())
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn setup_args(language: &str, root: &Path) -> Vec<String> {
+    let lang = if language == "en" { "en" } else { "cs" };
+    vec!["/S".into(), "/UPDATE".into(), format!("/LANG={lang}"), "/GROUPS=none".into(), format!("/D={}", root.display())]
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -461,26 +678,9 @@ pub async fn install_llama(
     for a in &assets {
         progress(format!("stahuji {} ({:.0} MB)…", a.name, a.size as f64 / 1_048_576.0));
         let zip = tmp.join(&a.name);
-        let mut r = client
-            .get(&a.url)
-            .timeout(Duration::from_secs(1800))
-            .send()
-            .await
-            .map_err(|e| format!("{}: {e}", a.name))?;
-        if !r.status().is_success() {
-            return Err(format!("{}: HTTP {}", a.name, r.status()));
-        }
-        let mut f = tokio::fs::File::create(&zip).await.map_err(|e| e.to_string())?;
-        while let Some(chunk) = r.chunk().await.map_err(|e| format!("{}: {e}", a.name))? {
-            tokio::io::AsyncWriteExt::write_all(&mut f, &chunk).await.map_err(|e| e.to_string())?;
-        }
-        drop(f);
-        let want = a.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).unwrap_or_default().to_lowercase();
-        let z = zip.clone();
-        let got = tokio::task::spawn_blocking(move || sha256_file(&z)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-        if got != want {
+        if let Err(e) = fetch_verified(&client, a, &zip).await {
             let _ = std::fs::remove_dir_all(&tmp);
-            return Err(format!("{}: SHA-256 nesedí (čekáno {want}, staženo {got}) – nic se neinstaluje", a.name));
+            return Err(e);
         }
         progress(format!("{}: SHA-256 v pořádku, rozbaluji…", a.name));
         let zs = zip.to_string_lossy().to_string();
@@ -551,6 +751,73 @@ mod tests {
         assert!(none.news_key().is_none() && none.summary().is_none());
     }
 
+    #[test]
+    fn golem_versions() {
+        let r = |installed: &str, latest: &str| GolemRelease { installed: installed.into(), latest: latest.into(), ..Default::default() };
+        assert!(r("1.1.0", "v1.2.0").newer() && r("1.9.0", "v1.10").newer() && r("1.1.0", "v1.1.1").newer());
+        assert!(!r("1.1.0", "v1.1.0").newer() && !r("1.1.0", "v1.0").newer());
+        assert!(!r("1.1.0", "nightly").newer() && !r("1.1.0", "v1.2.0-rc1").newer(), "neznámé číslo se nenabízí");
+        let st = UpdateStatus { release: Some(r("1.1.0", "v1.2.0")), ..Default::default() };
+        assert_eq!(st.news_key().as_deref(), Some("golem:v1.2.0"));
+        assert_eq!(st.summary().as_deref(), Some("Golem 1.2.0 (máš 1.1.0)"));
+        // stav uložený starší verzí se načte
+        assert!(serde_json::from_str::<UpdateStatus>(r#"{"checked_at":null,"golem":null,"llama":null,"errors":[]}"#).is_ok());
+        let args = setup_args("en", Path::new("C:/Moje programy/Golem"));
+        assert_eq!(args.join(" "), "/S /UPDATE /LANG=en /GROUPS=none /D=C:/Moje programy/Golem");
+    }
+
+    /// Instalátor nové verze z falešného GitHubu: přijme jen správný otisk.
+    #[tokio::test]
+    async fn setup_is_verified() {
+        use axum::{Router, routing::get};
+        let root = std::env::temp_dir().join(format!("golem-setup-{}", ulid::Ulid::new()));
+        std::fs::create_dir_all(root.join("data/update")).unwrap();
+        assert_eq!(kind(&root), Kind::Other);
+        std::fs::write(root.join("uninstall.exe"), "").unwrap();
+        assert_eq!(kind(&root), Kind::Setup);
+        std::fs::write(root.join("data/update/Golem-Setup-1.0.0.exe"), "stary").unwrap();
+        let good: String = sha2::Sha256::digest(b"novy").iter().map(|b| format!("{b:02x}")).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let release = |repo: &str, tag: &str, digest: String| {
+            let v = serde_json::json!({"tag_name": tag, "assets": [
+                {"name": "Golem-Setup-99.0.0.exe", "browser_download_url": format!("{base}/setup"), "size": 4, "digest": digest}]});
+            (format!("/repos/x/{repo}/releases/latest"), get(move || async move { axum::Json(v) }))
+        };
+        let mut app = Router::new().route("/setup", get(|| async { "novy" }));
+        for (path, route) in [
+            release("golem", "v99.0.0", format!("sha256:{good}")),
+            release("bad", "v99.0.0", format!("sha256:{}", "0".repeat(64))),
+            release("same", concat!("v", env!("CARGO_PKG_VERSION")), format!("sha256:{good}")),
+        ] {
+            app = app.route(&path, route);
+        }
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let cfg = |repo: &str| UpdateConfig {
+            check: true,
+            interval_h: 24,
+            golem_repo: format!("x/{repo}"),
+            language: "cs".into(),
+            llama_repo: "x/y".into(),
+            llama_asset: "test".into(),
+            api_base: base.clone(),
+            notify_build_gap: 300,
+            git_remote: "origin".into(),
+            git_branch: "main".into(),
+            root: root.clone(),
+            data_dir: root.join("data"),
+            llama_dir: root.join("none"),
+        };
+        let quiet = |_: String| {};
+        let file = fetch_setup(&cfg("golem"), &quiet).await.unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"novy");
+        assert!(!root.join("data/update/Golem-Setup-1.0.0.exe").exists(), "starý instalátor se uklidí");
+        assert!(fetch_setup(&cfg("bad"), &quiet).await.unwrap_err().contains("nesedí"));
+        assert!(!file.exists(), "neověřený soubor nezůstane");
+        assert!(fetch_setup(&cfg("same"), &quiet).await.unwrap_err().contains("nejnovější"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Instalace z falešného GitHubu: ověření SHA-256, rozbalení, odmítnutí zipu bez/s chybným hashem.
     #[tokio::test]
     async fn install_verifies_checksum() {
@@ -576,6 +843,8 @@ mod tests {
         let cfg = UpdateConfig {
             check: true,
             interval_h: 24,
+            golem_repo: "x/golem".into(),
+            language: "cs".into(),
             llama_repo: "x/y".into(),
             llama_asset: "test".into(),
             api_base: format!("http://{addr}"),

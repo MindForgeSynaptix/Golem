@@ -56,6 +56,15 @@ Celý návrh kontextu (kap. 5) je podřízený tomu, aby se to nestávalo.
 čtou z NVMe), prefill 4,8K tokenů 137–256 tok/s, VRAM 6,5 GB. **Volná RAM je největší páka na
 rychlost** – před prací zavřít náročné aplikace. `--parallel 2` generování nezpomaluje.
 
+**Cache expertů (24. 12. 2026, [eval/reports/F8-enginy.md](../eval/reports/F8-enginy.md)):** `[llm.main] moe_cache_mib`
+drží nejpoužívanější experty ve VRAM a ostatní dočítá z RAM. S 32 GB RAM, kontextem 131K a 1 000 MiB zvedla
+generování z 17 na 30 tok/s; karta 8 GB je pak skoro plná. Vypíná `--fit`. Výchozí hodnota -1 znamená, že velikost
+při každém startu spočítá démon (`auto_moe_cache`, stejně i `scripts/start_llm.py`): volná paměť karty minus embedding,
+naměřená spotřeba modelu (`moe_cache` v `config/downloads.toml`) a rezerva 250 MiB. Zůstane u `--fit`, když na cache
+zbývá méně než 500 MiB, celý model se vejde na kartu, RAM je menší než model + 6 GB, nebo je karet víc. Rozhoduje se
+při startu, ne při instalaci, aby platila i změna kontextu, karty nebo jiný program na ní. Ověřeno jen na 8GB kartě.
+S engram tabulkou nesouvisí: ta je součást modelu a čte se z disku stejně s cache i bez ní.
+
 **Prefix cache u hybridního modelu:** Qwen4 má rekurentní vrstvy (Gated DeltaNet), jejichž stav
 llama.cpp neumí vrátit na libovolný token – obnovuje ho z checkpointů po ~`ubatch` blocích.
 Po připojení zprávy se tedy přepočítá až ~1 024 tokenů (naměřeno 1 028 z 4 830). Stabilní prefix
@@ -172,7 +181,8 @@ Profil se posílá v každém požadavku (`temperature`, `top_p`, `top_k`, `min_
 `presence_penalty`, `chat_template_kwargs`), takže přepínání nic nenačítá.
 
 **Cizí písmo (24. 12. 2026):** Q2 občas vloží do české odpovědi čínské slovo. `[llm] block_foreign_script`
-(společné pro všechny profily, platí po restartu) proto v každém požadavku na llama-server zakáže přes
+(společné pro všechny profily, platí po restartu; od 24. 12. 2026 na přání uživatele výchozí `false`) po zapnutí
+v každém požadavku na llama-server zakáže přes
 `logit_bias` tokeny s čínským, japonským, korejským, arabským a podobným písmem, azbukou a vietnamskými
 písmeny. Seznam se čte ze slovníku právě načteného modelu. Písmo, které je v zadání nebo v přečteném
 souboru, zůstává povolené; všechna písma povolí zmínka o cizím jazyce v zadání nebo přiložený obrázek.

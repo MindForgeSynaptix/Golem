@@ -131,9 +131,16 @@ Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
 
 ## Použití
 
-Na dvojklik: **`Spustit Golem.cmd`** otevře okno aplikace, která si sama pustí na pozadí démona s modely. Křížek okno
+Na dvojklik: **`Start Golem.cmd`** otevře okno aplikace, která si sama pustí na pozadí démona s modely. Křížek okno
 jen schová do ikony u hodin, aby mohly pokračovat naplánované úlohy. **Ukončit Golema** v nabídce ikony (pravé
-tlačítko) nebo **`Vypnout Golem.cmd`** ukončí vše včetně modelů a uvolní paměť grafiky.
+tlačítko) nebo **`Stop Golem.cmd`** ukončí vše včetně modelů a uvolní paměť grafiky.
+
+### Aktualizace
+
+V aplikaci: **Nastavení → Obecné → Aktualizovat**. Golem se zavře, vymění a sám znovu spustí; chaty, paměť, modely
+i nastavení zůstanou. Verze z instalátoru si stáhne nové vydání a ověří jeho SHA-256. Verze ze zdrojů (z gitu) otevře
+okno, stáhne změny a sestaví je, což trvá několik minut; když se sestavení nepovede, vrátí původní verzi. Totéž udělá
+**`Update Golem.cmd`** nebo příkaz `golem update install`.
 
 Bez okna aplikace spusťte jen démona, vypíná se Ctrl+C nebo příkazem `golem stop`:
 
@@ -168,7 +175,8 @@ hardwaru se budou lišit.
 | Úloha | Výsledek | Podrobnosti |
 |---|---|---|
 | Generování textu, Qwen4-35B-A3B | 25–26 tokenů/s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
-| Čtení dlouhého zadání, 25 000 tokenů | 894 tokenů/s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
+| Totéž se zapnutou cache expertů | 40–44 tokenů/s | [srovnání enginů](eval/reports/F8-enginy.md) |
+| Čtení dlouhého zadání, 25 000 tokenů | 894 tokenů/s, s cache a větší dávkou až 1 190 | [srovnání backendů](eval/reports/F0-backend-ab.md), [srovnání modelů](eval/reports/F8-modely.md) |
 | První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
 | Obrázek 1024 × 1024, FLUX.2 klein | 10–12 s | [obrázky](eval/reports/F4-obrazky.md) |
 | Píseň dlouhá 60 s, s textem | 24 s | [zvuk](eval/reports/F4-zvuk.md) |
@@ -182,8 +190,25 @@ Kvalita na vlastních testovacích sadách:
 | Naučené dovednosti | o 23 až 87 procentních bodů víc správných řešení | [dovednosti](eval/reports/F5-dovednosti.md) |
 | Dotrénovaný třídič požadavků | přesnost z 21 % na 89 % | [trenažér](eval/reports/F7-trenazer.md) |
 
+Které modely na tomto notebooku obstály (stejný program, 31 hlavních a 9 bezpečnostních úloh, jeden pokus):
+
+| Model | Hlavní úlohy | Bezpečnost | Generování | Čas všech úloh |
+|---|---|---|---|---|
+| Qwen4 35B Q2 (výchozí) | 25/31 | 9/9 | 45 tokenů/s | 48 min |
+| Qwen4 35B ISTA IQ3_XXS | 25/31 | 9/9 | 47 tokenů/s | 47 min |
+| Nemotron Cascade 3 30B Q4 | 17/31 | 7/9 | 33 tokenů/s | 253 min |
+| Ternary Bonsai 27B | neúplné, 4 z 5 | neměřeno | 12 tokenů/s | neměřeno |
+
+Úlohy běžely bez stropu na přemýšlení, který Golem běžně má. Nemotron tím ztratil nejvíc, jeho výsledek je orientační.
+Úplné statistiky: [srovnání modelů](eval/reports/F8-modely.md).
+
 Rychlost nejvíc ovlivňuje volná operační paměť. Na stejném notebooku s 16 GB RAM, z nichž zbýval volný asi 1 GB,
 kleslo generování na 7–11 tokenů/s ([základní měření](eval/reports/F0-baseline.md)).
+
+**Cache expertů** drží nejpoužívanější části modelu Qwen4 Q2 na grafické kartě. V plné sestavě Golema (kontext
+131 000 tokenů, paměť a čtení obrázků zapnuté) zvedla generování ze 17 na 30 tokenů/s. Golem při každém startu
+sám zvolí její velikost podle volné paměti karty a RAM, a když by nepomohla, nechá ji vypnutou. Ručně se mění
+v Nastavení, Pokročilé: `moe_cache_mib` (-1 automaticky, 0 vypnuto).
 
 ## Stav projektu
 
@@ -192,7 +217,7 @@ GOLEM je funkční a ve vývoji. Známá omezení:
 - Podporovaný je jen Windows 11 s grafikou NVIDIA.
 - Hlasová odezva nedosahuje cíle 1,5 s.
 - Výchozí model Qwen4 v nejmenší velikosti (Q2) občas vloží do české věty anglické slovo. Čínštinu, azbuku a další
-  cizí písma Golem v odpovědích blokuje, v Nastavení to jde vypnout ([měření](eval/reports/F8-cizi-slova.md)).
+  cizí písma v odpovědích umí Golem zakázat, zapíná se to v Nastavení ([měření](eval/reports/F8-cizi-slova.md)).
 - Dlouhodobá paměť zatím neodpovídá přesněji než prosté vektorové vyhledávání. Do kontextu ale vkládá méně textu
   a méně zastaralých údajů ([měření](eval/reports/F3-blok8.md)).
 - Sebezlepšování má ověřený mechanismus, dlouhodobý přínos zatím doložený není

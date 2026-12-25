@@ -5,6 +5,8 @@
 ; tady i v aplikaci (Nastavení, Lokální modely).
 ;
 ; Tichá instalace: Golem-Setup.exe /S /LANG=cs|en /GROUPS=none|"qwen4-q2 memory" /D=C:\Golem
+; Aktualizace z aplikace (golem-app/src/update.rs) přidává /UPDATE: zástupce na ploše nechá, jak je,
+; a na konci Golema spustí.
 
 Unicode true
 ManifestDPIAware true
@@ -39,6 +41,7 @@ Var Groups      ; vybrané skupiny ke stažení, oddělené mezerou
 Var Model       ; hlavní model
 Var Best        ; doporučený model podle RAM
 Var Ram         ; GB
+Var Update      ; 1 = spustil ho Golem, aby se aktualizoval
 Var Fresh       ; 1 = první instalace do téhle složky
 Var Process     ; běžící stahování
 Var Ini
@@ -199,6 +202,15 @@ Section "-download"
       SetErrorLevel 3
     ${EndIf}
   ${EndIf}
+  ${If} $Update = 1
+    ; nová verze může chtít novější llama.cpp; stáhne se, jen když chybí a místní modely se používají
+    ${If} ${FileExists} "$INSTDIR\model\bin\llamacpp\*.*"
+      nsExec::Exec '"$INSTDIR\golem.exe" models install llama'
+      Pop $0
+    ${EndIf}
+    SetOutPath "$INSTDIR"
+    Exec '"$INSTDIR\golem-desktop.exe"'
+  ${EndIf}
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
@@ -295,6 +307,13 @@ Function .onInit
   ${GetOptions} $0 "/GROUPS=" $1
   ${IfNot} ${Errors}
     !insertmacro GolemGroups SelectNamed
+  ${EndIf}
+  StrCpy $Update 0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+    !insertmacro UnselectSection ${Sec_Desk}
   ${EndIf}
   ${If} ${Silent}
     Call CollectGroups

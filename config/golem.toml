@@ -43,7 +43,7 @@ backend = "llama.cpp"
 # ---------------------------------------------------------------------------------------------
 # Cizí písmo: společné pro všechny profily, měření v eval/reports/F8-cizi-slova.md
 [llm]
-block_foreign_script = true   # model nevkládá do vět čínské znaky, azbuku ani jiné cizí písmo; když o cizí jazyk jde, zákaz se sám vypne
+block_foreign_script = false  # true = model nevkládá do vět čínské znaky, azbuku ani jiné cizí písmo; když o cizí jazyk jde, zákaz se sám vypne
 
 [llm.main]
 enabled  = true
@@ -65,6 +65,7 @@ cache_type_k = "q8_0"
 cache_type_v = "q8_0"
 fit = "on"
 fit_target_mib = 1024      # rezerva VRAM
+moe_cache_mib = -1         # cache expertů na grafické kartě v MiB: -1 = při každém startu zvolí Golem podle volné paměti karty a RAM, 0 = vypnuto. Generování až o 80 % rychlejší, karta je pak ale skoro plná. Platí jen u modelů, kde je ověřená (Qwen4 Q2)
 load_mode = "mmap"
 lazy_mode = "auto"
 jinja = true
@@ -589,14 +590,16 @@ min_run_s = 30                         # konec úlohy agenta hlásit až od tét
 kinds = []                             # jen tyto druhy (prázdné = všechny): run.finished, approval, background.finished, task.finished, backup.failed, update.available, llm.failed, evolve.proposed
 
 # Aktualizace: démon jednou za interval_h zkontroluje nové commity GOLEMu (git fetch) a nové
-# vydání llama.cpp (GitHub API) a dá vědět. Sám nic nestahuje ani neinstaluje (docs/11 kap. 7).
-# Ručně: golem update [check | llama [--tag bNNNNN]]
+# vydání llama.cpp (GitHub API) a dá vědět; Golem z instalátoru hlídá svoje vydání na GitHubu.
+# Sám nic nestahuje ani neinstaluje (docs/11 kap. 7). Aktualizace Golema: Nastavení, Obecné, nebo
+# Update Golem.cmd. Ručně: golem update [check | install | llama [--tag bNNNNN]]
 [update]
 check = true
 interval_h = 24
 llama_repo = "ggml-org/llama.cpp"
 llama_asset = "win-cuda-12.4-x64"      # zip pro tuto platformu: llama-<tag>-bin-<asset>.zip (+ cudart)
 notify_build_gap = 300                 # buildy vycházejí desítky denně – ohlásit až od tohoto odstupu
+golem_repo = "MindForgeSynaptix/Golem" # odkud jsou vydání Golema
 git_remote = "origin"
 git_branch = "main"
 

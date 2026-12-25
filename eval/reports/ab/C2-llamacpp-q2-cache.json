@@ -1,0 +1,225 @@
+{
+  "label": "C2-llamacpp-q2-cache",
+  "url": "http://127.0.0.1:7762",
+  "model": "golem-main",
+  "ts": "2026-12-24 19:19:58",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.451,
+      "total_s": 4.986,
+      "out_tokens": 200,
+      "gen_tok_s": 43.88,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 39,
+        "prompt_ms": 447.219,
+        "prompt_per_token_ms": 11.467153846153845,
+        "prompt_per_second": 87.20559725771938,
+        "predicted_n": 200,
+        "predicted_ms": 4534.803,
+        "predicted_per_token_ms": 22.787954773869345,
+        "predicted_per_second": 43.88283239646794
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architektura neuronové sítě, která se liší od standardního přístupu tím, že místo jedné velké \"expertní\" vrstvy používá soubor specializovaných podsítí zvaných experty.\n\nKlíčovým prvkem je router (nebo brána), který funguje jako dopravní kontrolor; na základě vstupního da"
+    },
+    "code": {
+      "ttft_s": 0.581,
+      "total_s": 8.128,
+      "out_tokens": 300,
+      "gen_tok_s": 39.62,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 52,
+        "prompt_ms": 559.108,
+        "prompt_per_token_ms": 10.752076923076922,
+        "prompt_per_second": 93.00528699285292,
+        "predicted_n": 300,
+        "predicted_ms": 7545.062,
+        "predicted_per_token_ms": 25.234321070234113,
+        "predicted_per_second": 39.62856766452018
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"Least Recently Used (LRU) cache with fixed capacity.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Capacity must be a positive integer.\")\n        self._capacity "
+    },
+    "p4k": {
+      "ttft_s": 6.899,
+      "total_s": 7.759,
+      "out_tokens": 32,
+      "gen_tok_s": 36.06,
+      "prompt_tokens": 6397,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 6384,
+        "prompt_ms": 6863.582,
+        "prompt_per_token_ms": 1.075122493734336,
+        "prompt_per_second": 930.1265723932489,
+        "predicted_n": 32,
+        "predicted_ms": 859.406,
+        "predicted_per_token_ms": 27.722774193548386,
+        "predicted_per_second": 36.071426078012024
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Posloupnost slov popisuje various technických pojmů souvisejících s umělou inteligencí, konkrétně s"
+    },
+    "p16k": {
+      "ttft_s": 26.768,
+      "total_s": 27.551,
+      "out_tokens": 32,
+      "gen_tok_s": 39.56,
+      "prompt_tokens": 25471,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 25458,
+        "prompt_ms": 26708.938,
+        "prompt_per_token_ms": 1.0491373242202844,
+        "prompt_per_second": 953.164068148273,
+        "predicted_n": 32,
+        "predicted_ms": 785.741,
+        "predicted_per_token_ms": 25.34648387096774,
+        "predicted_per_second": 39.453204045607905
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí českých slov souvisejících s infrastrukturou a správou LLM modelů (jako"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 3.567,
+          "total_s": 3.884,
+          "out_tokens": 13,
+          "gen_tok_s": 37.82,
+          "prompt_tokens": 3186,
+          "server_timings": {
+            "cache_n": 271,
+            "prompt_n": 2915,
+            "prompt_ms": 3415.989,
+            "prompt_per_token_ms": 1.1718658662092625,
+            "prompt_per_second": 853.3399844086148,
+            "predicted_n": 13,
+            "predicted_ms": 317.079,
+            "predicted_per_token_ms": 26.42325,
+            "predicted_per_second": 37.84545807196314
+          },
+          "cached_tokens": 271,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **cache**."
+        },
+        {
+          "ttft_s": 3.251,
+          "total_s": 3.551,
+          "out_tokens": 13,
+          "gen_tok_s": 40.0,
+          "prompt_tokens": 6048,
+          "server_timings": {
+            "cache_n": 3198,
+            "prompt_n": 2850,
+            "prompt_ms": 3244.235,
+            "prompt_per_token_ms": 1.1383280701754386,
+            "prompt_per_second": 878.4813677184297,
+            "predicted_n": 13,
+            "predicted_ms": 299.465,
+            "predicted_per_token_ms": 24.955416666666665,
+            "predicted_per_second": 40.07146077170955
+          },
+          "cached_tokens": 3198,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **expert**."
+        },
+        {
+          "ttft_s": 3.368,
+          "total_s": 3.659,
+          "out_tokens": 13,
+          "gen_tok_s": 41.23,
+          "prompt_tokens": 8963,
+          "server_timings": {
+            "cache_n": 6060,
+            "prompt_n": 2903,
+            "prompt_ms": 3340.142,
+            "prompt_per_token_ms": 1.1505828453324147,
+            "prompt_per_second": 869.1247258350095,
+            "predicted_n": 13,
+            "predicted_ms": 290.281,
+            "predicted_per_token_ms": 24.190083333333334,
+            "predicted_per_second": 41.33925403316097
+          },
+          "cached_tokens": 6060,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **decode**."
+        },
+        {
+          "ttft_s": 3.463,
+          "total_s": 3.816,
+          "out_tokens": 16,
+          "gen_tok_s": 42.47,
+          "prompt_tokens": 11930,
+          "server_timings": {
+            "cache_n": 8975,
+            "prompt_n": 2955,
+            "prompt_ms": 3453.024,
+            "prompt_per_token_ms": 1.168536040609137,
+            "prompt_per_second": 855.7716366871472,
+            "predicted_n": 16,
+            "predicted_ms": 352.605,
+            "predicted_per_token_ms": 23.507,
+            "predicted_per_second": 42.5405198451525
+          },
+          "cached_tokens": 8975,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **kvantizace**."
+        },
+        {
+          "ttft_s": 3.415,
+          "total_s": 3.7,
+          "out_tokens": 13,
+          "gen_tok_s": 42.24,
+          "prompt_tokens": 14836,
+          "server_timings": {
+            "cache_n": 11945,
+            "prompt_n": 2891,
+            "prompt_ms": 3404.781,
+            "prompt_per_token_ms": 1.1777173988239364,
+            "prompt_per_second": 849.1001330188344,
+            "predicted_n": 13,
+            "predicted_ms": 283.508,
+            "predicted_per_token_ms": 23.625666666666664,
+            "predicted_per_second": 42.326847919635426
+          },
+          "cached_tokens": 11945,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **token**."
+        }
+      ],
+      "ttft_s_median": 3.3914999999999997,
+      "gen_tok_s_median": 41.23,
+      "total_s": 18.61
+    },
+    "tool": {
+      "ttft_s": 0.667,
+      "total_s": 1.145,
+      "out_tokens": 26,
+      "gen_tok_s": 52.24,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 271,
+        "prompt_n": 38,
+        "prompt_ms": 408.033,
+        "prompt_per_token_ms": 10.737710526315789,
+        "prompt_per_second": 93.12972235088829,
+        "predicted_n": 26,
+        "predicted_ms": 661.978,
+        "predicted_per_token_ms": 26.479119999999998,
+        "predicted_per_second": 37.76560550350616
+      },
+      "cached_tokens": 271,
+      "tool_call_chunks": 6,
+      "text": ""
+    }
+  }
+}

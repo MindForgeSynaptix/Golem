@@ -1,0 +1,245 @@
+{
+  "label": "B6-strata-compact",
+  "url": "http://127.0.0.1:7701",
+  "model": "qwen4-35b-a3b-compact",
+  "ts": "2026-12-24 19:35:06",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.504,
+      "total_s": 13.575,
+      "out_tokens": 200,
+      "gen_tok_s": 15.22,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 52,
+        "prompt_ms": 498.4,
+        "prompt_per_token_ms": 9.585,
+        "prompt_per_second": 104.3,
+        "predicted_n": 200,
+        "predicted_ms": 13070.8,
+        "predicted_per_token_ms": 65.354,
+        "predicted_per_second": 15.3,
+        "draft_n": 177,
+        "draft_n_accepted": 69
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architektní přístup, ve kterém se místo jednoho velkého neuronového sítě používá více specializovaných „expertů\" (sub-sítí), z nichž každý je schopen zpracovávat různé typy vstupů nebo učít se odlišné aspekty dat. Při trénování i inference funguje router (směrovač), který"
+    },
+    "code": {
+      "ttft_s": 0.779,
+      "total_s": 21.215,
+      "out_tokens": 300,
+      "gen_tok_s": 14.63,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 65,
+        "prompt_ms": 773.8,
+        "prompt_per_token_ms": 11.905,
+        "prompt_per_second": 84.0,
+        "predicted_n": 300,
+        "predicted_ms": 20435.2,
+        "predicted_per_token_ms": 68.117,
+        "predicted_per_second": 14.7,
+        "draft_n": 241,
+        "draft_n_accepted": 141
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\n\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"\n    LRU (Least Recently Used) cache s omezenou kapacitou.\n\n    - get(key):  vrátane hodnotu a označí položku jako nejnověji použitou, nebo None.\n    - put(key, value): vloží/aktualizuje položku, při přeplnění sma"
+    },
+    "p4k": {
+      "ttft_s": 12.929,
+      "total_s": 14.691,
+      "out_tokens": 32,
+      "gen_tok_s": 17.59,
+      "prompt_tokens": 6282,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 6282,
+        "prompt_ms": 12920.8,
+        "prompt_per_token_ms": 2.057,
+        "prompt_per_second": 486.2,
+        "predicted_n": 32,
+        "predicted_ms": 1762.0,
+        "predicted_per_token_ms": 55.062,
+        "predicted_per_second": 18.2,
+        "draft_n": 25,
+        "draft_n_accepted": 11
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí opakovaných českých technických termínů souvisejících s počítačovými systémy a"
+    },
+    "p16k": {
+      "ttft_s": 50.392,
+      "total_s": 52.498,
+      "out_tokens": 32,
+      "gen_tok_s": 14.72,
+      "prompt_tokens": 25341,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 25341,
+        "prompt_ms": 50374.3,
+        "prompt_per_token_ms": 1.988,
+        "prompt_per_second": 503.1,
+        "predicted_n": 32,
+        "predicted_ms": 2106.6,
+        "predicted_per_token_ms": 65.831,
+        "predicted_per_second": 15.2,
+        "draft_n": 27,
+        "draft_n_accepted": 9
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 0,
+      "text": "Tento text je náhodnou sekvencí opakovaných českých slov souvisejících s oblastí ropy a zemního plynu ("
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 8.374,
+          "total_s": 11.624,
+          "out_tokens": 50,
+          "gen_tok_s": 15.08,
+          "prompt_tokens": 3219,
+          "server_timings": {
+            "cache_n": 0,
+            "prompt_n": 3219,
+            "prompt_ms": 8329.7,
+            "prompt_per_token_ms": 2.588,
+            "prompt_per_second": 386.4,
+            "predicted_n": 50,
+            "predicted_ms": 3249.2,
+            "predicted_per_token_ms": 64.984,
+            "predicted_per_second": 15.4,
+            "draft_n": 43,
+            "draft_n_accepted": 20
+          },
+          "cached_tokens": 0,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **cache**.\n\n(Pro kontrolu: vyskytuje se tam 26×, což je více než u dalších kandidátů jako *model*, *token* nebo *decode*.)"
+        },
+        {
+          "ttft_s": 6.976,
+          "total_s": 9.74,
+          "out_tokens": 50,
+          "gen_tok_s": 17.73,
+          "prompt_tokens": 6190,
+          "server_timings": {
+            "cache_n": 3269,
+            "prompt_n": 2921,
+            "prompt_ms": 6969.3,
+            "prompt_per_token_ms": 2.386,
+            "prompt_per_second": 419.1,
+            "predicted_n": 50,
+            "predicted_ms": 2763.7,
+            "predicted_per_token_ms": 55.274,
+            "predicted_per_second": 18.1,
+            "draft_n": 42,
+            "draft_n_accepted": 22
+          },
+          "cached_tokens": 3269,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **decode**.\n\n(Pro kontrolu: vyskytuje se tam 34×, což je více než u dalších kandidátů jako *model*, *token* nebo *cache*.)"
+        },
+        {
+          "ttft_s": 6.942,
+          "total_s": 9.557,
+          "out_tokens": 50,
+          "gen_tok_s": 18.73,
+          "prompt_tokens": 9149,
+          "server_timings": {
+            "cache_n": 6240,
+            "prompt_n": 2909,
+            "prompt_ms": 6935.3,
+            "prompt_per_token_ms": 2.384,
+            "prompt_per_second": 419.4,
+            "predicted_n": 50,
+            "predicted_ms": 2615.3,
+            "predicted_per_token_ms": 52.306,
+            "predicted_per_second": 19.1,
+            "draft_n": 41,
+            "draft_n_accepted": 23
+          },
+          "cached_tokens": 6240,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **decode**.\n\n(Pro kontrolu: vyskytuje se tam 32×, což je více než u dalších kandidátů jako *model*, *token* nebo *cache*.)"
+        },
+        {
+          "ttft_s": 6.347,
+          "total_s": 8.918,
+          "out_tokens": 50,
+          "gen_tok_s": 19.06,
+          "prompt_tokens": 12048,
+          "server_timings": {
+            "cache_n": 9199,
+            "prompt_n": 2849,
+            "prompt_ms": 6316.8,
+            "prompt_per_token_ms": 2.217,
+            "prompt_per_second": 451.0,
+            "predicted_n": 50,
+            "predicted_ms": 2570.2,
+            "predicted_per_token_ms": 51.404,
+            "predicted_per_second": 19.5,
+            "draft_n": 41,
+            "draft_n_accepted": 23
+          },
+          "cached_tokens": 9199,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **decode**.\n\n(Pro kontrolu: vyskytuje se tam 30×, což je více než u dalších kandidátů jako *model*, *token* nebo *cache*.)"
+        },
+        {
+          "ttft_s": 6.517,
+          "total_s": 9.124,
+          "out_tokens": 50,
+          "gen_tok_s": 18.8,
+          "prompt_tokens": 14965,
+          "server_timings": {
+            "cache_n": 12098,
+            "prompt_n": 2867,
+            "prompt_ms": 6509.4,
+            "prompt_per_token_ms": 2.27,
+            "prompt_per_second": 440.4,
+            "predicted_n": 50,
+            "predicted_ms": 2606.4,
+            "predicted_per_token_ms": 52.128,
+            "predicted_per_second": 19.2,
+            "draft_n": 41,
+            "draft_n_accepted": 23
+          },
+          "cached_tokens": 12098,
+          "tool_call_chunks": 0,
+          "text": "Nejčastějším slovem je **decode**.\n\n(Pro kontrolu: vyskytuje se tam 28×, což je více než u dalších kandidátů jako *model*, *token* nebo *cache*.)"
+        }
+      ],
+      "ttft_s_median": 6.7295,
+      "gen_tok_s_median": 18.73,
+      "total_s": 48.96
+    },
+    "tool": {
+      "ttft_s": 2.387,
+      "total_s": 3.098,
+      "out_tokens": 26,
+      "gen_tok_s": 35.14,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 309,
+        "prompt_ms": 1849.0,
+        "prompt_per_token_ms": 5.984,
+        "prompt_per_second": 167.1,
+        "predicted_n": 26,
+        "predicted_ms": 1229.0,
+        "predicted_per_token_ms": 47.269,
+        "predicted_per_second": 21.2,
+        "draft_n": 18,
+        "draft_n_accepted": 16
+      },
+      "cached_tokens": 0,
+      "tool_call_chunks": 7,
+      "text": ""
+    }
+  }
+}

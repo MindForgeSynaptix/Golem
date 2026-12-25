@@ -29,6 +29,18 @@ export function settlePanel(req: number, result: { error?: string }) {
   else w.ok(result);
 }
 
+export type UpdateState = {
+  version: string;
+  /** source = složka z gitu, setup = z instalátoru */
+  kind: "source" | "setup" | "other";
+  checked_at: string | null;
+  latest: { version: string; url: string } | null;
+  behind: number;
+  commits: string[];
+  busy: "check" | "install" | null;
+  error: string | null;
+};
+
 /** Data panelu, která se sama obnovují, dokud je panel otevřený. */
 export function usePanel<T>(request: { op: string; [k: string]: unknown } | null, everyMs: number, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);

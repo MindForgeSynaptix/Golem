@@ -26,6 +26,7 @@ import threading
 import time
 from pathlib import Path
 
+from check_env import mem_gb
 from golem_common import ROOT, exe, http_json, load_config, main_llm_url, port_in_use, resolve, utf8_console
 
 PID_FILE = ROOT / "data" / "llama-main.pid"
@@ -47,6 +48,27 @@ def supports(help_text: str, flag: str) -> bool:
             if token == flag:
                 return True
     return False
+
+
+def auto_moe_cache(cfg: dict, need: dict, ctx: int, model: Path) -> int:
+    """Velikost cache expertů podle počítače, 0 = nechat `--fit`. Stejný výpočet má golem-daemon (`auto_moe_cache`)."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total,memory.used", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5).stdout.splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    ram = mem_gb()
+    if ram is None or len(out) != 1:       # víc karet nemáme ověřených
+        return 0
+    embed = cfg["llm"].get("embed", {})
+    total, used = map(float, out[0].split(","))
+    room = total - used - (1060 if embed.get("enabled") and "none" not in embed.get("args", []) else 0)
+    need_mib = need["base_mib"] + need["per_1k_ctx_mib"] * ctx / 1024
+    size = model.stat().st_size / 2**20
+    if room >= need_mib + size or ram[0] * 1024 < size + 6000:
+        return 0
+    cache = room - need_mib - 250
+    return int(cache // 100 * 100) if cache >= 500 else 0
 
 
 def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[str]]:
@@ -84,9 +106,20 @@ def build_command(cfg: dict, args: argparse.Namespace) -> tuple[list[str], list[
     opt("--flash-attn", m.get("flash_attn", "on"))
     opt("--cache-type-k", m.get("cache_type_k", "q8_0"))
     opt("--cache-type-v", m.get("cache_type_v", "q8_0"))
-    opt("--fit", m.get("fit", "on"))
+    # cache expertů (F8-enginy.md): jen u modelů s ověřenou volbou `moe_cache` a jen když ji llama-server zná
+    moe_mib = m.get("moe_cache_mib", -1) if m.get("moe_cache") else 0
+    if moe_mib < 0:
+        moe_mib = auto_moe_cache(cfg, m["moe_cache"], ctx, model)
+    if moe_mib > 0 and help_text and not supports(help_text, "--moe-cache-mib"):
+        skipped.append("--moe-cache-mib")
+        moe_mib = 0
+    opt("--fit", "off" if moe_mib > 0 else m.get("fit", "on"))
     opt("--fit-target", m.get("fit_target_mib", 1024))
     opt("--fit-ctx", ctx)
+    if moe_mib > 0:
+        opt("--n-gpu-layers", 99)
+        opt("--cpu-moe")
+        opt("--moe-cache-mib", moe_mib)
     opt("--load-mode", m.get("load_mode", "mmap"))
     opt("--lazy-mode", m.get("lazy_mode", "auto"))
     if m.get("jinja", True):

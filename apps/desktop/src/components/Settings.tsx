@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { panel, usePanel, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState } from "../panels";
+import { panel, usePanel, type CloudState, type ModelItem, type ModelsState, type SettingField, type SettingsState, type UpdateState } from "../panels";
 import { useGolem } from "../store";
 import { enConfig } from "../en-config";
 import { ModelSearch } from "./ModelSearch";
@@ -215,6 +215,70 @@ function Rows({ rows, fields, save }: { rows: Row[]; fields: Map<string, Setting
 const help = (f: SettingField) => (lang === "en" ? (enConfig[f.path] ?? td(f.help)) : f.help);
 
 const Heading = ({ children }: { children: ReactNode }) => <h2 className="mt-8 mb-1 font-display text-[17px] font-semibold first:mt-0">{children}</h2>;
+
+// ---------------------------------------------------------------- nová verze
+
+function Version() {
+  const [fast, setFast] = useState(false);
+  const { data, setData } = usePanel<UpdateState>({ op: "update" }, fast ? 1000 : 60000);
+  const running = useGolem((s) => s.running);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => setFast(!!data?.busy), [data?.busy]);
+  if (!data) return null;
+  const act = (op: string) =>
+    panel<UpdateState>({ op })
+      .then((d) => (setData(d), setFailed(null)))
+      .catch((e: Error) => setFailed(e.message));
+  const fresh = data.latest !== null || data.behind > 0;
+  const error = failed ?? (data.error && td(data.error));
+  const hint =
+    data.busy === "install"
+      ? data.kind === "source"
+        ? tr("Průběh je v novém okně. Golem se zavře a po sestavení se sám znovu spustí, trvá to několik minut.")
+        : tr("Stahuje se nová verze. Golem se pak zavře a za chvíli se sám znovu spustí.")
+      : data.latest
+        ? tr("Je k dispozici verze {0}. Chaty, paměť, modely i nastavení zůstanou.", data.latest.version)
+        : data.behind > 0
+          ? tr("Nových změn: {0}. Chaty, paměť, modely i nastavení zůstanou.", data.behind)
+          : data.checked_at
+            ? tr("Máš nejnovější verzi. Naposledy zkontrolováno {0}.", new Date(data.checked_at).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" }))
+            : tr("Ještě se nekontrolovalo, jestli je k dispozici novější verze.");
+  return (
+    <Line
+      label={tr("Verze {0}", data.version)}
+      hint={hint}
+      note={
+        <>
+          {!data.busy && data.commits.length > 0 && data.behind > 0 && (
+            <details className="mt-1 text-[13px] text-rock-400">
+              <summary className="cursor-pointer hover:text-chalk">{tr("Co je nového")}</summary>
+              <ul className="mt-1 max-w-[60ch] list-disc space-y-0.5 pl-4">
+                {data.commits.map((c, i) => (
+                  <li key={i}>{c}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {error && (
+            <p role="alert" className="mt-1 max-w-[60ch] text-[13px] text-cinnabar">
+              {error}
+            </p>
+          )}
+        </>
+      }
+    >
+      {fresh && data.kind !== "other" ? (
+        <button type="button" onClick={() => void act("update_install")} disabled={!!data.busy || running !== null} title={running ? tr("Golem právě pracuje") : undefined} className={primary}>
+          {data.busy === "install" ? tr("Aktualizuje se…") : tr("Aktualizovat")}
+        </button>
+      ) : (
+        <button type="button" onClick={() => void act("update_check")} disabled={!!data.busy} className={quiet}>
+          {data.busy === "check" ? tr("Kontroluje se…") : tr("Zkontrolovat aktualizace")}
+        </button>
+      )}
+    </Line>
+  );
+}
 
 // ---------------------------------------------------------------- modely
 
@@ -680,13 +744,14 @@ export function Settings() {
         )}
         {data && tab === "general" && (
           <>
-            <ul>
+            <ul className="divide-y divide-rock-700">
               <Line label={tr("Jazyk")} hint={tr("Jazyk rozhraní i odpovědí")}>
                 <select value={lang} aria-label={tr("Jazyk")} onChange={(e) => setLanguage(e.target.value)} className={input}>
                   <option value="cs">Čeština</option>
                   <option value="en">English</option>
                 </select>
               </Line>
+              <Version />
             </ul>
             {GROUPS.map((g) => (
               <section key={g.title} className="mt-8">

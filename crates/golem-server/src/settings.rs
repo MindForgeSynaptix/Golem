@@ -1,10 +1,10 @@
-//! Nastavení v UI: volby z configu, cloudové účty, lokální modely a restart démona.
+//! Nastavení v UI: volby z configu, cloudové účty, lokální modely, aktualizace a restart démona.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
-use golem_app::{catalog, cloud, settings};
+use golem_app::{catalog, cloud, settings, update};
 use golem_llm::cloud::Provider;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +29,14 @@ pub struct Downloads {
     cancel: Mutex<Option<Arc<AtomicBool>>>,
     /// Něco se stáhlo; servery modelů se spouštějí jen při startu démona.
     fresh: AtomicBool,
+}
+
+/// Kontrola nebo instalace nové verze, která právě běží, a jak skončila ta poslední.
+#[derive(Default)]
+pub struct Updating {
+    /// `check` | `install`
+    busy: Option<&'static str>,
+    error: Option<String>,
 }
 
 fn provider(id: &str) -> anyhow::Result<Provider> {
@@ -212,6 +220,89 @@ impl Hub {
         self.restart.store(true, Ordering::SeqCst);
         self.request_shutdown();
         Ok(json!({"restarting": true}))
+    }
+
+    /// Verze Golema, co je nového a jestli se právě kontroluje nebo instaluje.
+    pub(crate) fn update_state(&self) -> Value {
+        let cfg = update::UpdateConfig::from_env(self.env());
+        let status = update::load_state(&cfg).map(|(s, _)| s);
+        let mut v = json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "kind": update::kind(&cfg.root),
+            "checked_at": status.as_ref().and_then(|s| s.checked_at),
+            "latest": null, "commits": [], "behind": 0,
+        });
+        if let Some(r) = status.as_ref().and_then(|s| s.release.as_ref()).filter(|r| r.newer()) {
+            v["latest"] = json!({"version": r.latest.trim_start_matches('v'), "url": r.url});
+        }
+        if let Some(g) = status.as_ref().and_then(|s| s.golem.as_ref()) {
+            v["behind"] = g.behind.into();
+            // „hash zpráva“ → zpráva
+            v["commits"] = g.commits.iter().map(|c| c.split_once(' ').map_or(c.as_str(), |(_, m)| m)).collect();
+        }
+        if let Ok(u) = self.updating.lock() {
+            v["busy"] = json!(u.busy);
+            v["error"] = json!(u.error);
+        }
+        v
+    }
+
+    /// Zabere aktualizaci pro sebe; `false`, když už nějaká běží.
+    fn update_begin(&self, what: &'static str) -> bool {
+        let mut u = self.updating.lock().unwrap_or_else(|e| e.into_inner());
+        if u.busy.is_some() {
+            return false;
+        }
+        *u = Updating { busy: Some(what), ..Default::default() };
+        true
+    }
+
+    /// Kontrola na pozadí: git i GitHub můžou odpovídat déle, než čeká okno.
+    pub(crate) fn update_check(&self) -> Value {
+        if self.update_begin("check") {
+            let cfg = update::UpdateConfig::from_env(self.env());
+            let hub = self.me();
+            tokio::spawn(async move {
+                let (status, _) = update::check_and_record(&cfg).await;
+                if let Some(h) = hub.upgrade()
+                    && let Ok(mut u) = h.updating.lock()
+                {
+                    // chyba u llama.cpp s verzí Golema nesouvisí
+                    let error = status.errors.into_iter().find(|e| e.starts_with("GOLEM"));
+                    *u = Updating { error, ..Default::default() };
+                }
+            });
+        }
+        self.update_state()
+    }
+
+    /// Nová verze Golema. Když agent pracuje nebo se stahuje model, odmítne.
+    pub(crate) async fn update_install(&self) -> anyhow::Result<Value> {
+        if self.running_session().await.is_some() {
+            bail!("Golem právě pracuje; aktualizuj ho, až skončí");
+        }
+        if self.downloads.cancel.lock().is_ok_and(|c| c.is_some()) {
+            bail!("ještě se stahuje model; počkej, nebo stahování zastav");
+        }
+        if !self.update_begin("install") {
+            bail!("aktualizace už běží");
+        }
+        let cfg = update::UpdateConfig::from_env(self.env());
+        self.audit("update.started", json!({"from": env!("CARGO_PKG_VERSION"), "kind": update::kind(&cfg.root)})).await;
+        let hub = self.me();
+        tokio::spawn(async move {
+            let error = update::install_golem(&cfg, &|m| tracing::info!("aktualizace: {m}")).await.err();
+            if error.is_none() {
+                // Golema za chvíli zavře instalátor nebo skript; okno skriptu jde ale zavřít i bez aktualizace
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+            if let Some(h) = hub.upgrade()
+                && let Ok(mut u) = h.updating.lock()
+            {
+                *u = Updating { busy: None, error };
+            }
+        });
+        Ok(self.update_state())
     }
 
     pub fn restart_requested(&self) -> bool {

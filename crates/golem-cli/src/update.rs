@@ -1,4 +1,4 @@
-//! `golem update`: kontrola aktualizací GOLEMu a llama.cpp, instalace nového buildu llama.cpp
+//! `golem update`: kontrola a instalace nové verze GOLEMu, kontrola a instalace buildu llama.cpp
 //! vedle stávajícího (pin se mění ručně až po smoke testu a benchmarku, docs/11 kap. 7).
 
 use std::io::Write;
@@ -11,6 +11,8 @@ use golem_app::update::{self, UpdateConfig};
 pub enum UpdateAction {
     /// Zkontroluje GOLEM (git) a llama.cpp (GitHub) – výchozí
     Check,
+    /// Aktualizuje Golema na nejnovější verzi (Golem se zavře a znovu spustí)
+    Install,
     /// Stáhne a ověří build llama.cpp do data/llama.cpp/<tag> (stávající nemění)
     Llama {
         /// Konkrétní vydání (např. b13200); výchozí poslední
@@ -37,10 +39,7 @@ fn print_status(st: &update::UpdateStatus, cfg: &UpdateConfig) {
             for c in &g.commits {
                 println!("             {c}");
             }
-            println!("           aktualizace: zastav démon, pak `git pull --ff-only` a `cargo build --release`");
-            if g.dirty {
-                println!("           (nejdřív commitni nebo odlož neuložené změny – pull by je mohl zablokovat)");
-            }
+            println!("           aktualizace: golem update install");
         }
         Some(g) => println!(
             "GOLEM      aktuální ({} {}{}{})",
@@ -50,6 +49,14 @@ fn print_status(st: &update::UpdateStatus, cfg: &UpdateConfig) {
             if g.dirty { ", neuložené změny" } else { "" }
         ),
         None => {}
+    }
+    if let Some(r) = &st.release {
+        if r.newer() {
+            println!("Golem      nová verze {} (máš {}): {}", r.latest.trim_start_matches('v'), r.installed, r.url);
+            println!("           aktualizace: golem update install");
+        } else {
+            println!("Golem      aktuální ({})", r.installed);
+        }
     }
     if let Some(l) = &st.llama {
         let inst = l.installed.map_or("?".to_string(), |b| b.to_string());
@@ -91,6 +98,11 @@ pub async fn cmd(action: Option<&UpdateAction>) -> anyhow::Result<bool> {
             let (st, _) = update::check_and_record(&cfg).await;
             print_status(&st, &cfg);
             Ok(st.errors.is_empty())
+        }
+        UpdateAction::Install => {
+            update::install_golem(&cfg, &|m| println!("  {m}")).await.map_err(anyhow::Error::msg)?;
+            println!("Aktualizace běží v jiném okně nebo na pozadí. Golem se zavře a po dokončení znovu spustí.");
+            Ok(true)
         }
         UpdateAction::Llama { tag, yes } => {
             let release = update::fetch_release(&cfg, tag.as_deref()).await.map_err(anyhow::Error::msg)?;

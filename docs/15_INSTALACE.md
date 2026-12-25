@@ -32,7 +32,7 @@ Neběží-li současně Hermes s načteným modelem (16 GB RAM nestačí na dva 
 **Po sestavení Rustu (F1):** model spustí a hlídá démon – `cargo build --release`, pak
 `target\release\golem-daemon.exe` (volby `--ctx 32768 --no-mmproj` pro menší RAM; Ctrl+C ukončí
 démona i model). Stav: `golem status`. Agent: `golem` (TUI) nebo `golem -p "úloha"`.
-I s oknem aplikace na dvojklik: `Spustit Golem.cmd` a `Vypnout Golem.cmd`; výpis démona je pak v `data/logs/golem-daemon.log`.
+I s oknem aplikace na dvojklik: `Start Golem.cmd` a `Stop Golem.cmd`; na novou verzi přejdeš přes `Update Golem.cmd`; výpis démona je pak v `data/logs/golem-daemon.log`.
 
 ## 1a. Strata – druhý inferenční backend (F0, A/B benchmark)
 
@@ -74,6 +74,10 @@ podle `config/downloads.toml`, s kontrolou SHA-256 a navázáním po přerušen�
 - Odinstalace se zeptá zvlášť na modely a zvlášť na chaty a paměť. Obojí ve výchozím stavu nechává.
 - Bez obrazovky: `Golem-Setup.exe /S /LANG=cs /GROUPS="qwen4-q2 memory" /D=D:\Golem` (`/GROUPS=none` nestahuje nic).
 - Dvě kopie Golema naráz (třeba nainstalovaná a z repozitáře) neběží, dělí se o port 7700.
+
+**Aktualizace z aplikace** stáhne instalátor nového vydání do `data/update`, ověří SHA-256 a spustí ho s
+`/S /UPDATE /LANG=… /GROUPS=none /D=<složka>`: zavře Golema, vymění programy, nesahá na `config/local.toml`,
+data, modely ani zástupce na ploše, a nakonec Golema spustí. Tlačítko je od verze 1.2.0.
 
 ## 1b3. Podpis instalátoru
 

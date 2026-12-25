@@ -1,0 +1,225 @@
+{
+  "label": "G2-betelgeuse-q2",
+  "url": "http://127.0.0.1:7762",
+  "model": "bel",
+  "ts": "2026-12-24 19:32:09",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.535,
+      "total_s": 5.589,
+      "out_tokens": 200,
+      "gen_tok_s": 39.37,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 39,
+        "prompt_ms": 530.582,
+        "prompt_per_token_ms": 13.604666666666667,
+        "prompt_per_second": 73.50418973881511,
+        "predicted_n": 200,
+        "predicted_ms": 5054.243,
+        "predicted_per_token_ms": 25.398206030150757,
+        "predicted_per_second": 39.372859595393415
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architekturou neuronové sítě, která se liší od tradičních modelů tím, že místo jednoho velkého experta na veškeré úkoly využívá soubor specializovaných „expertů“ – konkrétně subsítí v architektuře transformérů. Klíčovým prvkem je tzv. router (směrovač), který na základě v"
+    },
+    "code": {
+      "ttft_s": 0.719,
+      "total_s": 9.031,
+      "out_tokens": 300,
+      "gen_tok_s": 35.97,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 52,
+        "prompt_ms": 695.609,
+        "prompt_per_token_ms": 13.377096153846155,
+        "prompt_per_second": 74.75463945981147,
+        "predicted_n": 300,
+        "predicted_ms": 8310.99,
+        "predicted_per_token_ms": 27.795953177257523,
+        "predicted_per_second": 35.97646008477931
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"LRU (Least Recently Used) cache s omezenou kapacitou.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Kapacita musí být kladné celé číslo.\")\n        self.capacity "
+    },
+    "p4k": {
+      "ttft_s": 8.103,
+      "total_s": 9.414,
+      "out_tokens": 32,
+      "gen_tok_s": 23.66,
+      "prompt_tokens": 6377,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 6364,
+        "prompt_ms": 8075.951,
+        "prompt_per_token_ms": 1.2690054996857323,
+        "prompt_per_second": 788.0186494445051,
+        "predicted_n": 32,
+        "predicted_ms": 1310.109,
+        "predicted_per_token_ms": 42.26158064516129,
+        "predicted_per_second": 23.662153301748177
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Výše uvedený text je dlouhý, nesouvislý sled opakovaných českých slov a termínů souvisejících s infrastruktur"
+    },
+    "p16k": {
+      "ttft_s": 28.53,
+      "total_s": 29.864,
+      "out_tokens": 32,
+      "gen_tok_s": 23.25,
+      "prompt_tokens": 25625,
+      "server_timings": {
+        "cache_n": 13,
+        "prompt_n": 25612,
+        "prompt_ms": 28474.035,
+        "prompt_per_token_ms": 1.1117458613150086,
+        "prompt_per_second": 899.4861458869458,
+        "predicted_n": 32,
+        "predicted_ms": 1332.571,
+        "predicted_per_token_ms": 42.98616129032258,
+        "predicted_per_second": 23.26330079222796
+      },
+      "cached_tokens": 13,
+      "tool_call_chunks": 0,
+      "text": "Vstup je dlouhý, náhodný seznam českých slov (nejspíš tokenů z jazykového modelu) bez žádného srozum"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 4.491,
+          "total_s": 6.576,
+          "out_tokens": 64,
+          "gen_tok_s": 30.22,
+          "prompt_tokens": 3183,
+          "server_timings": {
+            "cache_n": 271,
+            "prompt_n": 2912,
+            "prompt_ms": 4339.457,
+            "prompt_per_token_ms": 1.4901981456043958,
+            "prompt_per_second": 671.0517007081761,
+            "predicted_n": 64,
+            "predicted_ms": 2084.534,
+            "predicted_per_token_ms": 33.08784126984127,
+            "predicted_per_second": 30.222582121471753
+          },
+          "cached_tokens": 271,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo v souboru je **soubor**.\n\n*(Poznámka: Slova jako `kontext`, `měření`, `vrstva`, `model` nebo `cache` měla také velmi vysoký výskyt, ale `soubor` jich mě"
+        },
+        {
+          "ttft_s": 4.083,
+          "total_s": 6.003,
+          "out_tokens": 56,
+          "gen_tok_s": 28.64,
+          "prompt_tokens": 6146,
+          "server_timings": {
+            "cache_n": 3246,
+            "prompt_n": 2900,
+            "prompt_ms": 4073.626,
+            "prompt_per_token_ms": 1.4046986206896552,
+            "prompt_per_second": 711.896477487133,
+            "predicted_n": 56,
+            "predicted_ms": 1919.474,
+            "predicted_per_token_ms": 34.89952727272727,
+            "predicted_per_second": 28.653683248639993
+          },
+          "cached_tokens": 3246,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo v souboru part1.txt je **vrstva**.\n\n*(Poznámka: Mezi těsně následujícími nejčetnějšími slovy patří `cache`, `kvantizace` a `model`.)*"
+        },
+        {
+          "ttft_s": 4.243,
+          "total_s": 5.191,
+          "out_tokens": 20,
+          "gen_tok_s": 20.05,
+          "prompt_tokens": 9087,
+          "server_timings": {
+            "cache_n": 6201,
+            "prompt_n": 2886,
+            "prompt_ms": 4231.055,
+            "prompt_per_token_ms": 1.4660620235620236,
+            "prompt_per_second": 682.0993818326634,
+            "predicted_n": 20,
+            "predicted_ms": 947.13,
+            "predicted_per_token_ms": 49.84894736842105,
+            "predicted_per_second": 20.060604140931023
+          },
+          "cached_tokens": 6201,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo v souboru part2.txt je **vrstva**."
+        },
+        {
+          "ttft_s": 4.338,
+          "total_s": 5.264,
+          "out_tokens": 20,
+          "gen_tok_s": 20.54,
+          "prompt_tokens": 12031,
+          "server_timings": {
+            "cache_n": 9106,
+            "prompt_n": 2925,
+            "prompt_ms": 4315.037,
+            "prompt_per_token_ms": 1.4752263247863249,
+            "prompt_per_second": 677.8620901744295,
+            "predicted_n": 20,
+            "predicted_ms": 924.817,
+            "predicted_per_token_ms": 48.674578947368424,
+            "predicted_per_second": 20.54460504078104
+          },
+          "cached_tokens": 9106,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo v souboru part3.txt je **vrstva**."
+        },
+        {
+          "ttft_s": 4.371,
+          "total_s": 5.281,
+          "out_tokens": 20,
+          "gen_tok_s": 20.89,
+          "prompt_tokens": 14992,
+          "server_timings": {
+            "cache_n": 12050,
+            "prompt_n": 2942,
+            "prompt_ms": 4357.497,
+            "prompt_per_token_ms": 1.4811342624065262,
+            "prompt_per_second": 675.1582387779039,
+            "predicted_n": 20,
+            "predicted_ms": 909.087,
+            "predicted_per_token_ms": 47.84668421052631,
+            "predicted_per_second": 20.90008987038644
+          },
+          "cached_tokens": 12050,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo v souboru part4.txt je **vrstva**."
+        }
+      ],
+      "ttft_s_median": 4.2905,
+      "gen_tok_s_median": 20.89,
+      "total_s": 28.31
+    },
+    "tool": {
+      "ttft_s": 0.928,
+      "total_s": 1.478,
+      "out_tokens": 26,
+      "gen_tok_s": 45.41,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "cache_n": 271,
+        "prompt_n": 38,
+        "prompt_ms": 598.942,
+        "prompt_per_token_ms": 15.761631578947368,
+        "prompt_per_second": 63.44520838411733,
+        "predicted_n": 26,
+        "predicted_ms": 785.782,
+        "predicted_per_token_ms": 31.43128,
+        "predicted_per_second": 31.815439905724485
+      },
+      "cached_tokens": 271,
+      "tool_call_chunks": 6,
+      "text": ""
+    }
+  }
+}

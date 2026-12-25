@@ -33,6 +33,8 @@ about = "Doporučený pro počítače s 16 GB RAM. Vidí obrázky, česky mluví
 ram_gb = 16
 
 [qwen4-q2.launch]
+# cache expertů (měřeno, eval/reports/F8-enginy.md): kolik MiB karty zabere model bez ní, i s obrázky, a kolik přidá 1K kontextu
+moe_cache = { base_mib = 4650, per_1k_ctx_mib = 9.2 }
 model = "model/Q2/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf"
 
 [[qwen4-q2.file]]

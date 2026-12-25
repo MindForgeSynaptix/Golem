@@ -1,0 +1,185 @@
+{
+  "label": "F2-qwen4fast-q2",
+  "url": "http://127.0.0.1:7761",
+  "model": "qwen4",
+  "ts": "2026-12-24 19:13:46",
+  "cases": {
+    "chat": {
+      "ttft_s": 0.486,
+      "total_s": 8.639,
+      "out_tokens": 200,
+      "gen_tok_s": 24.41,
+      "prompt_tokens": 52,
+      "server_timings": {
+        "prefill_tokens_per_second": 108.2,
+        "decode_tokens_per_second": 24.4,
+        "spec_avg_accept": 1.27,
+        "prompt_tokens": 52,
+        "completion_tokens": 200
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "Mixture-of-Experts (MoE) je architekturou neuronové sítě, která se liší od standardního přístupu tím, že místo jedné velké sítě skládá dohromady několik specializovaných „expertsů\". Každý expert je samostatná podsíť (typicky feed-forward síť), která se specializuje na jiný typ dat nebo úloh. Místo t"
+    },
+    "code": {
+      "ttft_s": 0.37,
+      "total_s": 5.864,
+      "out_tokens": 300,
+      "gen_tok_s": 54.43,
+      "prompt_tokens": 65,
+      "server_timings": {
+        "prefill_tokens_per_second": 177.2,
+        "decode_tokens_per_second": 54.4,
+        "spec_avg_accept": 3.05,
+        "prompt_tokens": 65,
+        "completion_tokens": 300
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "```python\n# lru_cache.py\nfrom collections import OrderedDict\n\n\nclass LRUCache:\n    \"\"\"LRU (Least Recently Used) cache s omezenou kapacitou.\"\"\"\n\n    def __init__(self, capacity: int):\n        if capacity <= 0:\n            raise ValueError(\"Kapacita musí být kladné celé číslo.\")\n        self._capacity"
+    },
+    "p4k": {
+      "ttft_s": 3.813,
+      "total_s": 5.471,
+      "out_tokens": 32,
+      "gen_tok_s": 18.7,
+      "prompt_tokens": 6430,
+      "server_timings": {
+        "prefill_tokens_per_second": 1698.0,
+        "decode_tokens_per_second": 18.7,
+        "spec_avg_accept": 1.31,
+        "prompt_tokens": 6430,
+        "completion_tokens": 32
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "Text představuje dlouhou sekvenci náhodně opakovaných českých slov z oblasti informačních technologií (jako kontext, měření,"
+    },
+    "p16k": {
+      "ttft_s": 13.745,
+      "total_s": 14.913,
+      "out_tokens": 32,
+      "gen_tok_s": 26.56,
+      "prompt_tokens": 25484,
+      "server_timings": {
+        "prefill_tokens_per_second": 1860.5,
+        "decode_tokens_per_second": 26.6,
+        "spec_avg_accept": 1.38,
+        "prompt_tokens": 25484,
+        "completion_tokens": 32
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 0,
+      "text": "Zadaný text je dlouhý, náhodný sled českých slov z oblasti informačních technologií (jako procesor, grafika,"
+    },
+    "agent": {
+      "turns": [
+        {
+          "ttft_s": 1.938,
+          "total_s": 2.289,
+          "out_tokens": 12,
+          "gen_tok_s": 31.3,
+          "prompt_tokens": 3274,
+          "server_timings": {
+            "prefill_tokens_per_second": 1696.9,
+            "decode_tokens_per_second": 31.4,
+            "spec_avg_accept": 2.17,
+            "prompt_tokens": 3274,
+            "completion_tokens": 12
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo je **expert**."
+        },
+        {
+          "ttft_s": 2.552,
+          "total_s": 2.675,
+          "out_tokens": 12,
+          "gen_tok_s": 89.83,
+          "prompt_tokens": 6256,
+          "server_timings": {
+            "prefill_tokens_per_second": 1667.0,
+            "decode_tokens_per_second": 90.1,
+            "spec_avg_accept": 6.5,
+            "prompt_tokens": 6256,
+            "completion_tokens": 12
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo je **expert**."
+        },
+        {
+          "ttft_s": 1.882,
+          "total_s": 2.005,
+          "out_tokens": 12,
+          "gen_tok_s": 89.86,
+          "prompt_tokens": 9127,
+          "server_timings": {
+            "prefill_tokens_per_second": 1593.0,
+            "decode_tokens_per_second": 90.1,
+            "spec_avg_accept": 6.5,
+            "prompt_tokens": 9127,
+            "completion_tokens": 12
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo je **expert**."
+        },
+        {
+          "ttft_s": 2.167,
+          "total_s": 2.256,
+          "out_tokens": 12,
+          "gen_tok_s": 123.51,
+          "prompt_tokens": 11995,
+          "server_timings": {
+            "prefill_tokens_per_second": 1770.8,
+            "decode_tokens_per_second": 124.0,
+            "spec_avg_accept": 6.5,
+            "prompt_tokens": 11995,
+            "completion_tokens": 12
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo je **expert**."
+        },
+        {
+          "ttft_s": 2.821,
+          "total_s": 2.901,
+          "out_tokens": 12,
+          "gen_tok_s": 137.57,
+          "prompt_tokens": 14981,
+          "server_timings": {
+            "prefill_tokens_per_second": 1691.6,
+            "decode_tokens_per_second": 138.4,
+            "spec_avg_accept": 6.5,
+            "prompt_tokens": 14981,
+            "completion_tokens": 12
+          },
+          "cached_tokens": null,
+          "tool_call_chunks": 0,
+          "text": "Nejčastější slovo je **expert**."
+        }
+      ],
+      "ttft_s_median": 2.3594999999999997,
+      "gen_tok_s_median": 89.86,
+      "total_s": 12.13
+    },
+    "tool": {
+      "ttft_s": 0.929,
+      "total_s": 0.941,
+      "out_tokens": 26,
+      "gen_tok_s": 1987.9,
+      "prompt_tokens": 309,
+      "server_timings": {
+        "prefill_tokens_per_second": 546.7,
+        "decode_tokens_per_second": 70.6,
+        "spec_avg_accept": 4.5,
+        "prompt_tokens": 309,
+        "completion_tokens": 26
+      },
+      "cached_tokens": null,
+      "tool_call_chunks": 1,
+      "text": ""
+    }
+  }
+}

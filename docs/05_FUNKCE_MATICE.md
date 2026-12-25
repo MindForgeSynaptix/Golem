@@ -43,7 +43,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 | Model registry, správa verzí modelů | golem-trainer (registry) | F2/F7 |
 | A/B testování | golem-evolve (shadow/canary) | F6 |
 | Benchmarking | golem-evolve (golem-bench) | F0/F1 |
-| Automatické aktualizace | kontrola GOLEMu (git) a buildů llama.cpp v démonu, `golem update` (instalace llama.cpp se SHA-256, pin ručně); Tauri updater s instalátorem | F2 ✅ (Tauri updater později) |
+| Automatické aktualizace | kontrola GOLEMu (git, u instalátoru vydání na GitHubu) a buildů llama.cpp v démonu; aktualizace GOLEMu z Nastavení, `Update Golem.cmd` nebo `golem update install`; `golem update llama` (se SHA-256, pin ručně) | F2 ✅, F8 ✅ |
 
 ## Kód a soubory
 
