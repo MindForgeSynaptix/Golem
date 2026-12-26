@@ -171,7 +171,8 @@ Odchylky od článků:
   web-app-visual-check, threejs-scene, single-file-web-app, frontend-design, playground,
   python-scripts, web-performance, docs-research).
 - GOLEM vlastní (`skills/`): `golem-self-dev` (jak pracovat na kódu GOLEMa),
-  `llama-cpp-ops` (provoz a ladění llama-serveru na tomto HW). Záchrana useknutého zápisu je
+  `llama-cpp-ops` (provoz a ladění llama-serveru na tomto HW),
+  `web-deep-search` (nefunkční odkaz: projde okolí adresy skriptem `nearby.py`, ověří nález; 26. 12. 2026). Záchrana useknutého zápisu je
   zabudovaná v nástroji `write`, ne ve skillu (viz docs/04 kap. 3).
 - `LocalAI/Skills/Context_reduction_SKILL.md` je ve skutečnosti cizí skill „session-handoff“
   bez uvedené licence → neimportovat, dokud není licence jasná.
