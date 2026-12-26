@@ -23,13 +23,15 @@ lokálně, bez cloudu a bez poplatků za tokeny. Je navržený pro běžný hern
 Volitelně jde připojit účet Claude nebo OpenAI, jako další model nebo jako rádce toho lokálního.
 
 Jádro je napsané v Rustu a modely spouští [llama.cpp](https://github.com/ggml-org/llama.cpp). Výchozím modelem je
-Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v nastavení.
+Qwen4-35B-A3B. Rozhraní je česky nebo anglicky, podle volby v nastavení. Na anglickou zprávu Golem odpoví anglicky a na
+českou česky, stejně tak návody a dokumenty, které píše.
 
 ## Funkce
 
 | Oblast | Co GOLEM umí |
 |---|---|
-| **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem, prohlížečem a jazykovými servery (LSP). Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
+| **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem a jazykovými servery (LSP). Počet kroků na úkol není omezený, zacyklení hlídá pojistka. Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
+| **Vestavěný prohlížeč** | Stránku nebo hru, kterou píše, si Golem otevře na pozadí a sám vyzkouší: kliká, mačká klávesy, spouští JavaScript a čte chyby. V panelu vedle chatu ji vidíš a můžeš ovládat taky. |
 | **Rozhraní** | Desktopová aplikace, aplikace pro Android, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
 | **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
 | **Telefon** | Aplikace pro Android: na dálku vidíš, co Golem dělá a píše, píšeš mu, schvaluješ kroky a dostáváš oznámení. Spojení je šifrované, jen přes domácí síť nebo vlastní VPN. [Stáhnout a návod](https://github.com/MindForgeSynaptix/Golem-Android) |
@@ -39,11 +41,11 @@ Qwen4-35B-A3B. Rozhraní i odpovědi jsou česky nebo anglicky, podle volby v na
 | **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |
 | **Osobnost** | Základ bez zvláštní povahy, nebo profil s vlastním tónem a hlasem. První je Stoik podle antických stoiků. |
 | **Poradce** | Lokální model se může zeptat cloudového, když navrhuje postup nebo se zasekne. Má denní i chatový limit; v Nastavení se volí, jestli se ptá na souhlas vždy, nebo až po vyčerpání části limitu. |
-| **Bezpečnost** | Pravidla oprávnění, schvalování rizikových kroků, sandbox a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
+| **Bezpečnost** | Čtyři režimy oprávnění od „Ptát se“ po „Automaticky“, pevné zákazy a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
 | **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
 | **Obraz, zvuk a video** | Generování a úpravy obrázků, čtení obrázků, hudba, zvukové efekty, skládání videa s titulky a komentářem. |
 | **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží na procesoru; volitelný doplněk pro přesnější češtinu na grafické kartě. |
-| **Ovládání počítače** | Práce v oknech aplikací pro Windows. Každý krok schvaluje uživatel. |
+| **Ovládání počítače** | Práce v oknech aplikací pro Windows. Každý krok schvaluje uživatel, kromě režimu Automaticky. |
 | **Učení dovedností** | Z dokumentace vytvoří dovednost a před schválením změří její přínos. |
 | **Sebezlepšování** | Navrhuje změny vlastních pokynů a nastavení. Do schválení se dostane jen změna s prokázaným přínosem. |
 | **Trenažér** | Dotrénuje malý specializovaný model, od přípravy dat po export do GGUF. |
@@ -141,6 +143,22 @@ Spustíš ho ikonou **Golem** na ploše nebo v nabídce Start (ze složky s kód
 si pustí sám. **Křížek** zavře jen okno, Golem běží dál u hodin: odpovídá na zprávy z telefonu, spouští rutiny a v noci se
 učí. Úplně ho vypneš (a uvolníš paměť grafiky) **pravým tlačítkem na ikoně u hodin → Ukončit Golema**. Jestli má Golema
 vypínat už křížek, vypni **Nastavení → Obecné → Po zavření okna běžet dál**.
+
+### Oprávnění
+
+Režim se přepíná u pole zprávy, výchozí pro nové chaty v **Nastavení**.
+
+| Režim | Kdy se Golem ptá |
+|---|---|
+| **Ptát se** (výchozí) | před změnami a příkazy |
+| **Úpravy bez ptaní** | na příkazy, soubory mění sám |
+| **Jen plán** | nic nemění, navrhne postup ke schválení |
+| **Automaticky** | nikdy |
+
+> [!WARNING]
+> V režimu **Automaticky** se Golem neptá ani na mazání mimo projekt, odeslání zprávy nebo `git push`. Chyba modelu nebo
+> pokyn schovaný na webové stránce tak může smazat soubory kdekoli na počítači. Hesla, soubory s klíči a vlastní
+> bezpečnostní pravidla má Golem zakázané ve všech režimech.
 
 ### Nastavení podle počítače
 
