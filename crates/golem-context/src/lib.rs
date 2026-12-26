@@ -15,7 +15,7 @@ pub use compact::{
     transcript_text,
 };
 pub use prompt::{
-    SystemVars, environment_block, project_instructions, render_system_prompt, render_template,
+    SystemVars, environment_block, language_note, project_instructions, render_system_prompt, render_template,
 };
 
 /// Sekce kontextu v pořadí stability (nižší = stabilnější = dřív v promptu).

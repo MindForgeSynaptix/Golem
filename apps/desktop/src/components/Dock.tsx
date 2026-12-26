@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { mediaUrl } from "../connection";
 import { panel, usePanel, type Connector, type Connectors, type ContextInfo, type FileChange, type MediaItem, type Processes } from "../panels";
 import { useGolem, type DockPanel } from "../store";
+import { BrowserView } from "./BrowserView";
 import { DiffLines } from "./Diff";
 import { Icon, type IconName } from "./Icon";
 import { Lightbox } from "./Lightbox";
@@ -15,6 +16,7 @@ export const PANELS: { id: DockPanel; label: string; icon: IconName }[] = [
   { id: "context", label: tr("Kontext"), icon: "layers" },
   { id: "connectors", label: tr("Konektory"), icon: "plug" },
   { id: "images", label: tr("Média"), icon: "image" },
+  { id: "browser", label: tr("Prohlížeč"), icon: "globe" },
 ];
 
 const nf = (v: number) => v.toLocaleString(LOCALE);
@@ -523,6 +525,11 @@ const VIEW: Record<DockPanel, () => ReactNode> = {
   context: ContextPanel,
   connectors: ConnectorsPanel,
   images: ImagesPanel,
+  browser: () => (
+    <Card id="browser">
+      <BrowserView />
+    </Card>
+  ),
 };
 
 export function Dock() {

@@ -98,7 +98,9 @@ obcházení CAPTCHA a vypínání vlastního auditu jsou **deny** natvrdo.
   zakázané, hesla/platby nevyplní. Otevření, výpis, klik povolené; psaní do polí vždy ptát se;
   localhost/LAN ptát se (mimo auto/sandbox-yolo); s taintem ptát se u adresy sestavené modelem
   a u kliku na tlačítko/formulář (odkazy ze stránky projdou). Viditelné okno (`show=true`) je tentýž
-  oddělený prohlížeč bez účtů uživatele a platí pro něj stejná pravidla.
+  oddělený prohlížeč bez účtů uživatele a platí pro něj stejná pravidla. JavaScript od modelu jen ve vlastní stránce (`browser_eval`).
+  Ze souborů otevře jen `.html` a `.svg` uvnitř projektu (ověřuje se skutečná cesta); když stránka přejde na soubor
+  jinde, výpis ani snímek nevydá (26. 12. 2026).
 - Telegram (F2): bot obslouží jen `allowed_user_ids` v soukromém chatu, cizí ignoruje
   a zapíše do auditu (`telegram.unknown_user`); zprávy odchází jen na tato ID; text pro
   Telegram prochází redakcí tajných údajů; token je v Credential Manageru (`golem/<účet>`),
@@ -209,20 +211,20 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
 | **Microsoft MXC process container** (k ověření) | izolovaný proces s omezeným přístupem k disku a síti; používá ho Unsloth Studio na Windows (`@microsoft/mxc-sdk`, profil „processcontainer“). Kandidát na hlavní Windows backend sandboxu |
 | Volitelně | Windows Sandbox, WSL2, Docker – adaptér `SandboxBackend` (Linux: Landlock + seccomp, macOS: sandbox-exec) |
 
-### Režim `auto` (25. 12. 2026)
+### Režim `auto` (rozhodnutí uživatele 26. 12. 2026)
 
-- Cizí obsah zpřísní pravidla jen v úloze, ve které přišel. Další zpráva uživatele z okna, telefonu nebo terminálu začíná
-  znovu; bot ani API ne. Ostatní režimy drží zpřísnění do konce chatu.
-- Příkazy: `shell-auto` povolí běžný příkaz, `shell-outside`, `shell-cwd-outside` a `shell-serious` se ptají. Je to seznam
-  známých věcí, ne izolace: skript, který Golem v projektu napíše a spustí, může udělat cokoli. Řeší to až sandbox (kap. 5).
-- Zbylé riziko: pokyn schovaný na webu, který Golem přečetl v dřívější úloze, zůstává v chatu a může ho ovlivnit později.
+- Neptá se nikdy, ani po čtení cizího webu a mimo projekt. Runner každé „ptát se“ povolí a zapíše do auditu.
+- Zákazy platí i tady: tajné soubory, hesla a platby, `config/policy/**` a další nezměnitelné jádro, vypnutí auditu a nově
+  `self-approve` (Golem si nepotvrdí hooky, MCP servery, naučené dovednosti ani vlastní vylepšení).
+- Riziko, které uživatel přijal: chyba modelu nebo pokyn schovaný na webu může smazat soubory kdekoli, kam má uživatel přístup,
+  nebo odeslat data ven. Vrátit jdou jen změny nástrojů `write` a `edit`. Zákazy příkazů jsou seznam vzorů, ne izolace; skutečné
+  oddělení přinese až sandbox (kap. 5). Kdo chce dotazy, přepne chat na jiný režim.
+- Zákaz `self-approve` hlídá příkazy, které jde poznat z textu; skript, který si Golem sám napíše, ho může obejít.
 
 ## 5a. Ovládání počítače (F4 ✅)
 
-- Pravidlo `computer-use`: každá akce `screen_*` se ptá. V režimu `auto` (25. 12. 2026) jen na krok, který jde těžko vrátit
-  (tlačítko odeslat, smazat, zaplatit, nainstalovat…, cokoli v programech na zprávy a poštu; pravidlo `computer-use-serious`),
-  a po webu v téže úloze. Tlačítko trefené podle souřadnic nástroj podle názvu nepozná. Karta ukazuje popis
-  akce, ne JSON. Program musí uživatel nejdřív povolit a povolení platí jen pro tu relaci.
+- Pravidlo `computer-use`: každá akce `screen_*` se ptá, v režimu `auto` ne (ani na výběr programů). Karta ukazuje popis
+  akce, ne JSON. Povolení programu platí jen pro tu relaci.
 - Napevno zakázané (`golem-tools/src/screen.rs`): terminály, Průzkumník, prohlížeče, nastavení systému, správci
   hesel, vývojová prostředí a Golem sám. `[screen] blocked` přidá další, ubrat nejde.
 - `golem-screen` nepíše do polí na heslo, nepustí zkratky, které opouštějí okno, a před každým stiskem ověří,

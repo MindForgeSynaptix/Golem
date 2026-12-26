@@ -469,8 +469,6 @@ pub fn restore_state(s: &mut Session, state: &serde_json::Value) {
         .get("tainted")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    // neví se, odkud obsah přišel; uvolní to až nová zpráva uživatele
-    s.fresh.web = s.tainted;
 }
 
 #[cfg(test)]

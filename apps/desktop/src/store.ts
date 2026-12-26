@@ -106,7 +106,7 @@ export interface MonitorPoint {
 /** Co je v hlavní ploše. */
 export type View = "chat" | "monitor" | "memory" | "routines" | "skills" | "evolve" | "train" | "documents" | "modules" | "settings";
 /** Panely vpravo; jde jich mít otevřených víc. */
-export type DockPanel = "plan" | "processes" | "context" | "connectors" | "images" | "changes";
+export type DockPanel = "plan" | "processes" | "context" | "connectors" | "images" | "changes" | "browser";
 
 /** Zadání nového chatu, dokud není odeslané (relace vznikne až s první zprávou). */
 interface Draft {
@@ -818,6 +818,11 @@ function handle(m: any, set: Set, get: Get) {
       if (ev.kind === "model.usage" && !(ev.agent_id ?? "main").startsWith("sub:")) {
         set({ stats: usageOf([ev]) ?? get().stats });
       }
+      // uživatel chtěl stránku vidět: ukáže se v panelu, ne v novém okně
+      if (ev.kind === "tool.call.finished" && ev.payload.tool === "browser_open" && !get().dock.includes("browser"))
+        panel<{ wanted: boolean }>({ op: "browser_wanted" })
+          .then((r) => r.wanted && !get().dock.includes("browser") && get().toggleDock("browser"))
+          .catch(() => {});
       pendingEvents.push(ev);
       if (!flushScheduled) {
         flushScheduled = true;

@@ -383,6 +383,9 @@ impl Hub {
         llm_url: String,
         out: broadcast::Sender<ServerMsg>,
     ) -> Arc<Self> {
+        if let Some(b) = env.browser_hub() {
+            b.use_panel();
+        }
         Arc::new_cyclic(|me| Hub {
             env,
             store,
@@ -1306,7 +1309,7 @@ impl Hub {
 
     /// Spustí běh agenta na pozadí; průběh jde busem, konec jako `RunFinished`.
     pub async fn send(&self, session_id: &str, text: &str) -> anyhow::Result<()> {
-        self.start(session_id, text, false, vec![], false).await
+        self.start(session_id, text, false, vec![]).await
     }
 
     /// Přiložené obrázky (base64) → bloby. Typ se pozná podle obsahu, ne podle tvrzení klienta.
@@ -1351,17 +1354,15 @@ impl Hub {
         voice: bool,
         images: Vec<ContentPart>,
     ) -> anyhow::Result<()> {
-        self.start(session_id, text, voice, images, true).await
+        self.start(session_id, text, voice, images).await
     }
 
-    /// `owner` = úlohu zadal sám uživatel (ne bot ani API), viz [`golem_agent::Session::user_asked`].
     async fn start(
         &self,
         session_id: &str,
         text: &str,
         voice: bool,
         images: Vec<ContentPart>,
-        owner: bool,
     ) -> anyhow::Result<()> {
         let text = if text.trim().is_empty() && !images.is_empty() { "Co je na obrázku?" } else { text };
         if text.trim().is_empty() {
@@ -1391,7 +1392,7 @@ impl Hub {
         let mode = hs.mode.lock().map(|m| *m).unwrap_or(PermissionMode::Ask);
         let cfg = RunConfig {
             mode,
-            max_turns: persona.as_ref().map(|p| p.max_turns()).unwrap_or(40),
+            max_turns: persona.as_ref().map(|p| p.max_turns()).unwrap_or(0),
             profile: persona
                 .as_ref()
                 .filter(|_| !voice)
@@ -1412,8 +1413,10 @@ impl Hub {
         {
             let mut s = hs.session.lock().await;
             s.attachments = images;
-            if owner {
-                s.user_asked();
+            // hlas má jazyk daný přepisem řeči
+            let language = persona.as_ref().and_then(|p| p.language.clone()).unwrap_or_else(|| self.language());
+            if !voice && let Some(note) = golem_context::language_note(text, &language) {
+                user = format!("{note}\n\n{user}");
             }
             user = crate::prepare::message(&s.messages, &hs.project, at, voice, &user);
             if let Ok(mut l) = hs.live.lock() {

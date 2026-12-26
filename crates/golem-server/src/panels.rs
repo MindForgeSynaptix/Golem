@@ -290,6 +290,15 @@ pub enum PanelRequest {
         id: String,
     },
     Restart,
+    /// Panel Prohlížeč: provede zásah uživatele a vrátí obraz stránky; `quiet` = bez obrazu.
+    Browser {
+        #[serde(default)]
+        input: Option<golem_tools::browser::Input>,
+        #[serde(default)]
+        quiet: bool,
+    },
+    /// Chtěl uživatel vidět stránku, kterou Golem právě otevřel?
+    BrowserWanted,
     /// Verze Golema a co je nového (z poslední kontroly).
     Update,
     UpdateCheck,
@@ -308,6 +317,22 @@ impl Hub {
             }
         }
         Ok(())
+    }
+
+    async fn browser(&self, input: Option<golem_tools::browser::Input>, quiet: bool) -> anyhow::Result<Value> {
+        use base64::Engine;
+        let hub = self.env().browser_hub().context("prohlížeč je vypnutý, nebo chybí Chrome i Edge")?;
+        if let Some(i) = input {
+            hub.input(i).await.map_err(anyhow::Error::msg)?;
+        }
+        if quiet {
+            return Ok(json!({}));
+        }
+        let busy = self.is_busy().await;
+        let v = hub.view(busy).await;
+        let mut out = serde_json::to_value(&v)?;
+        out["image"] = json!(v.image.map(|i| format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(i))));
+        Ok(out)
     }
 
     pub async fn panel(&self, r: PanelRequest) -> anyhow::Result<Value> {
@@ -351,6 +376,8 @@ impl Hub {
             PhonePair { on } => self.phone_pair(on).await?,
             PhoneRevoke { id } => self.phone_revoke(&id).await?,
             Restart => self.restart().await?,
+            Browser { input, quiet } => self.browser(input, quiet).await?,
+            BrowserWanted => json!({"wanted": self.env().browser_hub().is_some_and(|b| b.wants_panel())}),
             Update => self.update_state(),
             UpdateCheck => self.update_check(),
             UpdateInstall => self.update_install().await?,
@@ -720,7 +747,7 @@ impl Hub {
                 .as_ref()
                 .map(|o| o.profile.clone())
                 .unwrap_or_else(|| "think".into()),
-            max_turns: old.as_ref().map_or(40, |o| o.max_turns),
+            max_turns: old.as_ref().map_or(0, |o| o.max_turns),
             workflow: old.and_then(|o| o.workflow),
         };
         let payload = json!({"schedule": spec.schedule, "prompt": spec.prompt,

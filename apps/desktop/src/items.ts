@@ -45,7 +45,7 @@ const nid = (p: string) => `${p}-${++seq}`;
 /** Text zprávy uživatele bez bloků, které přidává runtime (jako `user_prompt_text`). */
 export function userPromptText(text: string): string {
   const blocks = text.split("\n\n");
-  while (blocks.length && /^(<prostředí>|\[runtime\]|<hlas>)/.test(blocks[0])) blocks.shift();
+  while (blocks.length && /^(<prostředí>|\[runtime\]|<hlas>|<jazyk>)/.test(blocks[0])) blocks.shift();
   const skill = blocks.findIndex((b) => /^(<skill name=|<vzpomínky>|<hlas>|<obrázky>)/.test(b));
   if (skill >= 0) blocks.length = skill;
   if (blocks.length && blocks[blocks.length - 1].startsWith("(Skill @")) blocks.pop();

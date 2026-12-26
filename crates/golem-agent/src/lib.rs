@@ -35,8 +35,6 @@ pub struct AgentDefinition {
     pub profile: String,
     #[serde(default = "default_isolation")]
     pub isolation: Isolation,
-    #[serde(default = "default_max_turns")]
-    pub max_turns: u32,
     #[serde(default)]
     pub memory_scope: Option<String>,
     /// Tělo Markdownu za frontmatterem = systémový prompt agenta (doplní loader).
@@ -49,9 +47,6 @@ fn default_profile() -> String {
 }
 fn default_isolation() -> Isolation {
     Isolation::Context
-}
-fn default_max_turns() -> u32 {
-    40
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -88,6 +83,7 @@ pub enum StopReason {
 #[derive(Debug, Clone)]
 pub struct RunConfig {
     pub mode: PermissionMode,
+    /// Nejvyšší počet tahů modelu; 0 = bez omezení (vše kromě benchmarků a veřejných botů).
     pub max_turns: u32,
     pub profile: String,
     pub parallel_readonly_tools: bool,

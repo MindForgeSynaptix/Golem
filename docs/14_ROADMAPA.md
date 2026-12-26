@@ -381,7 +381,10 @@ uvažování.
   osobnost jde změnit i v rozdělaném chatu; složka bota se vybírá, nepíše
 - ✅ hlas: přepis drží češtinu a zná jméno Goleme (chybných slov 37 → 29 %, `eval/reports/F9-hlas-prepis.md`)
 - ✅ Telegram a Discord: žádost o svolení z okna přijde, až když na ni minutu nikdo neodpoví
-- ✅ režim Automaticky se ptá jen na vážné věci a po webu v téže úloze; projekt jde odstranit ze seznamu
+- ✅ režim Automaticky se neptá na nic, zákazy platí dál (rozhodnutí uživatele 26. 12. 2026, docs/11); projekt jde odstranit ze seznamu
+- ✅ počet kroků na úkol není omezený; zacyklení hlídá LoopGuard
+- ✅ vestavěný prohlížeč: Golem kontroluje svou stránku na pozadí, uživatel ji vidí a ovládá v panelu Prohlížeč
+- ✅ odpovědi, návody a shrnutí jazykem, kterým uživatel píše
 - ✅ oprávnění nového chatu v Nastavení (dřív okno tuhle volbu nebralo v úvahu); režim chatu přežije restart
 - ✅ hlas: volitelná přesnější čeština na kartě (chybných slov 24 → 11 %) a volnější souhlas nahlas: ze 54 namluvených souhlasů
   Golem poznal 46, dřív 7, a omylem nepovolil nic (`eval/reports/F9-hlas-cestina.md`); na hlasu uživatele zatím nezměřeno

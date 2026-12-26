@@ -257,6 +257,27 @@ pub fn is_code_path(path: &str) -> bool {
         .is_some_and(|e| EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// Soubor, který se zkouší otevřením stránky v prohlížeči.
+pub fn is_page_part(path: &str) -> bool {
+    std::path::Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["html", "htm", "css", "scss", "js", "mjs", "ts", "tsx", "jsx", "vue", "svelte"].contains(&e.to_ascii_lowercase().as_str())
+    })
+}
+
+/// Adresa stránky z projektu nebo ze serveru na tomto počítači.
+pub fn is_own_address(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    let rest = u.strip_prefix("http://").or_else(|| u.strip_prefix("https://"));
+    match rest {
+        Some(r) => {
+            let host = r.split(['/', '?', '#']).next().unwrap_or("");
+            let name = if host.starts_with('[') { host.split(']').next().unwrap_or("") } else { host.split(':').next().unwrap_or("") };
+            matches!(name, "localhost" | "127.0.0.1" | "[::1")
+        }
+        None => !u.is_empty(),
+    }
+}
+
 /// Příkaz shellu, který kód spouští nebo testuje (důkaz ověření po změně). Text v uvozovkách
 /// (zpráva commitu, argument `-c`) se nepočítá; spustitelný soubor musí být na místě příkazu.
 pub fn is_verify_command(command: &str) -> bool {
@@ -407,7 +428,8 @@ impl LoopGuard {
         let key = call_key(call);
         let n = self.calls.entry(key.clone()).or_insert(0);
         *n += 1;
-        let n = *n;
+        // stejná klávesa se při zkoušení hry mačká opakovaně, smyčka je to až po mnoha stiscích
+        let n = if call.name == "browser_key" { *n / 5 } else { *n };
         if n >= g.same_call_stop {
             return LoopVerdict::Stop(format!(
                 "nástroj {} volán {n}× se stejnými argumenty",
@@ -540,6 +562,17 @@ mod tests {
             "git add -A; git commit -m \"feat: py\"",
         ] {
             assert!(!is_verify_command(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn opening_the_own_page_checks_page_files_only() {
+        assert!(is_page_part("hra.html") && is_page_part("src/App.TSX") && !is_page_part("app.py"));
+        for u in ["hra.html", "http://localhost:8123/a.html?v=6", "http://127.0.0.1/", "http://[::1]:80/"] {
+            assert!(is_own_address(u), "{u}");
+        }
+        for u in ["https://seznam.cz", "http://localhost.evil.cz/", "http://127.0.0.1.evil.cz", ""] {
+            assert!(!is_own_address(u), "{u}");
         }
     }
 

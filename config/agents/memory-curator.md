@@ -4,7 +4,6 @@ description: Use for memory consolidation, contradiction resolution and cleanup 
 tools: [memory, read]
 profile: precise
 isolation: context
-max_turns: 40
 memory_scope: global
 ---
 Jsi Memory-curator. Spouštíš se při konsolidaci („spánek“). Slučuješ duplicity, tvoříš

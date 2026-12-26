@@ -76,8 +76,6 @@ pub struct ToolContext {
     /// V kontextu relace je nedůvěryhodný obsah (nastaví runner před každým voláním; subagent
     /// ho dědí, aby se přes něj nedalo obejít zpřísnění policy).
     pub tainted: bool,
-    /// Cizí obsah z právě prováděné úlohy (nastaví runner; subagent ho dědí).
-    pub fresh: Fresh,
     /// Snímky souborů před změnou (checkpointy pro rewind); `None` = nesledovat.
     pub checkpoints: Option<Arc<checkpoint::FileCheckpoints>>,
     /// Úložiště blobů pro obrázky, které má model vidět; `None` = model nevidí.
@@ -86,27 +84,16 @@ pub struct ToolContext {
     pub docs: Option<doc::DocReader>,
     /// Zkrácený přepis relace pro nástroje s [`Tool::wants_history`] (nastaví runner).
     pub history: Option<String>,
-}
-
-/// Odkud v téhle úloze přišel nedůvěryhodný obsah.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Fresh {
-    /// Web, prohlížeč, MCP, subagent…
-    pub web: bool,
-    /// Obsah okna programu (`screen_*`).
-    pub screen: bool,
+    /// V tomhle úkolu Golem upravil nějaký soubor (nastaví runner).
+    pub edited: bool,
+    /// Uživatel v tomhle úkolu chtěl něco otevřít nebo ukázat (nastaví runner).
+    pub asked_to_show: bool,
 }
 
 impl ToolContext {
-    /// Má policy volání posoudit jako po cizím obsahu? V režimu auto rozhoduje jen právě prováděná úloha
-    /// a pohled do okna, které Golem ovládá, nezpřísní další krok v něm; jinde celý chat.
-    pub fn tainted_for(&self, tool: &str, mode: golem_types::PermissionMode) -> bool {
-        match mode {
-            golem_types::PermissionMode::Auto => {
-                self.fresh.web || (self.fresh.screen && !tool.starts_with("screen_"))
-            }
-            _ => self.tainted,
-        }
+    /// Vlastní stránku teď Golem otvírá jen pro svou kontrolu, uživatel ji vidět nechtěl.
+    pub fn checks_own_page(&self) -> bool {
+        self.edited && !self.asked_to_show
     }
 
     pub fn new(project_root: impl Into<PathBuf>) -> Self {
@@ -120,11 +107,12 @@ impl ToolContext {
             mode: golem_types::PermissionMode::Ask,
             session_id: None,
             tainted: false,
-            fresh: Fresh::default(),
             checkpoints: None,
             vision: None,
             docs: None,
             history: None,
+            edited: false,
+            asked_to_show: false,
         }
     }
 
@@ -181,6 +169,8 @@ pub struct ToolOutput {
     pub ok: bool,
     pub content: Vec<ContentPart>,
     pub tainted: bool,
+    /// Výstup je stránka ze souboru v projektu bez cizích rámů.
+    pub own_file: bool,
 }
 
 impl ToolOutput {
@@ -189,6 +179,7 @@ impl ToolOutput {
             ok,
             content: vec![ContentPart::Text { text: text.into() }],
             tainted: false,
+            own_file: false,
         }
     }
 
@@ -251,6 +242,9 @@ pub trait Tool: Send + Sync {
     fn explain(&self, _args: &serde_json::Value) -> Option<(String, String)> {
         None
     }
+
+    /// Úkol uživatele skončil: nástroj po sobě uklidí, co už není potřeba.
+    async fn task_over(&self, _ctx: &ToolContext) {}
 
     /// Trvalý souhlas z nastavení uživatele: důvod, proč se na tohle volání neptat. Nahrazuje jen
     /// výchozí „ptát se“ (volání bez pravidla); výslovné pravidlo policy platí vždy.
@@ -333,6 +327,13 @@ impl ToolRegistry {
             Arc::new(git::GitLogTool::new()),
         ];
         Self { tools }
+    }
+
+    /// Úkol skončil, nástroje po sobě uklidí ([`Tool::task_over`]).
+    pub async fn task_over(&self, ctx: &ToolContext) {
+        for t in &self.tools {
+            t.task_over(ctx).await;
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {

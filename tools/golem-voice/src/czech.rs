@@ -82,15 +82,16 @@ impl Czech {
     }
 
     /// `None` = přepsat na procesoru (server nenaběhl, selhal, nebo si větu vymyslel).
-    pub fn decode(&self, samples: &[f32]) -> Option<String> {
+    /// Vrací i jistotu: průměrný logaritmus pravděpodobnosti, 0 = úplná.
+    pub fn decode(&self, samples: &[f32]) -> Option<(String, f32)> {
         if !self.ready.load(Ordering::SeqCst) {
             return None;
         }
         let (port, path) = self.server.lock().ok()?.as_ref().map(|s| (s.port, s.path.clone()))?;
         match request(port, &path, samples, LIMIT) {
-            Ok(t) => {
+            Ok((t, sure)) => {
                 self.failures.store(0, Ordering::SeqCst);
-                (!t.is_empty() && !invented(&t)).then_some(t)
+                (!t.is_empty() && !invented(&t)).then_some((t, sure))
             }
             Err(e) => {
                 eprintln!("přesnější čeština: {e}");
@@ -136,12 +137,12 @@ fn spawn(cfg: &Value) -> Result<Server, String> {
     Ok(Server { child, port, path, _job: job })
 }
 
-/// Pošle zvuk jako formulář se souborem WAV a vrátí text.
-fn request(port: u16, path: &str, samples: &[f32], limit: Duration) -> io::Result<String> {
+/// Pošle zvuk jako formulář se souborem WAV a vrátí text s jistotou nejslabšího úseku.
+fn request(port: u16, path: &str, samples: &[f32], limit: Duration) -> io::Result<(String, f32)> {
     const EDGE: &str = "golem-7f3a91c2d5";
     let bad = |m: String| io::Error::new(io::ErrorKind::InvalidData, m);
     let mut body = vec![];
-    for (k, v) in [("response_format", "json"), ("language", "cs"), ("temperature", "0"), ("no_timestamps", "true"), ("prompt", PROMPT)] {
+    for (k, v) in [("response_format", "verbose_json"), ("language", "cs"), ("temperature", "0"), ("no_timestamps", "true"), ("prompt", PROMPT)] {
         write!(body, "--{EDGE}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")?;
     }
     write!(body, "--{EDGE}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n")?;
@@ -168,7 +169,8 @@ fn request(port: u16, path: &str, samples: &[f32], limit: Duration) -> io::Resul
     }
     let v: Value = serde_json::from_slice(&answer[at + 4..]).map_err(|e| bad(e.to_string()))?;
     let t = v["text"].as_str().ok_or_else(|| bad(format!("odpověď bez textu: {}", v["error"])))?;
-    Ok(t.split_whitespace().collect::<Vec<_>>().join(" "))
+    let sure = v["segments"].as_array().into_iter().flatten().filter_map(|s| s["avg_logprob"].as_f64()).fold(0.0, f64::min);
+    Ok((t.split_whitespace().collect::<Vec<_>>().join(" "), sure as f32))
 }
 
 fn wav_head(bytes: u32) -> Vec<u8> {
@@ -249,8 +251,8 @@ mod tests {
 
     #[test]
     fn sentence_goes_out_as_wav_and_text_comes_back() {
-        let (port, t) = once("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"text\":\" Goleme,\\n povoluji.\\n\"}");
-        assert_eq!(request(port, "/tajne", &[0.5; 160], LIMIT).unwrap(), "Goleme, povoluji.");
+        let (port, t) = once("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"text\":\" Goleme,\\n povoluji.\\n\",\"segments\":[{\"avg_logprob\":-0.5},{\"avg_logprob\":-0.25}]}");
+        assert_eq!(request(port, "/tajne", &[0.5; 160], LIMIT).unwrap(), ("Goleme, povoluji.".to_string(), -0.5));
         let got = t.join().unwrap();
         assert!(got.starts_with(b"POST /tajne/inference HTTP/1.1\r\n"));
         let at = got.windows(4).position(|w| w == b"RIFF").unwrap();

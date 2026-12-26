@@ -104,6 +104,39 @@ pub fn project_instructions(
     None
 }
 
+/// Pokyn ke zprávě v jiném jazyce, než jakým Golem odpovídá. Malý model by jinak odpověděl jazykem systémového promptu.
+/// Pozná jen angličtinu a češtinu a jen zprávu s prosbou nebo otázkou, ne vložený výpis chyby.
+pub fn language_note(text: &str, language: &str) -> Option<&'static str> {
+    const EN: &[&str] = &[
+        "the", "is", "are", "of", "this", "that", "for", "with", "from", "and", "it", "in", "on", "please", "you", "me", "my",
+        "i", "we", "can", "could", "what", "how", "why", "make", "write", "want", "need", "find", "fix", "create", "show", "give",
+    ];
+    const ASKS_EN: &[&str] = &[
+        "please", "you", "me", "my", "i", "we", "what", "how", "why", "make", "write", "want", "need", "find", "fix", "create",
+        "show", "give",
+    ];
+    const CS: &[&str] = &[
+        "je", "se", "si", "na", "že", "co", "jak", "mi", "ten", "tohle", "toto", "prosím", "prosim", "udělej", "udelej", "oprav",
+        "napiš", "napis", "najdi", "ukaž", "ukaz", "aby", "nebo", "pro", "kde", "proč", "proc", "chci", "z", "ve", "v",
+    ];
+    let start: String = text.chars().take(400).collect::<String>().to_lowercase();
+    let words: Vec<&str> = start
+        .split_whitespace()
+        .filter(|w| !w.contains("://") && !w.contains('\\') && !w.contains('/'))
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    let count = |list: &[&str]| words.iter().filter(|w| list.contains(w)).count();
+    let accents = words.iter().any(|w| w.contains(['ě', 'š', 'č', 'ř', 'ž', 'ý', 'ů', 'ť', 'ď', 'ň']));
+    let (en, cs) = (count(EN), count(CS));
+    if language != "en" && en >= 2 && en * 6 >= words.len() && cs == 0 && !accents && count(ASKS_EN) > 0 {
+        return Some("<jazyk>The user writes in English. Write your final reply, and every document or guide for them, in English.</jazyk>");
+    }
+    if language != "cs" && cs + usize::from(accents) >= 2 && en == 0 {
+        return Some("<jazyk>Uživatel píše česky. Závěrečnou odpověď i dokumenty a návody pro něj piš česky.</jazyk>");
+    }
+    None
+}
+
 /// Blok prostředí do dynamického ocasu (pracovní složka, OS, shell, čas).
 pub fn environment_block(cwd: &Path, now: chrono::DateTime<chrono::Local>) -> String {
     let (os, shell) = if cfg!(windows) {
@@ -123,6 +156,26 @@ pub fn environment_block(cwd: &Path, now: chrono::DateTime<chrono::Local>) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_note_only_for_a_request_in_another_language() {
+        let en = |t: &str| language_note(t, "cs").is_some_and(|n| n.contains("in English"));
+        assert!(en("Please make me a written guide from this video: https://youtu.be/x"));
+        assert!(en("What is this project about?") && en("fix the bug in my game"));
+        // čeština, vložená chyba, jméno programu
+        for t in [
+            "Udělej mi z tohohle videa návod: https://youtu.be/x",
+            "oprav mi to: TypeError: this is not a function, you need to call it",
+            "error: the trait bound is not satisfied in the function",
+            "ahoj",
+            "ok",
+            "Spusť Make for Windows",
+        ] {
+            assert_eq!(language_note(t, "cs"), None, "{t}");
+        }
+        assert!(language_note("Udělej mi z toho návod prosím", "en").is_some_and(|n| n.contains("česky")));
+        assert_eq!(language_note("Make me a guide from this", "en"), None);
+    }
 
     #[test]
     fn renders_repo_system_prompt() {

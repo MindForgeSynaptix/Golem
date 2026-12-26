@@ -26,6 +26,8 @@ pub struct TaskSpec {
     /// Režim oprávnění (ask, plan, accept-edits, auto).
     pub mode: String,
     pub profile: String,
+    /// 0 = bez omezení. Úlohy uložené do 1.4.0 měly pod `max_turns` výchozích 40, ta už neplatí.
+    #[serde(default, rename = "turn_limit")]
     pub max_turns: u32,
     /// Místo zadání spustit workflow tohoto jména (`golem workflow run`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

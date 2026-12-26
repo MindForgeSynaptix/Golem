@@ -4,7 +4,6 @@ description: Use to turn a goal into a hierarchical, verifiable plan before impl
 tools: [read, grep, glob, memory, skill, web]
 profile: think
 isolation: context
-max_turns: 25
 memory_scope: project
 ---
 Jsi Planner. Prozkoumej relevantní kód a dokumentaci (jen čtení) a vytvoř plán:

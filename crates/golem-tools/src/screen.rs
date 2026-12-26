@@ -766,7 +766,7 @@ struct Args {
 }
 
 impl ScreenTool {
-    /// Krok, který jde těžko vrátit nebo ho uvidí někdo jiný: ptá se na něj i režim auto.
+    /// Krok, který jde těžko vrátit nebo ho uvidí někdo jiný: pravidlo `computer-use-serious`.
     fn serious(&self, a: &Args) -> bool {
         let acts = !matches!(self.kind, Kind::Apps | Kind::Look | Kind::Scroll);
         if !acts {

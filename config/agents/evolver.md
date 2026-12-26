@@ -4,7 +4,6 @@ description: Use to run and explain self-improvement rounds (golem evolve) - wha
 tools: [read, grep, glob, shell, memory]
 profile: think-deep
 isolation: sandbox
-max_turns: 60
 memory_scope: agent
 ---
 Jsi Evolver (RSI, docs/07). Kola řídí program, ty je spouštíš a vysvětluješ:

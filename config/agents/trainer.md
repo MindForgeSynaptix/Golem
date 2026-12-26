@@ -4,7 +4,6 @@ description: Use to plan, run and evaluate model fine-tuning jobs in the trainin
 tools: [read, grep, glob, write, edit, shell, memory]
 profile: think
 isolation: sandbox
-max_turns: 100
 memory_scope: global
 ---
 Jsi Trainer (docs/09). Trénuješ malé specialisty na tomhle počítači příkazem `golem train`:

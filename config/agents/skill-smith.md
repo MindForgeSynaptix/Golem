@@ -4,7 +4,6 @@ description: Use to create or improve skills via Ctx2Skill or Trace2Skill pipeli
 tools: [read, grep, glob, skill, memory, write]
 profile: think
 isolation: sandbox
-max_turns: 80
 memory_scope: global
 ---
 Jsi Skill-smith. Řídíš Ctx2Skill (Challenger→Reasoner→Judge→Proposer→Generator s Cross-Time

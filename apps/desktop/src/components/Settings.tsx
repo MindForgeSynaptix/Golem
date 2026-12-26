@@ -50,7 +50,6 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     title: tr("Práce agenta"),
     rows: [
       { path: "permissions.default_mode", label: tr("Oprávnění v novém chatu"), hint: tr("Kdy se Golem ptá na svolení. V chatu to kdykoli přepneš u pole zprávy."), options: NEW_CHAT_MODES },
-      { path: "agent.max_turns", label: tr("Nejvyšší počet kroků na jeden úkol"), min: 5, max: 500 },
       { path: "agent.guards.verify_on_stop", label: tr("Připomenout kontrolu výsledku"), hint: tr("Když agent skončí a změněný kód ještě nespustil") },
       { path: "agent.guards.plan_gate", label: tr("Nejdřív plán, potom kód") },
       { path: "agent.subagent_max_concurrent", label: tr("Kolik pomocných agentů smí běžet naráz"), min: 1, max: 3 },
@@ -62,7 +61,7 @@ const GROUPS: { title: string; rows: Row[] }[] = [
     rows: [
       { path: "web.enabled", label: tr("Hledání a čtení na webu") },
       { path: "browser.enabled", label: tr("Prohlížeč"), hint: tr("Otevírání stránek, klikání a snímky") },
-      { path: "browser.headless", label: tr("Prohlížeč pracuje skrytě"), hint: tr("Když řekneš „otevři mi…“, okno se ukáže. Vypnuté = okno je vidět vždy.") },
+      { path: "browser.headless", label: tr("Prohlížeč pracuje skrytě"), hint: tr("Svou práci kontroluje na pozadí a vidíš ji v panelu Prohlížeč. Cizí stránka se na přání otevře v okně. Vypnuté = okno je vidět vždy.") },
       { path: "screen.enabled", label: tr("Ovládání oken Windows") },
       { path: "lsp.enabled", label: tr("Kontrola kódu při psaní"), hint: tr("Chyby hlásí jazykový server projektu") },
       { path: "mcp.enabled", label: tr("Připojené služby (MCP)") },

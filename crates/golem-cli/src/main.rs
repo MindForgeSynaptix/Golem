@@ -61,8 +61,8 @@ struct Cli {
     /// Profil vzorkování z [llm.profiles.*] (think, think-deep, fast, precise, voice)
     #[arg(long, global = true, default_value = "think")]
     profile: String,
-    /// Maximální počet tahů modelu
-    #[arg(long, global = true, default_value_t = 40)]
+    /// Nejvyšší počet tahů modelu; 0 = bez omezení
+    #[arg(long, global = true, default_value_t = 0)]
     max_turns: u32,
     /// Ukazovat průběžné uvažování modelu (stderr)
     #[arg(long)]
@@ -1117,12 +1117,13 @@ async fn headless(cli: &Cli, prompt: &str) -> anyhow::Result<RunOutcome> {
         );
     }
     let printer = spawn_printer(&bus, cli.thinking, cli.json);
+    let note = golem_context::language_note(prompt, &env.language()).map(|n| format!("{n}\n\n")).unwrap_or_default();
     let (prompt, loaded_skills) = setup::with_skill_mentions(&env.skills(&project), prompt);
     if !loaded_skills.is_empty() && !cli.json {
         eprintln!("📘 skill: {}", loaded_skills.join(", "));
     }
     let user = format!(
-        "{}\n\n{prompt}",
+        "{}\n\n{note}{prompt}",
         environment_block(&project, chrono::Local::now())
     );
     let cfg = golem_agent::RunConfig {

@@ -159,7 +159,7 @@ export function App() {
   const [side, setSide] = useState(() => localStorage.getItem("golem.sidebar") !== "0");
   const [dockSeen, setDockSeen] = useState(false);
   const left = useWidth("golem.sidebar.width", 268, 210, 420, "left");
-  const right = useWidth("golem.dock.width", 332, 260, 560, "right");
+  const right = useWidth("golem.dock.width", 332, 260, 960, "right");
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const closeDock = useCallback(() => setDockSeen(false), []);
 

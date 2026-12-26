@@ -69,10 +69,40 @@ polovinu. Přednost má hlavní model a hlas přepisuje Parakeet. S kontextem 64
 ## Pojistky
 
 - **Vymyšlené věty.** Z ticha a šumu Whisper vyrobil „Titulky vytvořil JohnyX“ nebo „Pane předsedající“ a pravděpodobnost ticha
-  přitom hlásil nulovou. Větu do tří slov proto musí slyšet i Parakeet, který z téhož šumu nevrátil nic: všech 20 šumů a klapání
-  je teď prázdných. Z útržků slov něco vyjde dál (4 z 10), stejně jako dřív.
+  přitom hlásil nulovou. Krátkou větu proto musí slyšet i Parakeet. Samo to nestačilo, viz [Kašel a mručení](#kašel-a-mručení).
 - Slovo „povoluji“ není v nápovědě modelu, aby si ho nemohl domyslet. Ze 60 šumů a útržků souhlas nevznikl.
 - Když model není stažený, na kartě není 950 MiB volných, nebo dvakrát selže, přepisuje Parakeet jako dřív.
+
+## Kašel a mručení
+
+Podnět: uživatel si zakašlal a Golem to vzal jako „Ano.“. Tím by se dalo omylem něco povolit. V předchozí zkoušce byl jen šum
+a klapání, kašel ne.
+
+Whisper vrací ke každému přepisu i jistotu, Golem ji ale nečetl. Skutečné „Ano“ má průměrný logaritmus pravděpodobnosti −0,01,
+„Ano“ vymyšlené z mručení −0,36 a −0,45. Nově (`tools/golem-voice/src/noise.rs`):
+
+- Věta do pěti různých slov platí, jen když ji model slyší jistě (−0,25, u delší −0,35), nebo když Parakeet slyší něco podobného.
+  Když Parakeet neslyší nic, neplatí nikdy.
+- Přeslechnuté „povoluji“ („Poboluje“, „Povolím“) projde i s malou jistotou, z hluku nic takového nevzniklo.
+- Samotné „hmm“, „aha“, „uh huh“ nebo „ha ha“ se zahodí.
+
+Pravidlo se ladilo na jedné sadě zvuků a měřilo na druhé, vyrobené znovu s jinými hlasy. Jediná úprava podle druhé sady: počítají
+se jen různá slova, aby neprošlo zacyklené „a tak, a tak, a tak“.
+
+| Zkouška | dřív | teď |
+|---|---|---|
+| hluk, ze kterého vznikl text | 92/120 | **19/120** |
+| z toho kašel | 14/24 | 1/24 |
+| z toho mumlání | 18/24 | 2/24 |
+| hluk braný jako souhlas | 3/120 | **0/120** |
+| uznaný souhlas nahlas | 23/27 | 23/27 |
+| uznaný zákaz | 13/15 | 13/15 |
+| chybná slova, 50 vět | 11,8 % | 11,8 % |
+| krátké povely, které zmizely | 1/60 | 3/60 |
+| přepis krátkého povelu | 237 ms | 339 ms |
+
+Ze zbylých 19 jsou nejméně čtyři slova, která umělý hlas opravdu řekl („Ach jo“, „No nic“). Kašel a mručení jsou vyrobené
+výpočtem, ne nahrané, na skutečném kašli to vyzkoušené není. Přepis se měřil vedle běžícího hlavního modelu.
 
 ## Meze
 

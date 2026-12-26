@@ -253,7 +253,6 @@ instruction_files  = ["GOLEM.md", "AGENTS.md", "CLAUDE.md"]
 [agent]
 default_persona = "golem"             # osobnost nových chatů: jméno souboru v config/personas
 default_profile = "think"
-max_turns = 80
 parallel_readonly_tools = true
 subagent_max_concurrent = 3            # nejvýš počet slotů llama-serveru − 1 (slot 0 = hlavní relace)
 agents_dirs = ["config/agents"]
@@ -314,12 +313,12 @@ allow_private = false                  # fetch na localhost/LAN – vypnuto (och
 [browser]                              # docs/10 kap. 8 – nástroje browser_* přes CDP (Chrome/Edge)
 enabled = true                         # bez nainstalovaného Chrome/Edge se nástroje neregistrují
 executable = ""                        # prázdné = najít automaticky (Chrome, Edge, Chromium)
-headless = true                        # false = okno prohlížeče je vidět vždy, jinak jen na přání („otevři mi…“)
+headless = true                        # false = okno prohlížeče je vidět vždy, jinak jen na přání; vlastní stránky ukazuje panel
 max_chars = 8000                       # znaků textu stránky na jeden výpis (dál přes offset)
 timeout_s = 30
 
 [screen]                               # docs/10 kap. 8 – ovládání programů ve Windows (nástroje screen_*)
-enabled = true                         # ptá se na každou akci (Automaticky jen na nevratné); relace začíná výběrem povolených programů
+enabled = true                         # ptá se na každou akci (Automaticky na žádnou); relace začíná výběrem povolených programů
 blocked = []                           # další zakázané programy ("banka", "outlook*"); terminály, prohlížeče,
                                        # správci hesel, nastavení Windows a GOLEM sám jsou zakázané vždy
 

@@ -12,6 +12,7 @@
 //! | `hush` | zahodí rozdělané i čekající mluvení |
 
 mod czech;
+mod noise;
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -36,8 +37,6 @@ const PREROLL: usize = RATE as usize / 2;
 const GAP: usize = RATE as usize / 5;
 /// Kratší pauza, po které už se věta zkusmo přepíše; čekání na konec tak přepis nezdrží.
 const PAUSE_S: f32 = 0.25;
-/// Do kolika slov se přepis z karty ověří druhým modelem: do šumu si umí vymyslet krátkou větu („Pane“, „Konec.“).
-const DOUBT_WORDS: usize = 3;
 /// Jak často průběžně přepisovat rozdělanou větu.
 const PARTIAL_EVERY: usize = RATE as usize * 7 / 10;
 /// Nejdelší JSON a zvuk v jednom rámci (ochrana před rozbitým proudem).
@@ -291,12 +290,13 @@ impl Ears {
 
     fn decode(&self, samples: &[f32]) -> String {
         let cpu = || Self::decode_with(&self.stt, samples);
-        match self.czech.as_ref().and_then(|c| c.decode(samples)) {
+        let text = match self.czech.as_ref().and_then(|c| c.decode(samples)) {
             None => cpu(),
-            // model na procesoru slyší krátká slova špatně, ale ze šumu nevyrobí nic
-            Some(t) if t.split(' ').count() <= DOUBT_WORDS && cpu().is_empty() => String::new(),
-            Some(t) => t,
-        }
+            // model na procesoru slyší krátká slova špatně, ale pozná, že nikdo nemluvil
+            Some((t, sure)) if noise::doubtful(&t) && noise::invented(&t, sure, &cpu()) => String::new(),
+            Some((t, _)) => t,
+        };
+        if noise::moan(&text, self.cfg["language"] == "cs") { String::new() } else { text }
     }
 
     fn decode_with(stt: &OfflineRecognizer, samples: &[f32]) -> String {

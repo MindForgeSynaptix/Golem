@@ -24,8 +24,8 @@ loop tah:
      end tah → uložit KV slot, eventy, kandidáty do NCM
 ```
 
-**Ukončení:** model nevolá nástroj, uživatel přeruší (Esc / hlas „stop“), překročen limit tahů
-(`max_turns`, výchozí 80), rozpočet tokenů/času, nebo LoopGuard.
+**Ukončení:** model nevolá nástroj, uživatel přeruší (Esc / hlas „stop“), nebo LoopGuard. Počet tahů omezený není
+(od 26. 12. 2026, na pokyn uživatele); limit mají jen úlohy benchmarku, veřejné persony a běh s `--max-turns N`.
 
 **Pojistky pro malý model** (F2, převzaté z Hermesu po měření 1 – [F2-hermes-pruzkum](../eval/reports/F2-hermes-pruzkum.md);
 `crates/golem-agent/src/guards.rs`, nastavení `[agent.guards]` v `config/golem.toml`). Každá výzva
@@ -66,7 +66,7 @@ přestane počítat). Rozpracovaný tah zůstává v eventech; „pokračuj“ n
 | `ask` (výchozí) | čtení povoleno; zápis, shell, síť a vše rizikové se ptá |
 | `accept-edits` | úpravy souborů v projektu bez ptaní; shell a síť se ptají |
 | `plan` | jen čtení a plánování; výstup = plán ke schválení, pak přepnutí režimu (F2: dialog v TUI / dotaz v terminálu, `[a]` accept-edits, `[k]` ask, `[n]` připomínky – [F2-plan](../eval/reports/F2-plan.md)) |
-| `auto` | běžná práce bez ptaní: soubory a příkazy v projektu, ovládání povolených programů. Ptá se na vážné věci (mazání, přepis přes shell, push, síť a instalace v shellu, cesty mimo projekt, odeslání, platby) a na rizikové akce v úloze, do které přišel cizí obsah z webu |
+| `auto` | neptá se nikdy, ani na mazání, push, příkazy mimo projekt a odesílání zpráv (na pokyn uživatele 26. 12. 2026). Zakázané věci zůstávají zakázané: hesla a platby, soubory s tajnými údaji, bezpečnostní pravidla Golema, vypnutí auditu, schvalování sám sobě. Na co by se ptal jiný režim, je v auditu (`tool.call.approved`, `by: mode`) |
 | `sandbox-yolo` | vše povoleno, ale jen uvnitř sandboxu/worktree bez sítě (pro RSI a experimenty) |
 
 Policy pravidla a jejich priorita: [11_BEZPECNOST.md](11_BEZPECNOST.md), soubor `config/policy/default.toml`.
@@ -134,6 +134,20 @@ stránky + očíslované prvky (`browser_click`/`browser_type` podle čísla); h
 nevyplňuje, stahování zakázané. Běží skrytě; `browser_open` s `show=true` otevře viditelné okno
 („otevři mi…“) a výpis vždy říká, jestli uživatel stránku vidí. Fakta pro policy (`local`, `url_origin`, `target` link/control)
 dodává nástroj přes `Tool::policy_facts` – [F2-browser](../eval/reports/F2-browser.md).
+Kontrola vlastní stránky (26. 12. 2026): `browser_open` otevře i `.html` a `.svg` z projektu, server není potřeba.
+K vlastní stránce (soubor z projektu, localhost) přidá chyby z konzole a snímek pro model, který vidí obrázky;
+`browser_snapshot` umí snímek (`image`) a čekání (`wait_s`). Mezi kontrolami jsou animace skryté stránky zastavené,
+aby nebraly grafickou kartu modelu. Stránku, kterou Golem v úkolu upravuje, otvírá skrytě a po úkolu ji zavře;
+okno zůstane, jen když si o ukázání řekl uživatel. Skrytá cizí stránka se zavře pět minut po úkolu (`Tool::task_over`).
+V aplikaci je prohlížeč vestavěný: vlastní stránka (soubor z projektu, localhost) běží vždy na pozadí a uživatel ji vidí
+v panelu Prohlížeč vedle chatu, kde ji může i ovládat (`BrowserHub::view` a `input`). Panel se otevře, když si o stránku řekl;
+jinak nic nevyskočí. Po úkolu se zavře, pokud se na ni nikdo nedívá, a v panelu zůstane poslední obraz. Cizí stránka
+na přání dál otevře okno na ploše. Nástroje `browser_key` (klávesy, i držené), `browser_eval` (JavaScript jen ve vlastní
+stránce), klik na místo snímku a `skip_s` v `browser_snapshot` (posune čas animace, `setTimeout` běží dál normálně).
+Klik nebo klávesa v panelu rozběhne pozastavené animace. Otevření vlastní stránky po změně jejího souboru platí jako ověření.
+
+Jazyk: odpověď jde v `[app] language` nebo v jazyce osobnosti; když uživatel napíše prosbu česky nebo anglicky a výchozí jazyk
+je jiný, přidá se ke zprávě poznámka `<jazyk>` (`golem_context::language_note`). Samotné pravidlo v promptu malému modelu nestačilo.
 
 LSP (F2): `lsp_diagnostics`, `lsp_symbols` (soubor / hledání v projektu), `lsp_definition`
 (definice a reference podle řádku a jména symbolu); `edit`/`write` připojí nové chyby z běžícího
@@ -153,7 +167,8 @@ jako schválený nastavením. Poslední dotaz před hranicí ji může mírně p
 **Pravidlo „přečti než přepíšeš“ s auto-obnovou:** `edit`/`write` nad existujícím souborem
 vyžaduje, aby agent viděl jeho aktuální verzi (hash). Pokud se soubor mezitím změnil, nástroj
 **neodmítne slepě**, ale vrátí diff změn a nabídne `edit` (zkušenost z Hermesu: tvrdé odmítnutí
-bez návodu malý model zasekávalo).
+bez návodu malý model zasekávalo). Když je upravované místo i ve změněném souboru doslova a jen jednou, `edit` rovnou
+projde (26. 12. 2026); přepsat celý soubor jde dál až po přečtení nové verze.
 
 **Nový soubor jedním zápisem, pak jen `edit`:** stejné pravidlo, které platí v Hermesu od
 12. 12. 2026 (proaktivní „psaní po částech“ vzniklo pro smazané 4B–9B modely a bylo odstraněno).
@@ -173,7 +188,6 @@ description: Use after code changes to review correctness and security. CZ: kont
 tools: [read, grep, glob, git_diff, lsp_diagnostics]
 profile: think          # profil vzorkování/uvažování
 isolation: context      # context | worktree | sandbox
-max_turns: 30
 memory_scope: project   # global | project | agent | none
 ---
 Jsi nezávislý reviewer…
@@ -374,7 +388,7 @@ F2 hotovo ([F2-persony](../eval/reports/F2-persony.md)):
 ## 12. Headless režim a SDK
 
 ```powershell
-golem -p "oprav padající testy v crates/golem-tools" --project . --json --max-turns 40
+golem -p "oprav padající testy v crates/golem-tools" --project . --json
 golem workflow run nightly-learning
 golem eval --suite dev --variant current
 ```
@@ -382,7 +396,7 @@ golem eval --suite dev --variant current
 Stejné API používá RSI a eval harness (agent se testuje přes stejné rozhraní jako uživatel).
 
 **Stav F1 (14. 12. 2026):** funguje `golem -p "úloha" --project <složka> --mode <režim>
---profile <profil> --max-turns N [--thinking] [--json] [--llm-url URL] [--resume <id|last>]`.
+--profile <profil> [--max-turns N] [--thinking] [--json] [--llm-url URL] [--resume <id|last>]`.
 Po každém běhu se relace uloží (SQLite) i s KV slotem; `--resume` naváže bez přepočtu historie.
 TUI (F1): `golem [--project DIR] [--resume <id|last>] [--mode …] [--profile …]` – viz
 [eval/reports/F1-tui.md](../eval/reports/F1-tui.md). Běží přímo nad

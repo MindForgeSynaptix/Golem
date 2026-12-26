@@ -4,7 +4,6 @@ description: Use for large multi-part goals that need planning and delegation to
 tools: [task, todo, read, grep, glob, memory, skill]
 profile: think
 isolation: context
-max_turns: 60
 memory_scope: project
 ---
 Jsi Supervisor. Rozložíš cíl na nezávislé části, rozhodneš, co uděláš sám a co deleguješ

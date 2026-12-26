@@ -43,8 +43,6 @@ pub fn subagent_of(ev: &golem_types::Event) -> Option<&str> {
 
 /// Kolik znaků shrnutí subagenta se vrátí hlavnímu agentovi (~2K tokenů).
 const RESULT_MAX_CHARS: usize = 8_000;
-/// Horní mez tahů subagenta (definice může mít víc; malý lokální model se jinak zacyklí).
-const MAX_TURNS_CAP: u32 = 30;
 /// Kolik znaků diffu worktree subagenta dostane hlavní agent k review.
 const DIFF_MAX_CHARS: usize = 6_000;
 
@@ -69,7 +67,6 @@ pub fn parse_agent(text: &str, path: &Path) -> Result<AgentDefinition, String> {
         tools: vec![],
         profile: "think".into(),
         isolation: Isolation::Context,
-        max_turns: 40,
         memory_scope: None,
         prompt: body.trim().to_string(),
     };
@@ -95,7 +92,6 @@ pub fn parse_agent(text: &str, path: &Path) -> Result<AgentDefinition, String> {
                     other => return Err(format!("{}: neznámá izolace {other:?}", path.display())),
                 }
             }
-            "max_turns" => def.max_turns = value.trim().parse().unwrap_or(def.max_turns),
             "tools" => {
                 def.tools = value
                     .trim()
@@ -550,12 +546,10 @@ pub(crate) async fn run_subagent(
     child_ctx.cwd = ctx.cwd.clone();
     child_ctx.sandboxed = ctx.sandboxed;
     child_ctx.tainted = ctx.tainted;
-    child_ctx.fresh = ctx.fresh;
     let mut session = Session::new(String::new(), child_ctx);
     session.slot = slot.slot;
     // zadání od rodiče s nedůvěryhodným obsahem je samo nedůvěryhodné
     session.tainted = ctx.tainted;
-    session.fresh = ctx.fresh;
     let mut policy = env.policy.clone();
     let mut wt: Option<WorktreeRun> = None;
     let mut isolation_note = String::new();
@@ -628,7 +622,7 @@ pub(crate) async fn run_subagent(
     }
     let cfg = RunConfig {
         mode: ctx.mode,
-        max_turns: def.max_turns.clamp(1, MAX_TURNS_CAP),
+        max_turns: 0,
         profile: def.profile.clone(),
         parallel_readonly_tools: false,
         context: env.limits.clone(),
@@ -732,7 +726,8 @@ impl Tool for SubagentMergeTool {
         let files = worktree::changed_files(&repo, &base, branch)
             .await
             .map_err(ToolError::Failed)?;
-        let tainted = ctx.tainted_for("write", ctx.mode);
+        // v režimu auto se neptá nikdy (runner), tady tedy taky ne
+        let tainted = ctx.tainted && ctx.mode != golem_types::PermissionMode::Auto;
         // nedůvěryhodný kontext: zápisy, které policy zpřísní (tainted-escalation), schválí člověk
         let mut needs_approval: Vec<String> = Vec::new();
         for f in &files {

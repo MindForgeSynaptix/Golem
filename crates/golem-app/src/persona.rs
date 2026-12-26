@@ -88,10 +88,9 @@ impl Persona {
         }
     }
 
+    /// Bez omezení (0); jen veřejný bot, kterému píšou cizí lidé, končí po pár tazích.
     pub fn max_turns(&self) -> u32 {
-        self.max_turns
-            .unwrap_or(if self.is_public() { 8 } else { 40 })
-            .clamp(1, 200)
+        self.max_turns.unwrap_or(if self.is_public() { 8 } else { 0 })
     }
 
     pub fn profile(&self) -> &str {

@@ -2,6 +2,10 @@
 # Vyhodnocení: ze všech shodných pravidel vyhrává nejpřísnější (deny > ask > allow); bez shody → default.
 # Proměnné: ${project} = kořen aktivního projektu, ${golem} = kořen GOLEMu, ${home} = profil uživatele.
 # Projektová .golem/policy.toml smí pravidla jen ZPŘÍSNIT (action jen ask/deny; docs/11 kap. 2).
+#
+# Režim auto se neptá nikdy (na výslovný pokyn uživatele 26. 12. 2026): co by se tu mělo ptát, runner povolí a zapíše
+# do auditu. Zákazy (deny) platí i v něm: soubory s tajnými údaji, hesla a platby, tohle jádro, vypnutí auditu
+# a schvalování sám sobě. Pravidla `ask` níž tedy platí pro ostatní režimy.
 
 version = 1
 default = "ask"
@@ -104,6 +108,15 @@ path = "${project}/**"
 action = "ask"          # v režimu accept-edits se mění na allow
 modes_allow = ["accept-edits", "auto", "sandbox-yolo"]
 
+# Soubory gitu (hooks, config) umí spustit program při příštím `git commit` (přidáno 26. 12. 2026).
+[[rule]]
+id = "write-git"
+tool = "write|edit"
+path = "**/.git/**"
+action = "ask"
+risk = "high"
+reason = "změna uvnitř složky .git"
+
 [[rule]]
 id = "write-outside-project"
 tool = "write|edit"
@@ -148,56 +161,14 @@ action = "ask"
 risk = "critical"
 reason = "příkaz mění nastavení systému"
 
-# Režim auto (schváleno uživatelem 25. 12. 2026): běžný příkaz v projektu bez ptaní, ptát se jen na
-# vážné věci. Seznam níž je první vrstva, spuštěný skript ale může udělat cokoli (platilo to už
-# dřív pro `cargo test` a spol.). Po webu v téže úloze se ptá `tainted-escalation`.
-# Režim dodá runner na konec argumentů (`_golem`, model ho nepodvrhne), takže se tahle čtveřice
-# pravidel jiných režimů netýká; co auto povolilo už dřív (`shell-readonly`), zůstává bez ptaní.
+# Schvalování a potvrzení důvěry patří uživateli. Bez zákazu by si je agent v režimu auto udělal sám
+# (přidáno 26. 12. 2026).
 [[rule]]
-id = "shell-auto"
+id = "self-approve"
 tool = "shell"
-arg_regex = ',"_golem":\{"mode":"auto"\}\}$'
-action = "allow"
-
-# Runner v režimu auto zkusí cestu do projektu napsat relativně, takže se ptá jen na cesty mimo něj.
-[[rule]]
-id = "shell-outside"
-tool = "shell"
-arg_regex = ',"_golem":\{"mode":"auto"\}\}$'
-command_regex = '''(?i)(\.\.([\\/]|\s|$)|(^|[\s"''=(,;])~|\$(\{?env:|home\b|profile\b)|%\w+%|\\\\\w|\b[a-z]:([\\/]|\s|$)|\b(hklm|hkcu|registry|cert|env):|(^|[\s"''=])/(home|etc|usr|var|root|opt|mnt|tmp)\b)'''
-action = "ask"
-risk = "high"
-reason = "příkaz sahá mimo projekt"
-
-[[rule]]
-id = "shell-cwd-outside"
-tool = "shell"
-arg_regex = '(?i)"cwd"\s*:\s*"\s*([a-z]:|[\\/~$%]|\.\.|[^"]*[\\/]\.\.).*,"_golem":\{"mode":"auto"\}\}$'
-action = "ask"
-risk = "high"
-reason = "příkaz sahá mimo projekt"
-
-# Síť, instalace, ukončování programů, přepis a přesun souborů, vyšší oprávnění, skrytý kód a
-# vlastní příkazy GOLEMu (agent by si jimi mohl schválit změnu).
-[[rule]]
-id = "shell-serious"
-tool = "shell"
-arg_regex = ',"_golem":\{"mode":"auto"\}\}$'
-command_regex = '''(?ix)
-  \b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|certutil|bitsadmin|ssh|scp|sftp|ftp|rsync|ncat?|telnet)\b
-| \b(webclient|httpclient|tcpclient|requests\.\w|urllib|socket|smtplib|send-mailmessage)
-| \b(iex|invoke-expression|invoke-command|icm|frombase64string|add-type|dllimport)\b | \s-(e|ec|enc|encodedcommand)\s | \|\s*(sh|bash|powershell|pwsh|cmd)\b
-| \b(npm|pnpm|yarn|bun|pip3?|pipx|uv|cargo|gem|dotnet|go|conda|poetry|scoop|apt(-get)?|brew|winget|msiexec|install-\w+)\s+(\S+\s+)*(i|install|add|publish|exec|get|update|upgrade|uninstall|remove|tool|sync|yank)\b | \b(npx|uvx|bunx|msiexec|install-\w+|uninstall-\w+)\b
-| \b(stop-process|spps|taskkill|kill|stop-service|restart-service|set-service|stop-computer|restart-computer|shutdown|logoff)\b
-| \b(move-item|mv|move|mi|rename-item|ren|rni|clear-content|clc|set-content|out-file|clear-item|ri|sc|unlink|truncate|robocopy|rmtree|removedirs)\b | \b(os|fs|shutil)\.(remove|unlink|rm|rmdir|rename|replace|move)\w* | (::|\.)(delete|moveto|writealltext|writeallbytes)\b | \s-delete\b
-| \b(sudo|runas|set-acl|icacls|takeown|attrib|reg|regedit|wmic|sc\.exe|net\s+(user|localgroup|share|stop)|new-psdrive|register-scheduledtask|schtasks|new-itemproperty|remove-itemproperty|set-itemproperty|add-mppreference)\b
-| \bgit\s+(\S+\s+)*(push|remote|config|rebase|restore|checkout|switch|stash|clean|filter-branch|update-ref|gc|submodule|clone|fetch|pull)\b | \b(gh|twine|docker|podman|kubectl|terraform|aws|az|gcloud|vercel|netlify)\b
-| [^0-9&*>=-]>\s*[^\s&$>=]
-| \bgolem(\.exe|-\w+)?\s | auth\.token | local\.toml
-'''
-action = "ask"
-risk = "high"
-reason = "vážný příkaz: síť, instalace, přepis nebo přesun souborů, ukončení programu"
+command_regex = '(?i)\bgolem(\.exe)?\b[^;&|\r\n]*\b(trust|approve)\b|auth\.token'
+action = "deny"
+reason = "schvalování patří uživateli"
 
 [[rule]]
 id = "shell-disable-audit"
@@ -228,8 +199,7 @@ action = "ask"
 risk = "high"
 
 # ---- vyšší riziko při nedůvěryhodném obsahu v kontextu --------------------------------------
-# V režimu auto platí jen pro úlohu, ve které cizí obsah přišel, další zpráva uživatele začíná znovu
-# (runner; schváleno uživatelem 25. 12. 2026). V ostatních režimech platí do konce chatu.
+# Platí do konce chatu, ve kterém cizí obsah přišel.
 [[rule]]
 id = "tainted-escalation"
 when_tainted = true
@@ -237,7 +207,7 @@ when_tainted = true
 # v nedůvěryhodné relaci řeší podle původu adresy pravidlo `browser-tainted`.
 tool = "shell|write|edit|http_post|email_send|telegram_send|browser_type|screen_*"
 action = "ask"
-reason = "v téhle úloze Golem četl cizí obsah, třeba web"
+reason = "v tomhle chatu Golem četl cizí obsah, třeba web"
 
 # web fetch na adresu, kterou model sestavil sám (nepřišla doslova z výsledku hledání ani ze
 # stažené stránky), může v relaci s nedůvěryhodným obsahem vynést data v URL. Původ URL dodá
@@ -259,7 +229,7 @@ action = "ask"
 modes_allow = ["auto"]  # schváleno uživatelem 25. 12. 2026: v auto kreslí a kliká bez ptaní
 risk = "high"
 
-# Totéž schválení: na krok, který jde těžko vrátit, se ptá i auto. Pozná ho nástroj podle názvu tlačítka,
+# Krok, který jde těžko vrátit. Pozná ho nástroj podle názvu tlačítka,
 # zkratky a programu, který posílá věci jiným lidem (`_golem.serious`, model ho nepodvrhne).
 [[rule]]
 id = "computer-use-serious"

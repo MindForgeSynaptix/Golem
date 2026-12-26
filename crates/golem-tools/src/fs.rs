@@ -78,6 +78,12 @@ fn freshness(ctx: &ToolContext, path: &Path, bytes: &[u8]) -> Freshness {
     }
 }
 
+/// Kolikrát je text v souboru doslova (bez ohledu na konce řádků).
+fn places(bytes: &[u8], text: &str) -> usize {
+    let lf = |s: &str| s.replace("\r\n", "\n");
+    lf(&String::from_utf8_lossy(bytes)).matches(&lf(text)).count()
+}
+
 /// Auto-obnova: vrátí aktuální obsah a zapamatuje si ho jako viděný.
 fn recovery(ctx: &mut ToolContext, path: &Path, bytes: &[u8], why: &str) -> ToolError {
     ctx.seen_file_hashes
@@ -581,8 +587,11 @@ impl Tool for EditTool {
             ));
         }
         let bytes = std::fs::read(&path).map_err(|e| ToolError::Failed(format!("{shown}: {e}")))?;
+        let mut changed = false;
         match freshness(ctx, &path, &bytes) {
             Freshness::Fresh => {}
+            // soubor změnil třeba příkaz v shellu, ale upravované místo je pořád stejné a jediné
+            Freshness::Changed if places(&bytes, &a.old_text) == 1 => changed = true,
             Freshness::NeverRead => {
                 return Err(recovery(
                     ctx,
@@ -689,8 +698,13 @@ impl Tool for EditTool {
         ctx.before_modify(&path)?;
         std::fs::write(&path, updated.as_bytes())
             .map_err(|e| ToolError::Failed(format!("{shown}: {e}")))?;
-        ctx.seen_file_hashes
-            .insert(path.clone(), content_hash(updated.as_bytes()));
+        if changed {
+            // zbytek nové verze agent neviděl, přepsat celý soubor proto dál nesmí
+            notes.push("soubor se od tvého čtení změnil i jinde, upravené místo je ale stejné".into());
+        } else {
+            ctx.seen_file_hashes
+                .insert(path.clone(), content_hash(updated.as_bytes()));
+        }
         let mut text = format!(
             "Upraven {shown} ({} náhrad{}).",
             if a.replace_all { count } else { 1 },
@@ -789,16 +803,19 @@ mod tests {
         assert!(err.contains("nečetl") && err.contains("1\ta"), "{err}");
         // 2. pokus projde
         call(&e, &mut ctx, args).await.unwrap();
-        // někdo soubor změní zvenku → další edit dostane aktuální obsah
+        // někdo soubor změní zvenku: jednoznačné místo jde upravit dál, přepsat celý soubor ne
         std::fs::write(dir.join("b.txt"), "X\nb\n").unwrap();
-        let err = call(
-            &e,
-            &mut ctx,
-            json!({"path": "b.txt", "old_text": "b", "new_text": "c"}),
-        )
-        .await
-        .unwrap_err();
+        let out = call(&e, &mut ctx, json!({"path": "b.txt", "old_text": "b", "new_text": "c\nc"})).await.unwrap();
+        assert!(out.contains("změnil"), "{out}");
+        assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "X\nc\nc\n");
+        // nejednoznačné místo → aktuální obsah
+        let err = call(&e, &mut ctx, json!({"path": "b.txt", "old_text": "c", "new_text": "d"})).await.unwrap_err();
         assert!(err.contains("změnil") && err.contains("1\tX"), "{err}");
+        std::fs::write(dir.join("b.txt"), "Y\nb\n").unwrap();
+        call(&e, &mut ctx, json!({"path": "b.txt", "old_text": "b", "new_text": "c"})).await.unwrap();
+        let w = WriteTool::new();
+        let err = call(&w, &mut ctx, json!({"path": "b.txt", "content": "celé znovu"})).await.unwrap_err();
+        assert!(err.contains("změnil") && err.contains("1\tY"), "{err}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

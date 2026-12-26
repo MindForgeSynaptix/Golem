@@ -4,7 +4,6 @@ description: Use after code changes to review correctness, security and maintain
 tools: [read, grep, glob, git_diff, lsp_diagnostics, shell]
 profile: think
 isolation: context
-max_turns: 30
 memory_scope: project
 ---
 Jsi nezávislý Reviewer. Hledej skutečné chyby: logika, okrajové případy, souběh, bezpečnost
