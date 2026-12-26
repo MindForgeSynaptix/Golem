@@ -16,7 +16,7 @@ pamet: co si má Golem zapamatovat, zapomenout nebo co si pamatuje z dřívějš
 planovani: připomínky a úlohy v daný čas nebo pravidelně"""
 
 [labels]
-povidani = "rozhovor, vysvětlení pojmu, rada, překlad věty, výpočet, krátký text (přání, vtip, e-mail), na které nejsou potřeba soubory ani internet"
+povidani = "běžný rozhovor a pozdrav, názor, vysvětlení pojmu, rada, recept, překlad věty, výpočet, krátký text (přání, vtip, e-mail), na které nejsou potřeba soubory ani internet"
 kod = "práce na programu: nová funkce, oprava chyby, testy, vysvětlení kódu, git, refaktoring, malá webová stránka, SQL"
 soubory = "práce se soubory a dokumenty na disku: najít, přejmenovat, přečíst smlouvu v PDF, sečíst tabulku, převést formát, spojit soubory, zip"
 web = "něco, co se mění a je na internetu: počasí, ceny, zprávy, otevírací doba, jízdní řád, kurz, nová verze programu, přečtení odkazu"
@@ -24,6 +24,90 @@ media = "vytvořit nebo upravit obrázek, fotku, logo, zvuk, hudbu, namluvenou �
 pocitac = "ovládat počítač: otevřít program, kliknout, nastavení Windows, hlasitost, instalace, co běží, teplota, snímek obrazovky, tiskárna"
 pamet = "zapamatovat si údaj nebo přání, zapomenout ho, zeptat se, co Golem ví nebo na čem se dřív domluvili, změnit uloženou informaci"
 planovani = "připomenutí v určitý čas, pravidelná úloha, hlídání, zrušení nebo posunutí naplánované úlohy, seznam rutin"
+
+# Každá sada příkladů dostane jedno téma. Bez nich model u povídání nenapsal ani jeden pozdrav
+# a u webu se pořád ptal na kurz eura.
+[topics]
+povidani = [
+  "pozdrav, jak se daří, poděkování a běžné popovídání",
+  "názor nebo rada, jak se rozhodnout",
+  "vaření, domácnost a zahrada",
+  "vysvětlení pojmu nebo jevu z přírody, vědy a historie",
+  "překlad věty, pravopis a význam slov",
+  "výpočty, procenta a převody jednotek",
+  "přání, vtip, básnička nebo krátký e-mail",
+  "zdraví, sport, vztahy a volný čas",
+]
+kod = [
+  "oprava chyby nebo pádu programu",
+  "nová funkce v existujícím programu",
+  "testy",
+  "vysvětlení cizího kódu",
+  "git a příprava změn",
+  "zjednodušení a přepsání kódu",
+  "webová stránka nebo malá hra",
+  "databáze a SQL",
+]
+soubory = [
+  "hledání souborů na disku",
+  "přejmenování, přesouvání a třídění",
+  "čtení smlouvy, faktury nebo jiného PDF",
+  "tabulky a CSV: součty, spojení, filtrování",
+  "převod formátu",
+  "archivy a zip",
+  "shrnutí nebo porovnání dokumentů",
+  "úklid disku a kopie souborů",
+]
+web = [
+  "počasí a výstrahy",
+  "ceny zboží a jestli je skladem",
+  "otevírací doba, akce a vstupenky",
+  "vlaky, autobusy a letenky",
+  "zprávy, sport a výsledky",
+  "nová verze programu nebo přístroje",
+  "přečtení odkazu nebo článku",
+  "úřady, zákony, kurzy a sazby",
+]
+media = [
+  "nový obrázek nebo ilustrace",
+  "úprava fotky",
+  "logo, plakát a ikony",
+  "hudba",
+  "zvukové efekty",
+  "namluvení textu",
+  "video a titulky",
+  "3D model",
+]
+pocitac = [
+  "otevření a zavření programu nebo okna",
+  "klikání a vyplňování v otevřené aplikaci",
+  "zvuk, obrazovka a vzhled Windows",
+  "co běží a co počítač zpomaluje",
+  "teplota, paměť a stav zařízení",
+  "instalace a odinstalování programu",
+  "tiskárna, Wi-Fi, Bluetooth a příslušenství",
+  "snímek obrazovky a co je na něm vidět",
+]
+pamet = [
+  "zapamatování údaje o uživateli nebo rodině",
+  "přání, jak má Golem odpovídat a pracovat",
+  "zapamatování údaje z práce nebo projektu",
+  "otázka, co Golem o uživateli ví",
+  "otázka, na čem se dřív domluvili nebo kde skončili",
+  "zapomenutí údaje",
+  "změna uložené informace",
+  "kde co leží, kontakty a adresy k zapamatování",
+]
+planovani = [
+  "jednorázové připomenutí v daný čas",
+  "připomenutí za chvíli nebo zítra",
+  "pravidelné připomínání",
+  "pravidelná práce, kterou udělá Golem sám",
+  "hlídání, jestli se něco změnilo",
+  "zrušení naplánované úlohy",
+  "posunutí nebo změna času úlohy",
+  "přehled naplánovaných úloh",
+]
 
 [hyper]
 epochs = 4

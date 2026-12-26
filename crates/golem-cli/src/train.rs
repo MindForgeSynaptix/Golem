@@ -119,8 +119,8 @@ pub async fn cmd(action: Option<&TrainAction>) -> anyhow::Result<()> {
                 d.id, d.train, d.val
             );
             println!(
-                "vyrobeno {}, vyřazeno: {} kopií, {} podobných testovací sadě, {} sporných",
-                d.generated, d.duplicates, d.leaked, d.disputed
+                "vyrobeno {}, vyřazeno: {} útržků, {} kopií, {} podobných testovací sadě, {} sporných nebo vadných",
+                d.generated, d.broken, d.duplicates, d.leaked, d.disputed
             );
             println!(
                 "{}",

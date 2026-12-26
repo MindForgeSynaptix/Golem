@@ -35,6 +35,23 @@ VRAM: odhad 4 215 MiB, skutečnost 4 048 MiB. Hlavní model se po dobu tréninku
 - Transformers si při načtení modelu stahoval z Hugging Face cizí spustitelný kód (hub kernels). Je to vypnuté.
 - Základní model se stahuje před půjčením grafiky, ne až po něm. Poprvé kvůli tomu hlavní model čekal 9 minut.
 
+## Kvalita vět (26. 12. 2026)
+
+Sada, kterou si uživatel nechal vyrobit s modelem ISTA, měla při ručním čtení 290 vadných vět z 880: útržky,
+useknuté věty, cizí a vymyšlená slova. V povídání nebyl jediný pozdrav.
+
+| Příčina | Oprava |
+|---|---|
+| rovná uvozovka v textu ukončila řetězec v JSON a z jedné zprávy byly dvě | zprávy se píšou po řádcích |
+| profil `fast` má pokutu za opakování 1,5, ta vytlačuje česká slova | profil `write` bez pokuty |
+| jen styly, žádná témata | osm témat na kategorii (`[topics]`) |
+| nikdo nekontroloval pravopis a smysl | model po sobě opravuje, útržky vyřazuje program, nesmysly slepá kontrola |
+
+Nová sada `router-21434401` vznikla za 30 minut: 1 276 příkladů, vyřazeno 3 útržky, 3 podobné měřicí sadě
+a 43 sporných nebo vadných. Rozseknuté věty zmizely, **čeština modelu ale čistá není**: při čtení jsem přepsal
+312 z 880 vět (překlepy, tvary slov, nesmysly, ale i jen kostrbaté věty). Model vlastní chyby spolehlivě nepozná.
+Sadu z tlačítka je proto dobré před tréninkem přečíst. Na opravené sadě se zatím netrénovalo.
+
 ## Omezení
 
 - **Třídič nic neřídí a do agenta se nezapojí.** Hlavní model je přesnější a úspora by byla malá

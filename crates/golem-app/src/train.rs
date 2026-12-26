@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use golem_gpu::LeaseKind;
-use golem_skills::learn::{Caller, foreign};
+use golem_skills::learn::Caller;
 use golem_skills::stats::paired_ci;
 use golem_trainer::ModelInfo;
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,9 @@ pub struct Specialist {
     pub instruction: String,
     /// Kategorie a její popis pro výrobu dat.
     pub labels: BTreeMap<String, String>,
+    /// Témata, která se při výrobě dat u kategorie střídají, ať žádné nepřevládne ani nechybí.
+    #[serde(default)]
+    pub topics: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub hyper: Hyper,
 }
@@ -80,6 +83,9 @@ pub struct Row {
     pub label: String,
 }
 
+/// Odpověď kontroly u příkladu, který se do dat nehodí. Specialista takovou kategorii mít nemůže.
+const FAULTY: &str = "vadna";
+
 /// Popis datasetu (`datasheet.json`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Datasheet {
@@ -89,6 +95,9 @@ pub struct Datasheet {
     pub train: usize,
     pub val: usize,
     pub generated: usize,
+    /// Útržky, neuzavřené uvozovky a slova v cizím písmu.
+    #[serde(default)]
+    pub broken: usize,
     pub duplicates: usize,
     /// Příklady podobné testovací sadě.
     pub leaked: usize,
@@ -183,8 +192,11 @@ pub fn specialist(env: &GolemEnv, name: &str) -> anyhow::Result<Specialist> {
     })?;
     let s: Specialist =
         toml::from_str(&text).with_context(|| format!("config/trainer/{name}.toml"))?;
-    if s.labels.len() < 2 {
-        bail!("specialista potřebuje aspoň dvě kategorie");
+    if s.labels.len() < 2 || s.labels.contains_key(FAULTY) {
+        bail!("specialista potřebuje aspoň dvě kategorie a žádná se nesmí jmenovat {FAULTY}");
+    }
+    if let Some(l) = s.topics.keys().find(|l| !s.labels.contains_key(*l)) {
+        bail!("témata má neznámá kategorie {l}");
     }
     if s.test.contains("eval/holdout") {
         bail!("skrytá sada se k měření specialistů nepoužívá");
@@ -249,13 +261,67 @@ pub fn clean(rows: Vec<Row>, test: &[Row]) -> (Vec<Row>, usize, usize) {
     (kept, duplicates, leaked)
 }
 
+/// Řádky odpovědi bez číslování a odrážek. Zprávy se nepíšou do JSON: rovnou uvozovkou v textu
+/// v něm model ukončil řetězec a z jedné zprávy byly dva útržky.
+fn lines(answer: &str) -> Vec<String> {
+    answer
+        .lines()
+        .map(|l| {
+            let l = l.trim();
+            let rest = l.trim_start_matches(|c: char| c.is_ascii_digit());
+            let l = match rest.strip_prefix(['.', ')']) {
+                Some(r) if rest.len() < l.len() && r.starts_with(' ') => r,
+                _ => l
+                    .strip_prefix(['-', '*', '•'])
+                    .filter(|r| r.starts_with(' '))
+                    .unwrap_or(l),
+            };
+            close_quotes(l.trim())
+        })
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// „slovo" → „slovo“
+fn close_quotes(s: &str) -> String {
+    let mut open = false;
+    s.chars()
+        .map(|c| match c {
+            '„' => {
+                open = true;
+                c
+            }
+            '"' | '”' | '“' if open => {
+                open = false;
+                '“'
+            }
+            _ => c,
+        })
+        .collect()
+}
+
+/// Útržek, useknutá věta nebo slovo v jiném než latinském písmu.
+fn broken(s: &str) -> bool {
+    let count = |set: &[char]| s.chars().filter(|c| set.contains(c)).count();
+    let latin = |c: char| !c.is_alphabetic() || c < '\u{250}';
+    !s.starts_with(|c: char| c.is_alphanumeric() || "„\"'`".contains(c))
+        || s.ends_with([':', ','])
+        || s.split_whitespace().count() < 2
+        || count(&['„']) != count(&['“', '”'])
+        || !count(&['"']).is_multiple_of(2)
+        || !s.chars().all(latin)
+}
+
+/// Styl, ve kterém jsou překlepy schválně, a proto se neopravuje.
+const TYPOS: &str = "hovorově a s překlepem nebo bez diakritiky";
+
 /// Pohledy, ze kterých se píšou příklady, ať nejsou všechny stejné.
 const ANGLES: &[&str] = &[
     "stručné, tři až šest slov, jako rychlý příkaz",
     "běžná věta s konkrétním názvem, číslem nebo jménem",
     "delší zadání se dvěma větami a s důvodem",
     "otázka",
-    "hovorově a s překlepem nebo bez diakritiky",
+    TYPOS,
     "od někoho, kdo počítačům moc nerozumí",
     "od zkušeného odborníka, s odborným slovem",
     "z práce v malé firmě",
@@ -272,7 +338,7 @@ pub async fn build_dataset(
     log: Log<'_>,
 ) -> anyhow::Result<Datasheet> {
     let test = test_rows(env, s)?;
-    let llm = env.llm(&env.llm_url(None), &["precise", "fast"]).await?;
+    let llm = env.llm(&env.llm_url(None), &["precise", "write"]).await?;
     let slots = llm.slot_info().await.unwrap_or((None, None)).1.unwrap_or(1);
     let cache = dir(env).join("datasets/.runs").join(&s.name);
     std::fs::create_dir_all(&cache)?;
@@ -297,39 +363,49 @@ pub async fn build_dataset(
             .join("\n");
         for i in 0..rounds {
             let angle = ANGLES[i % ANGLES.len()];
+            let topic = s
+                .topics
+                .get(label)
+                .filter(|t| !t.is_empty())
+                .map_or(String::new(), |t| {
+                    format!(" Téma téhle sady: {}.", t[i % t.len()])
+                });
+            let spelling = if angle == TYPOS {
+                "Překlepy a chybějící háčky jsou v pořádku, slova ale musí být česká a zpráva srozumitelná."
+            } else {
+                "Piš přirozenou a pravopisně správnou češtinou. Cizí slovo použij jen tam, kde ho lidé opravdu říkají."
+            };
             let ask = format!(
                 "Napiš {BATCH} různých zpráv, které uživatel česky pošle svému počítačovému asistentovi. Všechny patří do kategorie „{label}“: {about}.\n\n\
-                 Styl: {angle}. Každá zpráva je o něčem jiném než ostatní, používej různá témata, slovesa a začátky. Název kategorie do zprávy nepiš. \
-                 Sada číslo {}, vyhni se nejobvyklejším příkladům.\n\nDo těchto kategorií zprávy patřit nesmí:\n{others}",
+                 Styl: {angle}. Každá zpráva je o něčem jiném než ostatní, používej různá témata, slovesa a začátky. Název kategorie do zprávy nepiš.{topic} \
+                 Sada číslo {}, vyhni se nejobvyklejším příkladům.\n\nDo těchto kategorií zprávy patřit nesmí:\n{others}\n\n\
+                 {spelling} Každou zprávu napiš na samostatný řádek, bez číslování a bez dalšího textu.",
                 i + 1
             );
-            jobs.push((label.clone(), ask, format!("{label}{i}")));
+            jobs.push((label.clone(), ask, format!("{label}{i}"), angle != TYPOS));
         }
     }
     log(format!("píšu příklady: {} dávek po {BATCH}", jobs.len()));
-    let schema = json!({"type": "object", "properties": {"zpravy": {"type": "array", "items": {"type": "string", "maxLength": 400}, "minItems": BATCH, "maxItems": BATCH}}, "required": ["zpravy"], "additionalProperties": false});
     let done = std::sync::atomic::AtomicUsize::new(0);
-    let (total, caller, schema, done) = (jobs.len(), &caller, &schema, &done);
+    let (total, caller, done) = (jobs.len(), &caller, &done);
     let written = caller
         .all(
             jobs.iter()
-                .map(|(label, ask, salt)| async move {
-                    let text = caller
-                        .ask(None, ask, "fast", Some(schema.clone()), salt)
-                        .await?;
+                .map(|(label, ask, salt, proofread)| async move {
+                    let text = caller.ask(None, ask, "write", None, salt).await?;
+                    let mut texts = lines(&text);
+                    if *proofread {
+                        texts = correct(caller, texts, salt).await?;
+                    }
                     let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                     if n.is_multiple_of(10) {
                         log(format!("  {n} z {total}"));
                     }
-                    let v: Value = serde_json::from_str(text.trim()).unwrap_or_default();
                     Ok::<_, String>(
-                        v["zpravy"]
-                            .as_array()
+                        texts
                             .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(|t| Row {
-                                text: t.trim().to_string(),
+                            .map(|text| Row {
+                                text,
                                 label: label.clone(),
                             })
                             .collect::<Vec<_>>(),
@@ -348,15 +424,16 @@ pub async fn build_dataset(
         .flatten()
         .flatten()
         .filter(|r| {
-            r.text.chars().count() >= 6
-                && !foreign(&r.text)
+            (6..=400).contains(&r.text.chars().count())
                 && golem_types::redact::redact(&r.text) == r.text
         })
         .collect();
     let generated = rows.len();
+    let rows: Vec<Row> = rows.into_iter().filter(|r| !broken(&r.text)).collect();
+    let broken = generated - rows.len();
     let (rows, duplicates, leaked) = clean(rows, &test);
     log(format!(
-        "{generated} příkladů, z toho {duplicates} kopií a {leaked} podobných testovací sadě"
+        "{generated} příkladů, z toho {broken} útržků, {duplicates} kopií a {leaked} podobných testovací sadě"
     ));
 
     log("kontroluju zařazení".into());
@@ -387,13 +464,13 @@ pub async fn build_dataset(
     train.sort_by_key(order);
     val.sort_by_key(order);
 
-    let lines = |rows: &[Row]| {
+    let jsonl = |rows: &[Row]| {
         rows.iter()
             .filter_map(|r| serde_json::to_string(r).ok())
             .map(|l| l + "\n")
             .collect::<String>()
     };
-    let (t, v) = (lines(&train), lines(&val));
+    let (t, v) = (jsonl(&train), jsonl(&val));
     let id = format!(
         "{}-{}",
         s.name,
@@ -410,6 +487,7 @@ pub async fn build_dataset(
         train: train.len(),
         val: val.len(),
         generated,
+        broken,
         duplicates,
         leaked,
         disputed,
@@ -422,12 +500,45 @@ pub async fn build_dataset(
     Ok(sheet)
 }
 
+/// Model po sobě opraví pravopis a slova, která do češtiny omylem přimíchal. Když vrátí jiný počet
+/// zpráv, zůstanou původní; nesmysly vyřadí až `verify`.
+async fn correct(caller: &Caller, texts: Vec<String>, salt: &str) -> Result<Vec<String>, String> {
+    if texts.is_empty() {
+        return Ok(texts);
+    }
+    let list = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("{}. {t}", i + 1))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let ask = format!(
+        "Jsi český korektor. Oprav zprávy, které lidé píší počítačovému asistentovi.\n\n\
+         U každé zprávy oprav pravopis, tvary slov, slepená slova a slova, která v češtině neexistují nebo jsou omylem v jiném jazyce \
+         (například „during“ na „během“). Zavedená cizí slova, názvy programů, příkazy, kód a text k překladu nech. \
+         Smysl, délku a tón neměň a na zprávu neodpovídej. Když je zpráva v pořádku, opiš ji beze změny.\n\nZprávy:\n{list}\n\n\
+         Vrať stejný počet řádků ve stejném pořadí a se stejnými čísly, nic dalšího."
+    );
+    let fixed = lines(&caller.ask(None, &ask, "precise", None, salt).await?);
+    Ok(if fixed.len() == texts.len() {
+        fixed
+    } else {
+        texts
+    })
+}
+
 /// Model zařadí příklady bez znalosti zadání; nechají se jen ty, kde vyjde stejná kategorie.
+/// Nesmysl nebo větu s vymyšleným slovem označí za vadnou, a ta vypadne taky.
 async fn verify(caller: &Caller, s: &Specialist, rows: &[Row]) -> anyhow::Result<Vec<Row>> {
     // zamíchat, ať v dávce není jedna kategorie
     let mut mixed: Vec<&Row> = rows.iter().collect();
     mixed.sort_by_key(|r| blake3::hash(r.text.as_bytes()).to_hex().to_string());
-    let names: Vec<&str> = s.labels.keys().map(String::as_str).collect();
+    let names: Vec<&str> = s
+        .labels
+        .keys()
+        .map(String::as_str)
+        .chain([FAULTY])
+        .collect();
     let about = s
         .labels
         .iter()
@@ -438,7 +549,7 @@ async fn verify(caller: &Caller, s: &Specialist, rows: &[Row]) -> anyhow::Result
     let results = caller
         .all(batches.iter().map(|b| {
             let list = b.iter().enumerate().map(|(i, r)| format!("{}. {}", i + 1, r.text.replace('\n', " "))).collect::<Vec<_>>().join("\n");
-            let ask = format!("Zařaď každou zprávu pro počítačového asistenta do jedné kategorie.\n\n{about}\n\nZprávy:\n{list}\n\nVrať kategorie ve stejném pořadí.");
+            let ask = format!("Zařaď každou zprávu pro počítačového asistenta do jedné kategorie.\n\n{about}\n{FAULTY}: zpráva nedává smysl, je useknutá, nebo je v ní vymyšlené slovo či slovo omylem v jiném jazyce; překlepy, hovorová čeština a chybějící háčky nevadí\n\nZprávy:\n{list}\n\nVrať kategorie ve stejném pořadí.");
             let schema = json!({"type": "object", "properties": {"kategorie": {"type": "array", "items": {"enum": names}, "minItems": b.len(), "maxItems": b.len()}}, "required": ["kategorie"], "additionalProperties": false});
             async move { caller.json(&ask, schema, "verify").await }
         }).collect())
@@ -928,9 +1039,16 @@ pub(crate) struct Small {
 }
 
 /// Na procesoru: měření nepotřebuje GPU a specialista má běžet vedle hlavního modelu.
-const ON_CPU: &[&str] = &["-ngl", "0", "--device", "none", "-c", "2048", "-np", "1", "-t", "6", "--jinja"];
+const ON_CPU: &[&str] = &[
+    "-ngl", "0", "--device", "none", "-c", "2048", "-np", "1", "-t", "6", "--jinja",
+];
 
-pub(crate) async fn serve(env: &GolemEnv, model: &Path, args: &[&str], log_file: &Path) -> anyhow::Result<Small> {
+pub(crate) async fn serve(
+    env: &GolemEnv,
+    model: &Path,
+    args: &[&str],
+    log_file: &Path,
+) -> anyhow::Result<Small> {
     let port = std::net::TcpListener::bind("127.0.0.1:0")?
         .local_addr()?
         .port();
@@ -939,7 +1057,13 @@ pub(crate) async fn serve(env: &GolemEnv, model: &Path, args: &[&str], log_file:
     let mut cmd = tokio::process::Command::new(bin.join("llama-server.exe"));
     cmd.arg("--model")
         .arg(model)
-        .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--no-webui"])
+        .args([
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+            "--no-webui",
+        ])
         .args(args)
         .current_dir(&bin)
         .stdin(Stdio::null())
@@ -1156,6 +1280,48 @@ mod tests {
             &test,
         );
         assert_eq!((kept.len(), dup, leak), (2, 1, 1), "{kept:?}");
+    }
+
+    #[test]
+    fn quotes_do_not_split_a_message() {
+        let got = lines(
+            "1. Přelož „Dobrý den\" do angličtiny.\n- Kolik je 5 % z 200?\n\n  3) Ahoj, co děláš?\n3.5 mm jack nehraje\n",
+        );
+        assert_eq!(
+            got,
+            [
+                "Přelož „Dobrý den“ do angličtiny.",
+                "Kolik je 5 % z 200?",
+                "Ahoj, co děláš?",
+                "3.5 mm jack nehraje"
+            ]
+        );
+        assert!(got.iter().all(|l| !broken(l)));
+    }
+
+    #[test]
+    fn fragments_are_broken() {
+        for t in [
+            "přeložené do latiny? „",
+            ", na PDF,",
+            "kategorie:",
+            "povidani",
+            "#0059a8, moderní bezpatkové písmo.",
+            "Vysvětli mi, co znamená termín „amortizace",
+            "Nová verze Pyth\u{43e}nu",
+            "Zkontroluj na 微博, jestli něco vysílají",
+            "co jsme o tom Một hovořili",
+        ] {
+            assert!(broken(t), "{t}");
+        }
+        for t in [
+            "udelej mi snimek obrazovky",
+            "'break the ice' přelož do češtiny",
+            "Přejmenuj \"stará.docx\" na nová.docx",
+            "Kolik stojí letenka do Málagy?",
+        ] {
+            assert!(!broken(t), "{t}");
+        }
     }
 
     #[test]

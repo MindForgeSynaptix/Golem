@@ -126,7 +126,7 @@ pub(crate) fn check(meter: &Option<Arc<dyn Meter>>, model: &CloudModel) -> Resul
 /// Jak důkladně přemýšlet: profily bez přemýšlení (shrnutí, paměť, strojové výstupy) stačí nízko.
 pub(crate) fn effort<'a>(profile: &str, configured: &'a str) -> &'a str {
     match profile {
-        "fast" | "precise" | "summary" | "voice" => "low",
+        "fast" | "precise" | "write" | "summary" | "voice" => "low",
         _ => configured,
     }
 }

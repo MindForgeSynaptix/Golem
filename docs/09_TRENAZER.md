@@ -154,8 +154,10 @@ golem train approve | archive | resume | stop
 V aplikaci je to obrazovka **Trénink**. Kód: `golem-app/src/train.rs` (joby, registr, měření),
 `golem-trainer` (odhad VRAM a plán), `python/trainer` (trénink a převod), `golem-server/src/train.rs`.
 
-- **Data:** každá dávka má jiný styl a téma. Vyřadí se kopie, příklady podobné měřicí sadě a ty,
-  u kterých se model při slepé kontrole neshodl s vlastním zadáním. Texty s hesly nebo klíči neprojdou.
+- **Data:** každá dávka má jiný styl a téma (`[topics]`). Zprávy se píšou po řádcích, ne do JSON, a model po
+  sobě opraví pravopis; v jednom stylu jsou překlepy schválně, ten se neopravuje. Vyřadí se útržky, kopie,
+  příklady podobné měřicí sadě a ty, které model při slepé kontrole zařadil jinam nebo označil za vadné.
+  Texty s hesly nebo klíči neprojdou.
 - **Měření:** původní i dotrénovaný model dostanou stejné zadání, kvantizaci a gramatiku, která
   dovolí jen názvy kategorií. Rozdíl má párový 95% interval; bez dolní meze nad nulou chce schválení
   potvrdit podruhé.
