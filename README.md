@@ -35,7 +35,7 @@ Qwen4-35B-A3B. Rozhraní je česky nebo anglicky, podle volby v nastavení. Na a
 | **Rozhraní** | Desktopová aplikace, aplikace pro Android, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
 | **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
 | **Telefon** | Aplikace pro Android: na dálku vidíš, co Golem dělá a píše, píšeš mu, schvaluješ kroky a dostáváš oznámení. Spojení je šifrované, jen přes domácí síť nebo vlastní VPN. [Stáhnout a návod](https://github.com/MindForgeSynaptix/Golem-Android) |
-| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí. |
+| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí a uloží i celý seznam videí (playlist) do zvolené složky. |
 | **Připojené nástroje** | Vlastní servery MCP včetně obrázků, které vracejí. |
 | **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
 | **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |

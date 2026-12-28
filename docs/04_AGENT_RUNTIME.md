@@ -121,7 +121,7 @@ jinak se mu napíše, že je nevidí a nemá hádat. Do kontextu jde nejvýš
 záznamem bez programování. Instalace stáhne soubory s pevným otiskem do `data/modules`, spustí kroky přípravy (Python a
 knihovny přes přibalené `uv`), zkusmo spustí server a zapíše ho do `data/modules/mcp.json`, který se čte jako další
 soubor se servery; dovednosti modulu se přidají ke zdrojům dovedností. První je
-[Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí. Kdo si ji zapojil sám
+[Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí i celé seznamy videí do složky. Kdo si ji zapojil sám
 (`config/mcp.local.json` a `[skills] external_dirs`), tomu platí dál jeho zapojení a obchod ji ukáže jako připojenou.
 
 Nástroj `web` (F2): `search` přes vyhledávač z `[web]` (DuckDuckGo bez klíče, vlastní SearXNG
