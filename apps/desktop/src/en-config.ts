@@ -91,6 +91,7 @@ export const enConfig: Record<string, string> = {
   "web.brave_api_key_env": "the Brave Search API key comes from this environment variable, never put it here",
   "web.max_chars": "characters per fetch (continue with an offset)",
   "web.allow_private": "fetching localhost and the local network; off as protection against SSRF",
+  "spelling.words": "your own words that aren't mistakes (character names, brands, technical terms)",
   "browser.enabled": "without Chrome or Edge installed the tools aren't offered",
   "browser.executable": "empty = found automatically (Chrome, Edge, Chromium)",
   "browser.headless": "false = the browser window is always visible, otherwise only on request (“open … for me”)",

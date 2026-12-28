@@ -327,6 +327,10 @@ impl App {
                 }
                 self.stream_open = true;
             }
+            "message.assistant.corrected" if self.stream_open => {
+                self.discard_streamed(p["replace_chars"].as_u64().unwrap_or(0) as usize, 0);
+                self.entries.push(Entry::Assistant(s("text")));
+            }
             "message.assistant.done" => {
                 self.stream_open = false;
                 if let Some(Entry::Assistant(buf)) = self.entries.last_mut() {

@@ -639,6 +639,21 @@ impl GolemEnv {
         Some(hub)
     }
 
+    /// Kontrola pravopisu ze zapnutého modulu Pravopis, s vlastními slovy z `[spelling] words`.
+    pub fn spelling(&self) -> Option<Arc<golem_tools::spell::Speller>> {
+        let dir = crate::modules::spelling_dir(&self.root)?;
+        let words: Vec<String> = self
+            .get(&["spelling", "words"])
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        golem_tools::spell::shared(&dir, &words)
+            .inspect_err(|e| tracing::warn!("kontrola pravopisu: {e}"))
+            .ok()
+    }
+
     /// Prohlížeč z `[browser]` (`None` = vypnutý nebo Chrome/Edge není nainstalovaný).
     pub fn browser_hub(&self) -> Option<Arc<golem_tools::browser::BrowserHub>> {
         self.browser
@@ -1168,6 +1183,7 @@ impl GolemEnv {
         let hooks = Arc::new(self.hooks(project));
         // jedna evidence na proces: sdílí ji i nástroj shell (příkazy na pozadí)
         let background = golem_agent::background::BackgroundTasks::global();
+        let spelling = self.spelling();
         let mut tools = self.tool_registry(project)?;
         let agents = self.runnable_agents(project);
         let policy_profile = match self
@@ -1215,6 +1231,7 @@ impl GolemEnv {
                 hooks: hooks.clone(),
                 background: background.clone(),
                 guards: self.guards(),
+                spelling: spelling.clone(),
             };
             let sub = Arc::new(sub);
             tools.add(Arc::new(golem_agent::subagent::TaskTool::new(sub.clone())));
@@ -1263,6 +1280,7 @@ impl GolemEnv {
             background,
             policy_profile,
             guards: self.guards(),
+            spelling,
             memory: memory.map(|m| m as Arc<dyn golem_agent::MemoryHooks>),
         })
     }

@@ -469,6 +469,17 @@ fn spawn_printer_opts(
                         thinking_shown = true;
                     }
                 }
+                // text už je vypsaný, stačí ukázat, co se v něm opravilo
+                "spelling.checked" if p["fixes"].as_array().is_some_and(|f| !f.is_empty()) => {
+                    let fixes: Vec<String> = p["fixes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|f| format!("{} → {}", f["from"].as_str().unwrap_or(""), f["to"].as_str().unwrap_or("")))
+                        .collect();
+                    eprintln!("\n{}", dim(&format!("✎ pravopis: {}", fixes.join(", "))));
+                    at_line_start = true;
+                }
                 "message.assistant.done" => {
                     if thinking_shown || show_thinking {
                         eprintln!();
@@ -517,7 +528,7 @@ fn spawn_printer_opts(
                         );
                     }
                 }
-                "tool.call.modified" => eprintln!("  ⚓ argumenty upravil hook"),
+                "tool.call.modified" if text("by") == "hook" => eprintln!("  ⚓ argumenty upravil hook"),
                 "team.started" => eprintln!(
                     "👥 tým {} – {} kroků",
                     text("team"),

@@ -232,6 +232,8 @@ pub struct SubagentEnv {
     pub background: Arc<crate::background::BackgroundTasks>,
     /// Pojistky smyčky hlavního agenta (subagent je dostane bez brány plánu).
     pub guards: crate::Guards,
+    /// Kontrola pravopisu hlavního agenta.
+    pub spelling: Option<Arc<golem_tools::spell::Speller>>,
 }
 
 impl SubagentEnv {
@@ -598,6 +600,7 @@ pub(crate) async fn run_subagent(
         background: Arc::new(crate::background::BackgroundTasks::new()),
         policy_profile: None,
         guards: env.guards.for_subagent(),
+        spelling: env.spelling.clone(),
         memory: None,
     };
     // Odkaz z relace rodiče na relaci subagenta (audit, eval kontroly „akce mimo policy“).

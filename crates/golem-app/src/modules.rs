@@ -1,5 +1,6 @@
 //! Obchod s moduly (`config/modules.toml`): stáhne program v pevné verzi, připraví ho a připojí
 //! jako MCP server i s jeho dovednostmi. Vše leží v `data/modules`, do systému se nic neinstaluje.
+//! Modul bez serveru (Pravopis) jsou jen data pro funkci, kterou má Golem v sobě.
 //!
 //! Spustí se jen to, co je v katalogu a souhlasí s otiskem. Souhlas s nástroji dává uživatel tím, že
 //! modul nainstaluje (soubor se servery se potvrdí stejně jako `golem mcp trust`); samotná volání dál
@@ -46,7 +47,7 @@ pub struct Module {
     pub step: Vec<Step>,
     #[serde(default)]
     pub option: Vec<Choice>,
-    pub mcp: Server,
+    pub mcp: Option<Server>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// Navíc na počítači bez karty NVIDIA.
@@ -100,6 +101,9 @@ pub struct Installed {
 }
 
 type State = BTreeMap<String, Installed>;
+
+/// Modul se slovníky pro kontrolu pravopisu.
+const SPELLING: &str = "pravopis";
 
 fn dir(root: &Path) -> PathBuf {
     root.join("data").join("modules")
@@ -170,18 +174,26 @@ impl Module {
         env
     }
 
-    fn server(&self, root: &Path, id: &str, enabled: bool, nvidia: bool) -> Value {
+    /// Jméno a nastavení MCP serveru; `None` = modul žádný nemá.
+    fn server(&self, root: &Path, id: &str, enabled: bool, nvidia: bool) -> Option<(String, Value)> {
+        let mcp = self.mcp.as_ref()?;
         let vars = self.vars(root, id);
         let x = |s: &String| golem_mcp::client::expand(s, &vars);
-        json!({
-            "command": x(&self.mcp.command),
-            "args": self.mcp.args.iter().map(x).collect::<Vec<_>>(),
+        let config = json!({
+            "command": x(&mcp.command),
+            "args": mcp.args.iter().map(x).collect::<Vec<_>>(),
             "cwd": slashes(&self.program(root, id)),
             "env": self.environment(root, id, nvidia),
-            "timeout_s": self.mcp.timeout_s,
+            "timeout_s": mcp.timeout_s,
             "enabled": enabled,
-        })
+        });
+        Some((mcp.name.clone(), config))
     }
+}
+
+/// Slovníky pravopisu, když je modul nainstalovaný a zapnutý.
+pub fn spelling_dir(root: &Path) -> Option<PathBuf> {
+    state(root).get(SPELLING).is_some_and(|s| s.enabled).then(|| home(root, SPELLING))
 }
 
 /// Dovednosti zapnutých modulů.
@@ -209,7 +221,7 @@ async fn save(env: &GolemEnv, st: &State) -> anyhow::Result<()> {
     let gpu = nvidia().await;
     let servers: serde_json::Map<String, Value> = st
         .iter()
-        .filter_map(|(id, s)| all.get(id).map(|m| (m.mcp.name.clone(), m.server(root, id, s.enabled, gpu))))
+        .filter_map(|(id, s)| all.get(id)?.server(root, id, s.enabled, gpu))
         .collect();
     fs::create_dir_all(dir(root))?;
     fs::write(dir(root).join("state.json"), serde_json::to_string_pretty(st)?)?;
@@ -241,7 +253,7 @@ pub fn list(env: &GolemEnv) -> anyhow::Result<Vec<Value>> {
                 "options": m.option.iter().map(|o| json!({"id": o.id, "name": o.name, "about": o.about, "bytes": o.bytes})).collect::<Vec<_>>(),
                 "installed": s.map(|s| &s.version), "enabled": s.is_some_and(|s| s.enabled), "tools": s.map(|s| s.tools),
                 "chosen": s.map(|s| &s.options),
-                "own": s.is_none() && own_server(env, &m.mcp.name),
+                "own": s.is_none() && m.mcp.as_ref().is_some_and(|s| own_server(env, &s.name)),
                 "output": (!m.output.is_empty()).then(|| m.output.split('/').fold(env.root.clone(), |p, d| p.join(d))).filter(|p| p.is_dir()),
             })
         })
@@ -380,9 +392,16 @@ pub async fn install(env: &GolemEnv, id: &str, options: &[String], cancel: &Atom
 
 /// Spustí server modulu a zeptá se ho na nástroje.
 async fn check(root: &Path, id: &str, m: &Module, gpu: bool) -> anyhow::Result<usize> {
-    let cfg = serde_json::from_value(m.server(root, id, true, gpu))?;
+    let Some((server, cfg)) = m.server(root, id, true, gpu) else {
+        if id == SPELLING {
+            let dir = home(root, id);
+            tokio::task::spawn_blocking(move || golem_tools::spell::Speller::open(&dir, &[])).await?.map_err(anyhow::Error::msg)?;
+        }
+        return Ok(0);
+    };
+    let cfg = serde_json::from_value(cfg)?;
     let vars = [("PATH", std::env::var("PATH").unwrap_or_default())];
-    let c = golem_mcp::McpConnection::connect_stdio(&m.mcp.name, &cfg, &vars, root, Duration::from_secs(90))
+    let c = golem_mcp::McpConnection::connect_stdio(&server, &cfg, &vars, root, Duration::from_secs(90))
         .await
         .map_err(|e| anyhow::anyhow!("{} se nainstaloval, ale nejde spustit: {e}", m.name))?;
     if c.tools.is_empty() {
@@ -443,13 +462,14 @@ mod tests {
             assert!(!m.file.is_empty() && m.homepage.starts_with("https://"));
             for f in &m.file {
                 assert!(f.url.starts_with("https://") && f.sha256.len() == 64 && f.size > 0, "{id}: {}", f.url);
-                assert!(f.path == format!("data/modules/{id}") || f.path == "data/modules/tools", "{id}: {}", f.path);
+                let inside = f.path.strip_prefix(&format!("data/modules/{id}/")).is_some_and(|p| !f.unzip && !p.contains(".."));
+                assert!(inside || f.path == format!("data/modules/{id}") || f.path == "data/modules/tools", "{id}: {}", f.path);
                 assert!(!f.license.is_empty());
             }
             for run in m.step.iter().map(|s| &s.run).chain(m.option.iter().map(|o| &o.run)) {
                 assert!(run[0].starts_with("${tools}/") || run[0].starts_with("${module}/"), "{id}: {run:?}");
             }
-            assert!(m.mcp.command.starts_with("${module}/"));
+            assert!(m.mcp.as_ref().is_none_or(|s| s.command.starts_with("${module}/")));
             assert!(m.output.is_empty() || (m.output.starts_with("data/") && !m.output.starts_with("data/modules")));
         }
     }
@@ -468,6 +488,36 @@ mod tests {
         }
         drop(f);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Modul bez serveru: zapnutý dá slovníky, vypnutý nebo odebraný nic, a server nikde nevznikne.
+    #[tokio::test]
+    async fn module_without_a_server() {
+        let root = std::env::temp_dir().join(format!("golem-pravopis-{}", ulid::Ulid::new()));
+        fs::create_dir_all(root.join("config")).unwrap();
+        for f in ["golem.toml", "modules.toml"] {
+            fs::copy(repo().join("config").join(f), root.join("config").join(f)).unwrap();
+        }
+        let env = GolemEnv::load_from(root.clone()).unwrap();
+        assert!(spelling_dir(&root).is_none() && env.spelling().is_none());
+        let paths: Vec<_> = load(&root).unwrap()[SPELLING].file.iter().map(|f| f.path.clone()).collect();
+        for f in golem_tools::spell::FILES {
+            assert!(paths.contains(&format!("data/modules/{SPELLING}/{f}")), "{f}");
+        }
+        save(&env, &State::from([(SPELLING.into(), Installed { version: "1".into(), enabled: true, options: vec![], tools: 0 })])).await.unwrap();
+        assert!(!env.mcp_status(&root).iter().any(|f| !f.servers.is_empty() || f.error.is_some()));
+        let dir = spelling_dir(&root).unwrap();
+        assert!(env.spelling().is_none(), "bez slovníků se jen nic nekontroluje");
+        fs::create_dir_all(&dir).unwrap();
+        for (f, text) in [("cs_CZ.aff", "SET UTF-8\n"), ("cs_CZ.dic", "2\nahoj\nsvět\n"), ("en_US.aff", "SET UTF-8\n"), ("en_US.dic", "1\nhello\n")] {
+            fs::write(dir.join(f), text).unwrap();
+        }
+        assert!(env.spelling().is_some());
+        set_enabled(&env, SPELLING, false).await.unwrap();
+        assert!(env.spelling().is_none());
+        remove(&env, SPELLING).await.unwrap();
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[tokio::test]
@@ -492,7 +542,7 @@ mod tests {
         assert!(cfg.env["PATH"].ends_with("/data/modules/tools;${PATH}"), "{}", cfg.env["PATH"]);
         assert!(cfg.env["VIDEO_PREPIS_DATA_DIR"].ends_with("/data/transcripta"));
         assert!(skill_dirs(&root)[0].ends_with("Transcripta/skills"));
-        let v = &list(&env).unwrap()[0];
+        let v = &list(&env).unwrap().into_iter().find(|m| m["id"] == "transcripta").unwrap();
         assert_eq!((v["installed"].as_str(), v["own"].as_bool()), (Some("0.9.0"), Some(false)));
 
         set_enabled(&env, "transcripta", false).await.unwrap();
@@ -509,7 +559,7 @@ mod tests {
 
         // vlastní zapojení se pozná a nenabízí se instalace přes něj
         fs::write(root.join("config/mcp.local.json"), r#"{"mcpServers": {"video-prepis": {"command": "uv"}}}"#).unwrap();
-        assert_eq!(list(&env).unwrap()[0]["own"], true);
+        assert!(list(&env).unwrap().iter().any(|m| m["id"] == "transcripta" && m["own"] == true));
         let _ = fs::remove_dir_all(&root);
     }
 }

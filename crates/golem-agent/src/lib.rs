@@ -8,6 +8,7 @@ pub mod guards;
 pub mod memory;
 pub mod plan;
 pub mod runner;
+pub mod spelling;
 pub mod subagent;
 pub mod team;
 pub mod workflow;

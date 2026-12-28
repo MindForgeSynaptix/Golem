@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 regex.workspace = true
+similar.workspace = true
 golem-types.workspace = true
 golem-llm.workspace = true
 golem-tools.workspace = true

@@ -28,6 +28,7 @@ dom_smoothie.workspace = true
 dom_query.workspace = true
 url.workspace = true
 encoding_rs = "0.8"
+spellbook = "0.4.2"
 chromiumoxide.workspace = true
 futures.workspace = true
 process-wrap = { version = "11", features = ["tokio1"] }

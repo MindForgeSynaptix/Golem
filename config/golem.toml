@@ -327,6 +327,9 @@ headless = true                        # false = okno prohlížeče je vidět v�
 max_chars = 8000                       # znaků textu stránky na jeden výpis (dál přes offset)
 timeout_s = 30
 
+[spelling]                             # docs/04 – kontrola pravopisu, funguje s modulem Pravopis
+words = []                             # tvoje slova, která nejsou chyba (jména postav, značky, odborné výrazy)
+
 [screen]                               # docs/10 kap. 8 – ovládání programů ve Windows (nástroje screen_*)
 enabled = true                         # ptá se na každou akci (Automaticky na žádnou); relace začíná výběrem povolených programů
 blocked = []                           # další zakázané programy ("banka", "outlook*"); terminály, prohlížeče,

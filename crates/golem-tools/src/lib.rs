@@ -20,6 +20,7 @@ pub mod screen;
 pub mod search;
 pub mod shell;
 pub mod skill;
+pub mod spell;
 pub mod todo;
 pub mod web;
 pub mod worktree;

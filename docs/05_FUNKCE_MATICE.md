@@ -89,6 +89,7 @@ znalosti, **F4** multimodalita, **F5** skill learning, **F6** RSI, **F7** trena�
 |---|---|---|
 | Tool calling, function calling | golem-agent + golem-tools | F1 |
 | API integrace, konektory | MCP + vestavěné konektory (Telegram ✅, Discord ✅, GitHub, e-mail volitelně) | F2 |
+| Kontrola pravopisu češtiny a angličtiny u textů pro veřejnost (modul Pravopis) | golem-tools `spell.rs`, golem-agent `spelling.rs` | F2 ✅ |
 | Obchod s moduly (stažení, nastavení a zapojení programu jedním tlačítkem) | golem-app `modules.rs`, `config/modules.toml` | F2 ✅ |
 | MCP integrace | golem-mcp (klient i server) | F2 |
 | Plugin systém, rozšiřitelnost, modularita | golem-plugins (WASM) + MCP + skilly | F2 |

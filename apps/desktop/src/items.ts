@@ -168,6 +168,18 @@ export function applyEvent(items: Item[], ev: GolemEvent): Item[] {
       t.steps = steps;
       return items;
     }
+    case "message.assistant.corrected": {
+      // opravený pravopis: konec právě napsaného textu se nahradí
+      if (sub) return items;
+      const live = items[items.length - 1];
+      const step = live?.kind === "turn" && live.live ? live.steps[live.steps.length - 1] : undefined;
+      if (live?.kind !== "turn" || step?.kind !== "text") return items;
+      const t = touch(live);
+      const chars = Array.from(step.text);
+      const kept = chars.slice(0, Math.max(0, chars.length - Number(p.replace_chars ?? 0))).join("");
+      t.steps = [...t.steps.slice(0, -1), { kind: "text", text: kept + String(p.text ?? "") }];
+      return items;
+    }
     case "tool.call.requested": {
       if (items.some((i) => i.kind === "turn" && i.steps.some((s) => s.kind === "tool" && s.id === p.id))) return items;
       const t = touch(lastTurn());

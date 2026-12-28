@@ -123,6 +123,31 @@ knihovny přes přibalené `uv`), zkusmo spustí server a zapíše ho do `data/m
 soubor se servery; dovednosti modulu se přidají ke zdrojům dovedností. První je
 [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí i celé seznamy videí do složky. Kdo si ji zapojil sám
 (`config/mcp.local.json` a `[skills] external_dirs`), tomu platí dál jeho zapojení a obchod ji ukáže jako připojenou.
+Modul nemusí mít server: Pravopis jsou jen data pro funkci, kterou má Golem v sobě.
+
+**Kontrola pravopisu** (28. 12. 2026, `golem-tools/src/spell.rs`, `golem-agent/src/spelling.rs`): čeština a angličtina podle
+slovníků Hunspell přímo v procesu Golema (knihovna `spellbook`), bez modelu a bez dalšího programu. Slovníky stáhne modul
+Pravopis (4,4 MB; český je pod GNU GPL, proto není součástí programu). Bez modulu nebo po jeho vypnutí se nekontroluje nic.
+
+| Kde | Kdy |
+|---|---|
+| `write`, `edit` | textový soubor (md, txt, html, tex, titulky…), ještě před zápisem |
+| odeslání zprávy (MCP nástroje se `send`, `mail`, `post`, `draft`… v názvu; `browser_type`, když jde o veřejný text) | před odesláním i před případným dotazem na schválení |
+| odpověď v chatu | uživatel chce text pro ostatní (e-mail, web, článek, kniha…) |
+| `read` | uživatel chce zkontrolovat pravopis; model dostane seznam slov k přečtenému textu a opravuje sám |
+
+Bezchybný text nestojí nic navíc (kontrola stránky trvá milisekundy). Když slovník něco najde, model dostane krátký dotaz
+mimo konverzaci jen s podezřelými slovy a kouskem věty, napíše dvojice `špatně → správně` a Golem je do textu dosadí. Přijme
+jen opravu, kterou slovník zná a která je původnímu slovu blízko; slovo, které model nechal být, se v relaci znovu neřeší.
+Původní postup (seznam chyb k výsledku nástroje) neobstál: model opravoval slovo po slovu a u článku na to spotřeboval 19 tahů.
+Událost `spelling.checked` má slova, opravy a čas; text v okně a v Telegramu nahradí `message.assistant.corrected`.
+
+Měření 28. 12. 2026 (ISTA, RTX 4060): načtení obou slovníků 0,06 s, 32 000 znaků 0,25 s, dotaz na osm slov 2 s; ze
+37 skutečných chyb v příkladech pro třídič model opravil 30. S modulem i bez něj dokončil model článek ve dvou tazích.
+
+Běžný chat a kód se nekontrolují. Přeskakuje se kód, adresy, značky, názvy souborů, jména uprostřed věty, zkratky a anglická
+slova s českou koncovkou; o každé opravě rozhoduje model, ne slovník. Vlastní slova patří do `[spelling] words`. Slovník
+nepozná shodu podmětu s přísudkem (y/i), čárky ani správné slovo na špatném místě.
 
 Nástroj `web` (F2): `search` přes vyhledávač z `[web]` (DuckDuckGo bez klíče, vlastní SearXNG
 nebo Brave API s klíčem z proměnné prostředí) a `fetch` (readability + HTML → Markdown, „Zdroj:“

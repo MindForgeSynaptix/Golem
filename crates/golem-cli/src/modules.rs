@@ -34,7 +34,11 @@ pub async fn run(env: &GolemEnv, action: Option<ModuleAction>) -> anyhow::Result
                     (Some(v), true, _) => format!("nainstalovaný {v}"),
                     (Some(v), false, _) => format!("vypnutý {v}"),
                     (None, _, true) => "zapojený ručně".into(),
-                    _ => format!("stáhne se {:.1} GB", m["download"].as_f64().unwrap_or(0.0) / 1e9).replace('.', ","),
+                    _ => {
+                        let b = m["download"].as_f64().unwrap_or(0.0);
+                        let (n, unit) = if b < 5e7 { (b / 1e6, "MB") } else { (b / 1e9, "GB") };
+                        format!("stáhne se {n:.1} {unit}").replace('.', ",")
+                    }
                 };
                 println!("{:<14} {state:<24} {}: {}", s("id"), s("name"), s("about"));
             }

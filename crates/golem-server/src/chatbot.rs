@@ -886,6 +886,14 @@ impl ChatBot {
                                 answer.push_str(ev.payload["text"].as_str().unwrap_or_default());
                                 dirty = true;
                             }
+                            // opravený pravopis nahradí konec už napsaného textu
+                            "message.assistant.corrected" if sub.is_none() => {
+                                let drop = ev.payload["replace_chars"].as_u64().unwrap_or(0) as usize;
+                                let keep = answer.chars().count().saturating_sub(drop);
+                                answer = answer.chars().take(keep).collect();
+                                answer.push_str(ev.payload["text"].as_str().unwrap_or_default());
+                                dirty = true;
+                            }
                             "message.assistant.done" if sub.is_none() => {
                                 if !answer.is_empty() && !answer.ends_with("\n\n") {
                                     answer.push_str("\n\n");

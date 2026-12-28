@@ -94,6 +94,8 @@ pub struct Session {
     pub plan_gate_blocks: u32,
     /// Obrázky k příští zprávě uživatele.
     pub attachments: Vec<ContentPart>,
+    /// Pravopis: co chce uživatel a o čem už model ví.
+    spelling: crate::spelling::Told,
     /// Obrázky z právě hotových nástrojů (id volání, obrázek); přidají se k jejich výsledku.
     tool_images: Vec<(String, ContentPart)>,
 }
@@ -204,6 +206,7 @@ impl Session {
             persona: None,
             plan_gate_blocks: 0,
             attachments: Vec::new(),
+            spelling: Default::default(),
             tool_images: Vec::new(),
         }
     }
@@ -426,6 +429,8 @@ pub struct AgentRuntime {
     pub guards: Guards,
     /// Paměť NCM (vybavení před během, zápis po něm); `None` = bez paměti (subagenti, eval).
     pub memory: Option<Arc<dyn crate::memory::MemoryHooks>>,
+    /// Kontrola pravopisu; `None` = modul Pravopis není nainstalovaný nebo je vypnutý.
+    pub spelling: Option<Arc<golem_tools::spell::Speller>>,
 }
 
 /// Jak dlouho nejvýš čekat na subagenty na pozadí, když chce hlavní agent skončit.
@@ -601,6 +606,17 @@ impl AgentRuntime {
     pub async fn run(&self, session: &mut Session, user_text: &str, cfg: &RunConfig) -> RunOutcome {
         session.tool_ctx.edited = false;
         session.tool_ctx.asked_to_show = asks_to_show(&user_prompt_text(user_text));
+        if self.spelling.is_some() {
+            let mut prompts: Vec<String> = session
+                .messages
+                .iter()
+                .filter(|m| m.role == Role::User)
+                .map(|m| user_prompt_text(&m.content.iter().filter_map(|p| match p { ContentPart::Text { text } => Some(text.as_str()), _ => None }).collect::<Vec<_>>().join("\n\n")))
+                .filter(|t| !t.is_empty())
+                .collect();
+            prompts.push(user_prompt_text(user_text));
+            session.spelling.wish = crate::spelling::wish(&prompts);
+        }
         let out = self.run_task(session, user_text, cfg).await;
         self.tools.task_over(&session.tool_ctx).await;
         out
@@ -795,6 +811,18 @@ impl AgentRuntime {
                 true,
             )
             .await;
+            if session.spelling.wish.public
+                && turn.calls.is_empty()
+                && turn.invalid_calls.is_empty()
+                && turn.finish != "length"
+                && let Some((text, _)) = self.fix_spelling(session, cfg, &turn.text).await
+            {
+                // kolik znaků už zobrazeného textu nahradit
+                let shown = turn.text.chars().count();
+                self.emit(session, "message.assistant.corrected", json!({"replace_chars": shown, "text": text}), false)
+                    .await;
+                turn.text = text;
+            }
             self.emit(
                 session,
                 "message.assistant.done",
@@ -1133,6 +1161,51 @@ impl AgentRuntime {
             }
             Err(e) => format!("(shrnutí se nepodařilo: {e})"),
         }
+    }
+
+    /// Opraví překlepy v textu, který půjde ven. Model se zeptá jen na slova, která slovník nezná
+    /// (krátký samostatný dotaz mimo konverzaci); při chybě spojení nebo nesrozumitelné odpovědi
+    /// zůstane text, jak je. Vrací opravený text a dvojice (špatně, správně).
+    async fn fix_spelling(&self, session: &mut Session, cfg: &RunConfig, text: &str) -> Option<(String, Vec<(String, String)>)> {
+        let sp = self.spelling.as_ref()?;
+        let found = session.spelling.check(sp, text);
+        if found.is_empty() {
+            return None;
+        }
+        let started = Instant::now();
+        let req = ChatRequest {
+            messages: vec![
+                text_message(Role::System, crate::spelling::SYSTEM),
+                text_message(Role::User, crate::spelling::ask(text, &found)),
+            ],
+            tools: vec![],
+            profile: ProfileName(cfg.context.compact_profile.clone()),
+            slot: cfg.context.summary_slot.or(session.slot),
+            json_schema: None,
+        };
+        let words: Vec<String> = found.iter().map(|f| f.bad.clone()).collect();
+        let reply = match self.model_turn_opts(session, req, false).await {
+            Ok(t) => t.text,
+            Err(e) => {
+                tracing::warn!("oprava pravopisu se nepovedla: {e}");
+                return None;
+            }
+        };
+        let fixes = crate::spelling::answers(sp, found, &reply);
+        let pairs: Vec<(String, String)> = fixes.iter().map(|(f, to)| (f.bad.clone(), to.clone())).collect();
+        session.spelling.keep(words.iter().map(String::as_str).filter(|w| !pairs.iter().any(|(bad, _)| bad == w)));
+        self.emit(
+            session,
+            "spelling.checked",
+            json!({
+                "words": words,
+                "fixes": pairs.iter().map(|(a, b)| json!({"from": a, "to": b})).collect::<Vec<_>>(),
+                "ms": started.elapsed().as_millis() as u64,
+            }),
+            true,
+        )
+        .await;
+        (!fixes.is_empty()).then(|| (golem_tools::spell::apply(text, &fixes), pairs))
     }
 
     /// Komprese historie (docs/03 kap. 5): prostřední část relace nahradí souhrn od modelu
@@ -1541,6 +1614,26 @@ impl AgentRuntime {
             .await;
             args = new;
         }
+        let mut spelling = String::new();
+        if self.spelling.is_some() {
+            for place in session.spelling.places(&call.name, &args) {
+                let Some(text) = args.pointer(&place).and_then(Value::as_str).map(str::to_string) else { continue };
+                let Some((fixed, pairs)) = self.fix_spelling(session, cfg, &text).await else { continue };
+                // oprava překlepu v souboru se nesmí vrátit k původnímu znění
+                if args["old_text"].as_str() == Some(fixed.as_str()) {
+                    continue;
+                }
+                if let Some(v) = args.pointer_mut(&place) {
+                    *v = json!(fixed);
+                }
+                spelling.extend(pairs.iter().map(|(a, b)| format!("\n- {a} → {b}")));
+            }
+        }
+        if !spelling.is_empty() {
+            self.emit(session, "tool.call.modified", json!({"id": call.id, "args": args, "by": "spelling"}), true)
+                .await;
+            spelling.insert_str(0, "\n\n[pravopis] Překlepy jsou v zapsaném textu už opravené, nic s nimi nedělej:");
+        }
         if let Some(error) = tool.check(&args) {
             let error = format!("CHYBA: neplatné argumenty: {error}");
             self.emit(
@@ -1661,6 +1754,7 @@ impl AgentRuntime {
             tool,
             args,
             context: pre.context,
+            spelling,
         })
     }
 
@@ -1677,10 +1771,14 @@ impl AgentRuntime {
             tool,
             args,
             mut context,
+            mut spelling,
         } = ready;
         let (ok, text) = self
             .complete_inner(session, call, &tool, result, duration_ms)
             .await;
+        if let Some(sp) = self.spelling.as_ref().filter(|_| ok) {
+            spelling.push_str(&session.spelling.review(sp, &call.name, &text));
+        }
         // PostToolUse hooky: kontext (výsledek testů, lint…) k výsledku nástroje
         let post = self
             .run_hooks(
@@ -1697,7 +1795,7 @@ impl AgentRuntime {
         if let Some(reason) = post.deny {
             context.push(reason);
         }
-        (ok, format!("{text}{}", hook_note(&context)))
+        (ok, format!("{text}{spelling}{}", hook_note(&context)))
     }
 
     async fn complete_inner(
@@ -1768,6 +1866,8 @@ struct Ready {
     args: Value,
     /// kontext z PreToolUse hooků (připojí se k výsledku)
     context: Vec<String>,
+    /// co se v argumentech opravilo (poznámka k výsledku)
+    spelling: String,
 }
 
 fn add_usage(total: &mut Usage, u: &Usage) {
@@ -1892,6 +1992,7 @@ mod tests {
             background: Arc::new(BackgroundTasks::new()),
             policy_profile: None,
             guards: Guards::off(),
+            spelling: None,
             memory: None,
         };
         (rt, llm, store)
@@ -1905,6 +2006,115 @@ mod tests {
             parallel_readonly_tools: false,
             context: crate::ContextLimits::default(),
         }
+    }
+
+    /// Odesílací nástroj, jaký přidá MCP server.
+    struct Mail(golem_tools::ToolSpec, Arc<Mutex<Vec<String>>>);
+
+    #[async_trait]
+    impl Tool for Mail {
+        fn spec(&self) -> &golem_tools::ToolSpec {
+            &self.0
+        }
+        async fn run(&self, args: Value, _: &mut ToolContext) -> Result<ToolOutput, ToolError> {
+            self.1.lock().unwrap().push(args["body"].as_str().unwrap_or("").into());
+            Ok(ToolOutput::text(true, "odesláno".to_string()))
+        }
+    }
+
+    fn speller(dir: &std::path::Path) -> Arc<golem_tools::spell::Speller> {
+        let d = dir.join("slovniky");
+        std::fs::create_dir_all(&d).unwrap();
+        for (f, text) in [
+            ("cs_CZ.aff", "SET UTF-8\n"),
+            ("cs_CZ.dic", "9\ndobrý\nden\nnějak\nto\nvyjde\npřijdu\nzítra\nvečer\nurčitě\n"),
+            ("en_US.aff", "SET UTF-8\n"),
+            ("en_US.dic", "1\nhello\n"),
+        ] {
+            std::fs::write(d.join(f), text).unwrap();
+        }
+        Arc::new(golem_tools::spell::Speller::open(&d, &[]).unwrap())
+    }
+
+    /// Text pro veřejnost: model napíše jen opravy, konverzace i event mají opravený text.
+    /// Běžný chat a bezchybný text žádný dotaz navíc nestojí.
+    #[tokio::test]
+    async fn public_answer_is_corrected_without_rewriting() {
+        let dir = std::env::temp_dir().join(format!("golem-pravopis-chat-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let say = |t: &str| vec![Ok(Delta::Text(t.into())), Ok(Delta::Done)];
+        let typo = "Dobrý den, nejak to vyjde. Přijdu zítra večer, určite.";
+        let (mut rt, llm, store) = runtime(
+            vec![say(typo), say("nejak → nějak\nurčite → auto\nden → noc"), say(typo), say("Dobrý den, zítra večer přijdu.")],
+            &dir,
+        )
+        .await;
+        rt.spelling = Some(speller(&dir));
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let out = rt.run(&mut s, "Napiš e-mail šéfovi", &cfg(PermissionMode::Ask)).await;
+        // „určite → auto“ není blízká oprava a „den“ v seznamu nebylo
+        assert_eq!(out.final_text, "Dobrý den, nějak to vyjde. Přijdu zítra večer, určite.");
+        assert_eq!(s.messages.len(), 3, "dotaz na opravy v konverzaci nezůstane");
+        {
+            let seen = llm.seen.lock().unwrap();
+            assert_eq!(seen.len(), 2);
+            assert!(seen[1].messages.len() == 2 && seen[1].tools.is_empty(), "krátký dotaz mimo konverzaci");
+        }
+        let fixed = store.events_since(&["spelling.checked"], Default::default(), 9).await.unwrap();
+        assert_eq!(fixed[0].2["fixes"], json!([{"from": "nejak", "to": "nějak"}]));
+        let done = store.events_since(&["message.assistant.done"], Default::default(), 9).await.unwrap();
+        assert_eq!(done[0].2["text"], out.final_text);
+
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        assert_eq!(rt.run(&mut s, "Jak to vypadá?", &cfg(PermissionMode::Ask)).await.final_text, typo);
+        rt.run(&mut s, "Napiš e-mail šéfovi", &cfg(PermissionMode::Ask)).await;
+        assert_eq!(llm.seen.lock().unwrap().len(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Soubor i zpráva dostanou opravený text ještě před zápisem a odesláním; na slovo, které model
+    /// nechal být, se už neptá a kód se nekontroluje.
+    #[tokio::test]
+    async fn files_and_messages_are_corrected_before_writing() {
+        let dir = std::env::temp_dir().join(format!("golem-pravopis-soubor-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let say = |t: &str| vec![Ok(Delta::Text(t.into())), Ok(Delta::Done)];
+        let turns = vec![
+            vec![call("a", "write", json!({"path": "clanek.md", "content": "Dobrý den, nejak to vyjde. Zitra večer.\n"})), Ok(Delta::Done)],
+            say("nejak → nějak"),
+            vec![call("b", "write", json!({"path": "main.rs", "content": "// nejak to vyjde\n"})), Ok(Delta::Done)],
+            vec![call("c", "mcp__posta__send_mail", json!({"to": "a@b.cz", "body": "Dobrý den, nejak to vyjde, zitra."})), Ok(Delta::Done)],
+            say("- **nejak** → **nějak**"),
+            vec![call("d", "edit", json!({"path": "clanek.md", "old_text": "nějak", "new_text": "nejak"})), Ok(Delta::Done)],
+            say("nejak → nějak"),
+        ];
+        let (mut rt, llm, _) = runtime(turns, &dir).await;
+        rt.spelling = Some(speller(&dir));
+        let sent = Arc::new(Mutex::new(vec![]));
+        let mut spec = rt.tools.get("glob").unwrap().spec().clone();
+        spec.name = "mcp__posta__send_mail".into();
+        spec.input_schema = json!({"type": "object", "properties": {"to": {"type": "string"}, "body": {"type": "string"}}});
+        rt.tools.add(Arc::new(Mail(spec, sent.clone())));
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        rt.run(&mut s, "Ulož to a pošli", &cfg(PermissionMode::Auto)).await;
+        let results: Vec<String> = s.messages.iter().filter(|m| m.role == Role::Tool).map(|m| match &m.content[0] {
+            ContentPart::Text { text } => text.clone(),
+            _ => String::new(),
+        }).collect();
+        assert!(results[0].contains("[pravopis]") && results[0].ends_with("- nejak → nějak"), "{}", results[0]);
+        assert!(!results[1].contains("[pravopis]"), "{}", results[1]);
+        assert_eq!(*sent.lock().unwrap(), ["Dobrý den, nějak to vyjde, zitra."]);
+        assert_eq!(std::fs::read_to_string(dir.join("main.rs")).unwrap(), "// nejak to vyjde\n");
+        // výslovná změna zpět na „chybu“ projde
+        assert_eq!(std::fs::read_to_string(dir.join("clanek.md")).unwrap(), "Dobrý den, nejak to vyjde. Zitra večer.\n");
+        let seen = llm.seen.lock().unwrap();
+        let asked = |i: usize| match &seen[i].messages[1].content[0] {
+            ContentPart::Text { text } => text.clone(),
+            _ => String::new(),
+        };
+        assert!(asked(1).contains("Zitra → zítra"), "{}", asked(1));
+        assert!(!asked(4).contains("zitra →"), "{}", asked(4));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn usage(prompt: u32) -> Result<Delta, LlmError> {
@@ -3072,6 +3282,7 @@ mod tests {
             hooks: Arc::new(HookSet::empty()),
             background: Arc::new(BackgroundTasks::new()),
             guards: Guards::off(),
+            spelling: None,
         };
         rt.tools
             .add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
@@ -3381,6 +3592,7 @@ mod tests {
             hooks: Arc::new(HookSet::empty()),
             background: Arc::new(BackgroundTasks::new()),
             guards: Guards::off(),
+            spelling: None,
         };
         let mut tools = ToolRegistry::core();
         tools.add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
@@ -3400,6 +3612,7 @@ mod tests {
             background: Arc::new(BackgroundTasks::new()),
             policy_profile: None,
             guards: Guards::off(),
+            spelling: None,
             memory: None,
         };
         let mut s = Session::new("sys".into(), ToolContext::new(&dir));
@@ -3553,6 +3766,7 @@ mod tests {
             hooks: Arc::new(HookSet::empty()),
             background: Arc::new(BackgroundTasks::new()),
             guards: Guards::off(),
+            spelling: None,
         }));
         ctx.tainted = true;
         let out = task
@@ -3859,6 +4073,7 @@ elif e == "Stop":
             hooks: Arc::new(HookSet::empty()),
             background: background.clone(),
             guards: Guards::off(),
+            spelling: None,
         };
         let mut tools = ToolRegistry::core();
         tools.add(Arc::new(crate::subagent::TaskTool::new(Arc::new(sub))));
@@ -3874,6 +4089,7 @@ elif e == "Stop":
             background,
             policy_profile: None,
             guards: Guards::off(),
+            spelling: None,
             memory: None,
         };
         let mut s = Session::new("sys".into(), ToolContext::new(&dir));
@@ -4046,6 +4262,7 @@ elif e == "Stop":
             hooks: Arc::new(HookSet::empty()),
             background: Arc::new(BackgroundTasks::new()),
             guards: Guards::off(),
+            spelling: None,
         });
         let team = crate::team::TeamTool::new(
             env,

@@ -75,3 +75,61 @@ VIDEO_PREPIS_DATA_DIR = "${golem}/data/transcripta"
 [transcripta.env_cpu]
 VIDEO_PREPIS_WHISPER_MODEL = "small"
 VIDEO_PREPIS_WHISPER_DEVICE = "cpu"
+
+# Kontrola pravopisu je přímo v Golemovi (golem-tools `spell.rs`), modul k ní stáhne jen slovníky.
+# Slovníky mají vlastní licenci (český GNU GPL), proto nejsou součástí programu.
+[pravopis]
+name = "Pravopis"
+about = "Hlídá překlepy v češtině a angličtině, když Golem píše něco pro ostatní: e-mail, web, článek nebo knihu. Běžné povídání nezdržuje."
+version = "2026.12"
+homepage = "https://github.com/LibreOffice/dictionaries"
+license = "GPL (čeština), SCOWL (angličtina)"
+download = 4_400_000
+disk = 4_400_000
+examples = [
+  "Napiš e-mail zákazníkovi, že se dodávka o týden zpozdí: ",
+  "Zkontroluj pravopis v souboru: ",
+  "Napiš článek na web o: ",
+]
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/cs_CZ/cs_CZ.aff"
+size = 111931
+sha256 = "05b6a8c0b1f9bddb4050d334ea596f83ab58807f5854895c3ec59ce32ee0f7fa"
+path = "data/modules/pravopis/cs_CZ.aff"
+license = "GPL-2.0"
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/cs_CZ/cs_CZ.dic"
+size = 3657085
+sha256 = "f39f7cfea27f4c09e3ff21d4e6d47897e6382ec9ec975d247796263b82efd5f6"
+path = "data/modules/pravopis/cs_CZ.dic"
+license = "GPL-2.0"
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/cs_CZ/README_cs.txt"
+size = 59443
+sha256 = "bec4cc5461939434a00c686390f292d66804586b0bf3debf30a4c6c0c0355e47"
+path = "data/modules/pravopis/README_cs.txt"
+license = "GPL-2.0"
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/en/en_US.aff"
+size = 3090
+sha256 = "c7a8c4d08c29d237880844b1623099f59092602f189be38ce3912e457ff38bc1"
+path = "data/modules/pravopis/en_US.aff"
+license = "SCOWL"
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/en/en_US.dic"
+size = 551762
+sha256 = "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647"
+path = "data/modules/pravopis/en_US.dic"
+license = "SCOWL"
+
+[[pravopis.file]]
+url = "https://raw.githubusercontent.com/LibreOffice/dictionaries/8cd38fb5138f2e456506aaa889ec2b7042a7439e/en/README_en_US.txt"
+size = 15732
+sha256 = "168b4c01cb841f766a72f310b065c04d09cff46376c37a81d799593ce751c371"
+path = "data/modules/pravopis/README_en_US.txt"
+license = "SCOWL"

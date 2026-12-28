@@ -373,6 +373,7 @@ uvažování.
 **Moduly a zprávy z telefonu (25. 12. 2026):**
 
 - ✅ Obchod s moduly: nabídka `config/modules.toml`, instalace, vypnutí, oprava a odebrání z okna i `golem module`; první modul Transcripta vyzkoušený od stažení po shrnutí videa agentem (docs/04)
+- ✅ Kontrola pravopisu češtiny a angličtiny u textů pro ostatní (modul Pravopis, 28. 12. 2026): oprava před zápisem, odesláním a v odpovědi, běžný chat bez zdržení (docs/04)
 - ✅ Discord vedle Telegramu se společným jádrem a průvodcem; zkoušeno s náhradním serverem, skutečná brána Discordu odpověděla, přihlášení čeká na bota uživatele
 - WhatsApp zatím ne (rozhodnutí uživatele)
 - ✅ okno: Zpět na podstránkách, logo vede na úvodní stránku, odkaz na bota otevře rovnou nainstalovaný
