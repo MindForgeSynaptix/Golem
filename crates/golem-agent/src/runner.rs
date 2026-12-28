@@ -464,6 +464,9 @@ fn hook_note(texts: &[String]) -> String {
 /// Levné ořezání před kompresí: výstupy nástrojů mimo posledních N zpráv a delší než M znaků.
 const PRUNE_KEEP_RECENT: usize = 12;
 const PRUNE_MIN_CHARS: usize = 1500;
+/// Ořezání musí uvolnit aspoň tolik okna, jinak se rovnou shrne: po každé změně staré zprávy čte model
+/// skoro celý chat znovu (1–2 minuty) a drobné ořezání by se za chvíli opakovalo.
+const PRUNE_MIN_FREED: f32 = 0.08;
 
 /// Kolikrát smí hook `Stop` vrátit agenta k práci v jednom běhu (pojistka proti smyčce).
 const MAX_STOP_HOOK_BLOCKS: u32 = 3;
@@ -719,7 +722,7 @@ impl AgentRuntime {
                 && session.context_tokens > 0
                 && session.estimated_tokens() as f32 >= cfg.context.compact_at_ratio * limit as f32
             {
-                // nejdřív levně: staré velké výstupy nástrojů → jeden řádek; model až když to nestačí
+                // nejdřív levně: staré velké výstupy nástrojů → jeden řádek; shrnutí, když to uvolní málo
                 let saved = golem_context::prune_tool_outputs(
                     &mut session.messages,
                     PRUNE_KEEP_RECENT,
@@ -736,8 +739,8 @@ impl AgentRuntime {
                     )
                     .await;
                 }
-                if session.estimated_tokens() as f32 >= cfg.context.compact_at_ratio * limit as f32
-                {
+                let enough = (cfg.context.compact_at_ratio - PRUNE_MIN_FREED) * limit as f32;
+                if session.estimated_tokens() as f32 > enough {
                     self.compact(session, cfg).await;
                 }
             }
@@ -2335,6 +2338,60 @@ mod tests {
                 .any(|e| e.kind == "session.compacted" && e.payload["removed_messages"] == 4)
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Plné okno se starým výstupem nástroje o `chars` znacích → (ořezání, shrnutí, tokeny po ořezání).
+    async fn full_window(name: &str, chars: usize) -> (usize, usize, u64) {
+        let dir = temp(name);
+        let answer = |t: &str| vec![Ok(Delta::Text(t.into())), Ok(Delta::Done)];
+        let (rt, _llm, store) = runtime(vec![answer("## Cíl\npráce"), answer("Hotovo.")], &dir).await;
+        let mut c = cfg(PermissionMode::Ask);
+        c.context = crate::ContextLimits {
+            ctx_size: Some(100_000),
+            compact_at_ratio: 0.75,
+            compaction_prompt: Some("Shrň.".into()),
+            compact_profile: "fast".into(),
+            summary_slot: Some(1),
+            subagent_slots: vec![],
+            transcript_dir: None,
+        };
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        s.messages.push(text_message(Role::User, "zadání"));
+        for i in 0..10 {
+            let mut ask = text_message(Role::Assistant, "čtu");
+            ask.tool_calls = vec![golem_types::ToolCall {
+                id: format!("t{i}"),
+                name: "read".into(),
+                arguments: json!({"path": "a.txt"}),
+            }];
+            let body = if i == 0 { "x".repeat(chars) } else { "krátké".into() };
+            let mut result = text_message(Role::Tool, body);
+            result.tool_call_id = Some(format!("t{i}"));
+            s.messages.extend([ask, result]);
+        }
+        s.context_tokens = 75_500;
+        s.counted_len = s.messages.len();
+        let out = rt.run(&mut s, "pokračuj", &c).await;
+        assert_eq!(out.stop, StopReason::Completed);
+        let ev = store.read_after(&s.id, 0, 1000).await.unwrap();
+        let count = |k: &str| ev.iter().filter(|e| e.kind == k).count();
+        let after = ev.iter().find(|e| e.kind == "session.pruned").map_or(0, |e| e.payload["tokens_after"].as_u64().unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+        (count("session.pruned"), count("session.compacted"), after)
+    }
+
+    #[tokio::test]
+    async fn small_prune_goes_straight_to_summary() {
+        // uvolní asi 1 000 tokenů: okno by se hned zase naplnilo → shrnout
+        let (pruned, compacted, after) = full_window("prune-malo", 3_300).await;
+        assert_eq!((pruned, compacted), (1, 1));
+        assert!((67_000..75_000).contains(&after), "dřív by to stačilo: {after}");
+        // uvolní asi 13 000 tokenů: shrnutí není potřeba
+        let (pruned, compacted, after) = full_window("prune-dost", 40_000).await;
+        assert_eq!((pruned, compacted), (1, 0));
+        assert!(after < 67_000, "{after}");
+        // nic k ořezání: shrnutí jako dosud
+        assert_eq!(full_window("prune-nic", 10).await, (0, 1, 0));
     }
 
     fn temp(name: &str) -> std::path::PathBuf {

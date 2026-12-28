@@ -48,18 +48,20 @@ function ContextRing() {
       onClick={() => toggleDock("context")}
       title={tr("Kontext: {0} z {1} tokenů", kilo(used), kilo(size))}
       aria-label={tr("Kontext obsazený z {0} procent", Math.round(pct * 100))}
-      className="flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-rock-400 tabular-nums hover:bg-rock-800 hover:text-chalk"
+      className="flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] whitespace-nowrap text-rock-400 tabular-nums hover:bg-rock-800 hover:text-chalk"
     >
       <svg viewBox="0 0 18 18" width="17" height="17" aria-hidden="true" className="-rotate-90">
         <circle cx="9" cy="9" r="7" fill="none" strokeWidth="2.4" className="stroke-rock-600" />
         <circle cx="9" cy="9" r="7" fill="none" strokeWidth="2.4" strokeLinecap="round" strokeDasharray={`${pct * c} ${c}`} className={pct > 0.75 ? "stroke-brass" : "stroke-glow"} />
       </svg>
-      {Math.round(pct * 100)} %
+      <span className="hidden @[420px]:inline">{Math.round(pct * 100)} %</span>
     </button>
   );
 }
 
-const chip = "flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:hover:bg-transparent aria-expanded:bg-rock-800 aria-expanded:text-chalk";
+const chip = "flex w-full min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:hover:bg-transparent aria-expanded:bg-rock-800 aria-expanded:text-chalk";
+
+const arrow = <Icon name="down" size={13} className="hidden shrink-0 text-rock-500 @[420px]:block" />;
 
 /** Kdo v tomhle chatu odpovídá: lokální model, nebo některý z připojených cloudových. */
 function ModelPicker({ disabled }: { disabled: boolean }) {
@@ -101,9 +103,9 @@ function ModelPicker({ disabled }: { disabled: boolean }) {
             ]),
       ]}
     >
-      <Icon name={current ? "cloud" : "chip"} size={16} className={current ? "text-brass" : ""} />
-      <span className="hidden truncate min-[560px]:block">{shown}</span>
-      <Icon name="down" size={13} className="text-rock-500" />
+      <Icon name={current ? "cloud" : "chip"} size={16} className={`shrink-0 ${current ? "text-brass" : ""}`} />
+      <span className="hidden truncate @[560px]:block">{shown}</span>
+      {arrow}
     </Menu>
   );
 }
@@ -259,7 +261,10 @@ export function Composer() {
             aria-label={tr("Zpráva pro Golema")}
             className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-[15px] placeholder:text-rock-500"
           />
+          {/* šířku hlídá samo políčko, ne okno: vedle něj může být postranní panel i doky */}
+          <div className="@container relative z-20">
           <div className="flex items-center gap-0.5 px-2 pb-2">
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 *:min-w-0 *:first:shrink-0">
             <Menu
               place="above"
               disabled={busy || link !== "open"}
@@ -268,9 +273,9 @@ export function Composer() {
               className={chip}
               items={MODES.map((m) => ({ id: m.id, label: m.label, hint: m.hint, icon: <Icon name={m.icon} size={17} />, selected: m.id === mode.id, onSelect: () => setMode(m.id) }))}
             >
-              <Icon name={mode.icon} size={16} className={mode.id === "auto" ? "text-brass" : ""} />
-              <span className="truncate">{mode.label}</span>
-              <Icon name="down" size={13} className="text-rock-500" />
+              <Icon name={mode.icon} size={16} className={`shrink-0 ${mode.id === "auto" ? "text-brass" : ""}`} />
+              <span className="hidden whitespace-nowrap @[520px]:block">{mode.label}</span>
+              {arrow}
             </Menu>
             <ModelPicker disabled={busy || link !== "open"} />
             {!session && projects.length > 0 && (
@@ -282,13 +287,13 @@ export function Composer() {
                 panelClass="max-h-[50vh] overflow-y-auto"
                 items={projects.map((p) => ({ id: p.path, label: p.name, icon: <Icon name="folder" size={17} />, selected: p.path === project, onSelect: () => newSession(p.path) }))}
               >
-                <Icon name="folder" size={16} />
-                <span className="truncate">{project?.split(/[\\/]/).filter(Boolean).pop() ?? tr("Vyber projekt")}</span>
-                <Icon name="down" size={13} className="text-rock-500" />
+                <Icon name="folder" size={16} className="shrink-0" />
+                <span className="hidden truncate @[560px]:block">{project?.split(/[\\/]/).filter(Boolean).pop() ?? tr("Vyber projekt")}</span>
+                {arrow}
               </Menu>
             )}
             {personas.length > 1 && (
-              <span className={phone ? "" : "hidden min-[560px]:block"}>
+              <span>
                 <Menu
                   place="above"
                   disabled={busy || link !== "open"}
@@ -300,13 +305,13 @@ export function Composer() {
                     ...personas.map((p) => ({ id: p.id, label: td(p.name), hint: td(p.description), selected: p.id === (session ? session.persona?.id : persona), onSelect: () => selectPersona(p.id) })),
                   ]}
                 >
-                  {phone && <Icon name="persona" size={16} />}
-                  <span className={phone ? "hidden truncate min-[560px]:block" : "truncate"}>{td(session ? (session.persona?.name ?? "") : (personas.find((p) => p.id === persona)?.name ?? "")) || tr("Výchozí osobnost")}</span>
-                  <Icon name="down" size={13} className="text-rock-500" />
+                  <Icon name="persona" size={16} className="shrink-0 @[760px]:hidden" />
+                  <span className="hidden truncate @[760px]:block">{td(session ? (session.persona?.name ?? "") : (personas.find((p) => p.id === persona)?.name ?? "")) || tr("Výchozí osobnost")}</span>
+                  {arrow}
                 </Menu>
               </span>
             )}
-            <span className="ml-auto" />
+            </div>
             <input
               ref={picker}
               type="file"
@@ -318,7 +323,7 @@ export function Composer() {
                 e.target.value = "";
               }}
             />
-            {otherBusy && <span className="hidden truncate px-1 text-[13px] text-rock-400 min-[560px]:inline">{tr("Pracuje jinde, zpráva počká")}</span>}
+            {otherBusy && <span className="hidden min-w-0 truncate px-1 text-[13px] text-rock-400 @[760px]:inline">{tr("Pracuje jinde, zpráva počká")}</span>}
             {!phone && <ContextRing />}
             <button
               type="button"
@@ -326,13 +331,13 @@ export function Composer() {
               disabled={!ready}
               title={tr("Přiložit obrázek (jde i vložit nebo přetáhnout)")}
               aria-label={tr("Přiložit obrázek")}
-              className="rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600"
+              className="shrink-0 rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600"
             >
               <Icon name="clip" size={19} />
             </button>
             {!phone && <VoiceButtons disabled={!ready} />}
             {busy && !sendable ? (
-              <button type="button" onClick={cancel} aria-label={tr("Zastavit práci")} title={tr("Zastavit (Esc)")} className="ml-1 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
+              <button type="button" onClick={cancel} aria-label={tr("Zastavit práci")} title={tr("Zastavit (Esc)")} className="ml-1 shrink-0 rounded-[10px] bg-rock-600 p-1.5 text-chalk hover:bg-rock-500">
                 <Icon name="stop" size={20} />
               </button>
             ) : (
@@ -342,11 +347,12 @@ export function Composer() {
                 disabled={!sendable}
                 aria-label={tr("Odeslat")}
                 title={tr("Odeslat (Enter)")}
-                className="ml-1 rounded-[10px] bg-glow p-1.5 text-rock-950 transition-colors hover:brightness-110 disabled:bg-rock-700 disabled:text-rock-500"
+                className="ml-1 shrink-0 rounded-[10px] bg-glow p-1.5 text-rock-950 transition-colors hover:brightness-110 disabled:bg-rock-700 disabled:text-rock-500"
               >
                 <Icon name="send" size={20} />
               </button>
             )}
+          </div>
           </div>
         </div>
       </div>

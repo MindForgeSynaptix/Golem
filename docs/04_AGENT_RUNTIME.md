@@ -139,6 +139,8 @@ K vlastní stránce (soubor z projektu, localhost) přidá chyby z konzole a sn�
 `browser_snapshot` umí snímek (`image`) a čekání (`wait_s`). Mezi kontrolami jsou animace skryté stránky zastavené,
 aby nebraly grafickou kartu modelu. Stránku, kterou Golem v úkolu upravuje, otvírá skrytě a po úkolu ji zavře;
 okno zůstane, jen když si o ukázání řekl uživatel. Skrytá cizí stránka se zavře pět minut po úkolu (`Tool::task_over`).
+Zamčení myši (hry v první osobě) dostane skrytá stránka jen jako: skutečné by uživateli zavřelo myš do obdélníku
+v rohu obrazovky, i když pracuje jinde. Ve viditelném okně to platí pro kliknutí Golema, uživatel si myš zamkne normálně.
 V aplikaci je prohlížeč vestavěný: vlastní stránka (soubor z projektu, localhost) běží vždy na pozadí a uživatel ji vidí
 v panelu Prohlížeč vedle chatu, kde ji může i ovládat (`BrowserHub::view` a `input`). Panel se otevře, když si o stránku řekl;
 jinak nic nevyskočí. Po úkolu se zavře, pokud se na ni nikdo nedívá, a v panelu zůstane poslední obraz. Cizí stránka
@@ -286,7 +288,7 @@ Složení kontextu (pořadí = stabilita, od nejstabilnějšího):
 | Rozpočty | každá sekce má strop tokenů; přetečení → zkrácení s odkazem na blob |
 | Počítání tokenů | tokenizer z llama-serveru (`/tokenize`), cache výsledků |
 | @-zmínky | `@soubor`, `@složka`, `@url`, `@vzpomínka` → přiloží obsah/odkaz; **`@jméno-skillu` načte celý SKILL.md ještě před první generací** (nezávisle na tom, zda by ho model sám zavolal; jen celé slovo v poslední zprávě uživatele, ne v kódu ani citaci – princip Unsloth Studia) |
-| Komprese | průběžná (pozadí) + vynucená při 75 % okna; `PreCompact` hook; zachovat cíl, rozhodnutí, otevřené úkoly, cesty souborů; **celý přepis větve se uloží do souboru a souhrn na něj odkazuje**. F2: nejdřív levné ořezání – výstupy nástrojů mimo posledních 12 zpráv a delší než 1 500 znaků nahradí jeden řádek (nástroj, argument, první a poslední řádek; event `session.pruned`); model se volá, jen když to nestačí. Souhrn (profil `summary`) má oddíly Hotové akce, Aktivní stav, Chyby a opravy, Neověřené hypotézy |
+| Komprese | průběžná (pozadí) + vynucená při 75 % okna; `PreCompact` hook; zachovat cíl, rozhodnutí, otevřené úkoly, cesty souborů; **celý přepis větve se uloží do souboru a souhrn na něj odkazuje**. F2: nejdřív levné ořezání – výstupy nástrojů mimo posledních 12 zpráv a delší než 1 500 znaků nahradí jeden řádek (nástroj, argument, první a poslední řádek; event `session.pruned`); když to neuvolní aspoň 8 % okna, chat se rovnou shrne (28. 12. 2026: po každém ořezání čte model skoro celý chat znovu, drobná ořezání tak stála 1–2 minuty a za chvíli se opakovala). Souhrn (profil `summary`) má oddíly Hotové akce, Aktivní stav, Chyby a opravy, Neověřené hypotézy |
 | Připnuté instrukce | stálé pokyny uživatele se drží v pracovní paměti a přežijí kompresi i rolling kontext |
 | Profil `lean` | pro malý kontext / slabší model: kratší systémový prompt, jen `read/edit/write/shell`, bez webu, obrázků a delegování (jako `unsloth start … --lean`) |
 | Měřič kontextu | UI ukazuje obsazení po sekcích |

@@ -227,8 +227,44 @@ const ERRORS_JS: &str = r#"(() => {
     pause(was); return Math.round(done / 100) / 10; } });
 })()"#;
 
+/// Zamčení myši (hry v první osobě) jen jako. Prohlížeč by jinak i ze skrytého okna zavřel skutečnou
+/// myš uživatele do obdélníku stránky, dokud nepřepne okno. Ve viditelném okně platí náhrada jen pro
+/// kliknutí Golema (`__golemHands`); jak do stránky klikne uživatel, zamkne si myš doopravdy.
+const LOCK_JS: &str = r#"(() => {
+  const real = { ask: Element.prototype.requestPointerLock, exit: Document.prototype.exitPointerLock,
+    held: Object.getOwnPropertyDescriptor(Document.prototype, 'pointerLockElement') };
+  if (!real.ask || !real.exit || !real.held) return;
+  const clock = Date.now.bind(Date), later = window.setTimeout.bind(window);
+  const hands = { until: 0 };
+  if (window === top) Object.defineProperty(window, '__golemHands', { value: hands });
+  Object.defineProperty(hands, 'use', { value: () => { hands.until = clock() + 5000; } });
+  const golem = () => { if (HIDDEN) return true; try { return clock() < top.__golemHands.until; } catch { return false; } };
+  let held = null;
+  const tell = name => document.dispatchEvent(new Event(name, { bubbles: true }));
+  const release = () => { if (held) { held = null; tell('pointerlockchange'); } };
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { ...real.held,
+    get() { return held ? (held.isConnected ? held : null) : real.held.get.call(this); } });
+  Document.prototype.exitPointerLock = function () { if (held) later(release); else real.exit.call(this); };
+  Element.prototype.requestPointerLock = function (...a) {
+    if (!golem()) return real.ask.apply(this, a);
+    return new Promise((ok, no) => later(() => {
+      if (this.isConnected && navigator.userActivation.hasBeenActive) { held = this; tell('pointerlockchange'); ok(); }
+      else { tell('pointerlockerror'); no(new DOMException('The user must interact with the page first.', 'NotAllowedError')); }
+    }));
+  };
+  addEventListener('keydown', e => { if (e.isTrusted && e.key === 'Escape') release(); }, true);
+  addEventListener('pointerdown', e => { if (e.isTrusted && !golem()) release(); }, true);
+})();
+"#;
+
 fn page_script(visible: bool) -> String {
-    ERRORS_JS.replace("HIDDEN", if visible { "false" } else { "true" })
+    [LOCK_JS, ERRORS_JS].concat().replace("HIDDEN", if visible { "false" } else { "true" })
+}
+
+/// Další kliknutí a klávesy jsou od Golema, ne od uživatele (viz `LOCK_JS`).
+async fn golem_hands(page: &Page) {
+    let js = "window.__golemHands && window.__golemHands.use()";
+    let _ = tokio::time::timeout(Duration::from_secs(5), page.evaluate(js)).await;
 }
 
 /// Co stránka hlásí do konzole.
@@ -1410,6 +1446,7 @@ impl Tool for BrowserTool {
                     .collect::<Result<Vec<_>, _>>()?;
                 let page = hub.current_page().await?;
                 let failed = |e: String| ToolError::Failed(format!("klávesa {names}: {e}"));
+                golem_hands(&page).await;
                 for k in &keys {
                     press(&page, k, true).await.map_err(failed)?;
                 }
@@ -1428,6 +1465,7 @@ impl Tool for BrowserTool {
                         "JavaScript jde spustit jen ve stránce z projektu nebo z tohoto počítače, tahle je cizí".into(),
                     ));
                 }
+                golem_hands(&page).await;
                 let done = tokio::time::timeout(limit, eval(&page, a.js.as_deref().unwrap_or("")))
                     .await
                     .map_err(|_| ToolError::Timeout(hub.cfg.timeout_s))?
@@ -1441,6 +1479,7 @@ impl Tool for BrowserTool {
             }
             Action::Click => {
                 let page = hub.current_page().await?;
+                golem_hands(&page).await;
                 match (a.element, a.x, a.y) {
                     (Some(id), _, _) => {
                         let el = element(&page, id).await?;
@@ -1491,6 +1530,7 @@ impl Tool for BrowserTool {
                     ));
                 }
                 let _ = el.scroll_into_view().await;
+                golem_hands(&page).await;
                 el.click()
                     .await
                     .map_err(|e| ToolError::Failed(format!("pole [{id}]: {e}")))?;
@@ -1812,6 +1852,61 @@ mod tests {
         assert!(e.contains("mimo projekt"), "{e}");
         hub.close().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Hra si zamkne myš, ale skutečná myš uživatele zůstane volná.
+    #[tokio::test]
+    async fn page_cannot_trap_the_real_mouse() {
+        let Some(hub) = BrowserHub::new(BrowserConfig::default()) else { return };
+        traps_no_mouse(&hub, false).await;
+    }
+
+    async fn traps_no_mouse(hub: &Arc<BrowserHub>, show: bool) {
+        #[cfg(windows)]
+        fn area() -> [i32; 4] {
+            windows_link::link!("user32.dll" "system" fn GetClipCursor(rect: *mut [i32; 4]) -> i32);
+            let mut r = [0; 4];
+            // SAFETY: RECT jsou čtyři i32 za sebou a funkce do nich jen zapíše
+            unsafe { GetClipCursor(&mut r) };
+            r
+        }
+        #[cfg(not(windows))]
+        fn area() -> [i32; 4] {
+            [0; 4]
+        }
+        let dir = std::env::temp_dir().join(format!("golem-lock-{}-{show}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("hra.html"),
+            "<canvas id=c width=600 height=400 style='background:navy'></canvas><script>window.zmen = 0; \
+             document.addEventListener('pointerlockchange', () => window.zmen++); c.onclick = () => c.requestPointerLock()</script>",
+        )
+        .unwrap();
+        let tools = browser_tools(hub.clone());
+        let tool = |n: &str| tools.iter().find(|t| t.spec().name == n).unwrap().clone();
+        let mut ctx = ToolContext::new(dir.clone());
+        // snímek dá stránku do popředí, a teprve pak ji prohlížeč nechá myš opravdu zamknout
+        ctx.vision = Some(dir.join("blobs"));
+        tool("browser_open").run(json!({"url": "hra.html", "show": show}), &mut ctx).await.unwrap();
+        let before = area();
+        tool("browser_click").run(json!({"x": 200, "y": 200}), &mut ctx).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let page = hub.current_page().await.unwrap();
+        let state = async || eval(&page, "[document.pointerLockElement === c, window.zmen]").await.unwrap();
+        assert_eq!(area(), before, "stránka zavřela skutečnou myš");
+        assert_eq!(state().await, json!([true, 1]));
+        tool("browser_key").run(json!({"key": "Escape"}), &mut ctx).await.unwrap();
+        assert_eq!(state().await, json!([false, 2]));
+        hub.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Skutečné okno: `cargo test -p golem-tools window_does_not_trap -- --ignored`.
+    #[tokio::test]
+    #[ignore = "otevře okno prohlížeče"]
+    async fn window_does_not_trap_the_mouse() {
+        let hub = BrowserHub::new(BrowserConfig::default()).expect("Chrome/Edge");
+        traps_no_mouse(&hub, true).await;
     }
 
     /// Panel v aplikaci: stránka běží skrytě i se show=true, uživatel ji vidí, ovládá a po zavření zbude obraz.

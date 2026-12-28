@@ -139,7 +139,7 @@ export function VoiceStrip() {
 export function VoiceButtons({ disabled }: { disabled: boolean }) {
   const { info, mode, start, finish, stop } = useVoice();
   if (info?.state !== "on" || !navigator.mediaDevices) return null;
-  const btn = "rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600 aria-pressed:bg-rock-700 aria-pressed:text-glow";
+  const btn = "shrink-0 rounded-lg p-1.5 text-chalk-dim hover:bg-rock-800 hover:text-chalk disabled:text-rock-600 aria-pressed:bg-rock-700 aria-pressed:text-glow";
   return (
     <>
       <button
