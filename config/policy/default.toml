@@ -161,6 +161,35 @@ action = "ask"
 risk = "critical"
 reason = "příkaz mění nastavení systému"
 
+# Hromadné ukončování programů (schváleno uživatelem 29. 12. 2026): podle jména, z výpisu procesů nebo
+# rourou by Golem zavřel i cizí programy s rozdělanou prací, třeba Chrome uživatele. Ukončit jeden
+# proces podle čísla (`Stop-Process -Id 1234`, `taskkill /PID 1234`) dál jde. Čí proces to je, pravidlo
+# nepozná a skript, který si Golem sám napíše, ho může obejít. Mezery ve vzoru nic neznamenají ((?x)).
+[[rule]]
+id = "shell-mass-kill"
+tool = "shell"
+command_regex = '''(?xi)
+  # podle jména nebo filtru
+  \btaskkill(\.exe)?\b [^;|\r\n]* \s [/-]{1,2} (im|fi)\b
+| \b(Stop-Process|spps)\b [^;|\r\n]* \s -n(a|am|ame)?\b
+| \bkill\b [^;|\r\n]* \s -name\b
+| (^|[;&|({"'\r\n]) \s* ((sudo|wsl)\s+)? (pkill|killall)(\.exe)? \s+ \S
+| \bwmic(\.exe)?\s+process\b [^;|\r\n]* \b(delete|terminate)\b
+  # výpis procesů a potom ukončení toho, co z něj vypadlo
+| \b(Get-Process|gps)\s*[|]\s*(Stop-Process|spps|kill)\b
+| ( \b(Get-Process|gps)\b ( \s+-(n|m|f|e|in)\w* | \s+[^\s-] | \s*[|);}\r\n] )
+  | \b(ps|pgrep|pidof|tasklist)\b | \bWin32_Process\b | \bGetProcesses(ByName)?\b | \bprocess_iter\b )
+  [\s\S]*
+  ( [|]\s*(Stop-Process|spps|kill)\b
+  | \b(Stop-Process|spps|kill|taskkill)\b [^;|>\r\n]* [\s,=][$(@%`]
+  | \bxargs\b [^;|\r\n]* \bkill\b
+  | \.(Kill|terminate)\s*\( | \bTerminate\b )
+  # totéž obráceně: Stop-Process -Id (Get-Process chrome).Id
+| \b(Stop-Process|spps|kill|taskkill)\b [^;|\r\n]* [(`] \s* (Get-Process|gps|ps|pgrep|pidof|tasklist)\b
+'''
+action = "deny"
+reason = "hromadné ukončení programů by zavřelo i cizí programy; ukonči jen to, co jsi sám spustil: úlohu na pozadí přes shell_job (kill), jinak jeden proces podle čísla (Stop-Process -Id)"
+
 # Schvalování a potvrzení důvěry patří uživateli. Bez zákazu by si je agent v režimu auto udělal sám
 # (přidáno 26. 12. 2026).
 [[rule]]

@@ -199,7 +199,7 @@ export const enConfig: Record<string, string> = {
   "media.video.ffmpeg_dir": "folder with ffmpeg and ffprobe; empty = the downloaded one, otherwise PATH",
   "media.video.font": "font for captions (TTF); empty = system font",
   "connectors.telegram.mode": "default mode; /rezim switches only between `modes`",
-  "connectors.telegram.approvals": "approval requests (also from the desktop and API) come here too",
+  "connectors.telegram.approvals": "approval requests from the desktop and API come here too; work given from the chat always asks here",
   "connectors.telegram.approvals_after_s": "requests from elsewhere (such as the window) come only after this many seconds without an answer; 0 = at once",
   "connectors.telegram.notify_tasks": "results of scheduled tasks",
   "connectors.telegram.max_age_s": "older messages (the daemon wasn't running) aren't carried out",

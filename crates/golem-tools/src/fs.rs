@@ -668,10 +668,15 @@ impl Tool for EditTool {
                      Neopakuj ji a pokračuj dalším krokem."
                 )));
             }
+            let near = near_matches(&content, &src_old);
+            let from = if near.is_empty() {
+                "nic podobného v něm není, přečti si ho znovu nástrojem read"
+            } else {
+                "zkopíruj ho z aktuálního obsahu níže"
+            };
             return Err(ToolError::Failed(format!(
                 "old_text v {shown} nenalezen ani přibližně. Musí odpovídat souboru (bez čísel řádků \
-                 z read); zkopíruj ho z aktuálního obsahu níže a pošli 1–5 řádků.{}",
-                near_matches(&content, &src_old)
+                 z read); {from} a pošli 1–5 řádků.{near}"
             )));
         }
         if count > 1 && !a.replace_all {
@@ -967,6 +972,10 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.contains("Nejpodobnější místo (řádky 2–3"), "{err}");
+        // v souboru není nic podobného → neodkazovat na výpis, který nepřijde
+        let args = json!({"path": "a.py", "old_text": "<svg viewBox>", "new_text": "x"});
+        let err = call(&e, &mut ctx, args).await.unwrap_err();
+        assert!(err.contains("nástrojem read") && !err.contains("níže"), "{err}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

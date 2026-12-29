@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
-use crate::chatbot::{BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender, split_message};
+use crate::chatbot::{Attachment, BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender, split_message};
 use crate::hub::Hub;
 use crate::link::{BotInfo, ChatApp};
 
@@ -64,17 +64,28 @@ impl Api {
 
     /// `path` se do chyb nepíše: u odpovědí na příkazy obsahuje jednorázový token.
     async fn call(&self, method: Method, what: &str, path: &str, body: Option<Value>) -> anyhow::Result<Value> {
+        self.request(method, what, path, |r| match &body {
+            Some(b) => r.json(b),
+            None => r,
+        })
+        .await
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        what: &str,
+        path: &str,
+        fill: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+    ) -> anyhow::Result<Value> {
         for attempt in 0.. {
-            let mut r = self
+            let r = self
                 .http
                 .request(method.clone(), format!("{}{path}", self.base))
                 .header("Authorization", format!("Bot {}", self.token))
                 .header("User-Agent", concat!("DiscordBot (https://github.com/MindForgeSynaptix/Golem, ", env!("CARGO_PKG_VERSION"), ")"))
                 .timeout(Duration::from_secs(30));
-            if let Some(b) = &body {
-                r = r.json(b);
-            }
-            let r = r.send().await.map_err(|e| anyhow!("Discord {what}: {}", e.without_url()))?;
+            let r = fill(r).send().await.map_err(|e| anyhow!("Discord {what}: {}", e.without_url()))?;
             let status = r.status();
             if status.as_u16() == 204 {
                 return Ok(Value::Null);
@@ -182,6 +193,17 @@ impl Channel for Api {
         let body = json!({"content": text, "components": components(buttons), "allowed_mentions": {"parse": []}});
         self.call(Method::PATCH, "úprava zprávy", &format!("/channels/{channel}/messages/{msg}"), Some(body)).await?;
         Ok(())
+    }
+
+    async fn send_file(&self, chat: &str, file: &Attachment, caption: &str) -> anyhow::Result<()> {
+        let channel = self.channel(chat).await?;
+        let about = json!({"content": caption, "allowed_mentions": {"parse": []}});
+        let (kind, body) = file.multipart(&[("payload_json", about.to_string())], "files[0]");
+        self.request(Method::POST, "příloha", &format!("/channels/{channel}/messages"), |r| {
+            r.header("content-type", kind.as_str()).body(body.clone()).timeout(Duration::from_secs(180))
+        })
+        .await
+        .map(|_| ())
     }
 
     async fn typing(&self, chat: &str) {

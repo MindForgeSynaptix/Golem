@@ -22,6 +22,8 @@ pub struct Wish {
     pub public: bool,
     /// Uživatel chce zkontrolovat pravopis hotového textu.
     pub review: bool,
+    /// Uživatel řeší jiný jazyk nebo jiné písmo, cizí slova v odpovědi mají být.
+    pub languages: bool,
 }
 
 /// Paměť relace.
@@ -57,6 +59,13 @@ static WRITE: LazyLock<Regex> = LazyLock::new(|| {
 static REVIEW: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)\b(pravopis\w*|překlep\w*|gramati\w*|hrubk\w*|korektur\w*|spelling|spell-?check\w*|typos?|proofread\w*|grammar)\b")
 });
+static LANGUAGES: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i)\b(přelož\w*|přeložit|překlad\w*|translat\w+|cizí\w* (jazy\w+|řeč\w*|písm\w*)|azbuk\w*|cyril\w*|hiragan\w*|katakan\w*|kanji|",
+        r"rusk\w*|rušti\w*|ruštin\w*|ukrajin\w*|bulhar\w*|srbsk\w*|srbšti\w*|čínsk\w*|čínšti\w*|japon\w*|korej\w*|řeck\w*|řečti\w*|arab\w*|hebrej\w*|",
+        r"russian|ukrainian|bulgarian|serbian|chinese|japanese|korean|greek|arabic|hebrew|cyrillic|unicode)\b",
+    ))
+});
 /// Text, který si uživatel žádá psaním knihy apod., pokračuje i ve zprávách „ještě ho zkrať“.
 const LOOK_BACK: usize = 3;
 
@@ -65,7 +74,9 @@ pub fn wish(prompts: &[String]) -> Wish {
     let last = prompts.last().map(String::as_str).unwrap_or("");
     let review = REVIEW.is_match(last);
     let public = prompts.iter().rev().take(LOOK_BACK).any(|p| PUBLIC.is_match(p) && WRITE.is_match(p));
-    Wish { public: public || review, review }
+    let recent = || prompts.iter().rev().take(LOOK_BACK);
+    let languages = recent().any(|p| LANGUAGES.is_match(p) || golem_tools::spell::has_other_script(p));
+    Wish { public: public || review, review, languages }
 }
 
 /// Soubor s textem pro lidi, ne s kódem nebo daty.
@@ -107,8 +118,21 @@ fn list(text: &str, found: &[Finding]) -> String {
 
 impl Told {
     /// Podezřelá slova, o kterých model ještě nerozhodl.
+    /// Text pro ostatní se kontroluje i na zatoulaná anglická slova.
     pub fn check(&self, sp: &Speller, text: &str) -> Vec<Finding> {
-        sp.check(text).into_iter().filter(|f| !self.kept.contains(&f.bad.to_lowercase())).collect()
+        let found = sp.check_with(text, self.wish.public && !self.wish.languages).into_iter();
+        found.filter(|f| !self.kept.contains(&f.bad.to_lowercase()) && !(f.stray && self.wish.languages)).collect()
+    }
+
+    /// Co opravit v odpovědi v chatu: v textu pro ostatní všechno, jinak jen slova jiným písmem.
+    pub fn check_answer(&self, sp: &Speller, text: &str) -> Vec<Finding> {
+        if self.wish.public {
+            return self.check(sp, text);
+        }
+        if self.wish.languages || !golem_tools::spell::has_other_script(text) {
+            return vec![];
+        }
+        self.check(sp, text).into_iter().filter(|f| f.stray).collect()
     }
 
     /// Zapamatuje si slova, která model neopravil.
@@ -130,8 +154,9 @@ impl Told {
     }
 
     /// Kontrola hotového textu, o kterou uživatel stojí: seznam k výsledku nástroje `read`.
-    pub fn review(&self, sp: &Speller, tool: &str, output: &str) -> String {
-        if tool != "read" || !self.wish.review {
+    pub fn review(&self, sp: &Speller, tool: &str, args: &Value, output: &str) -> String {
+        // „oprav překlep v kódu“ je taky přání, zdrojový kód ale slovník jen mate
+        if tool != "read" || !self.wish.review || !prose_file(args["path"].as_str().unwrap_or("")) {
             return String::new();
         }
         let found = self.check(sp, output);
@@ -146,42 +171,64 @@ impl Told {
     }
 }
 
-pub const SYSTEM: &str = "Jsi korektor češtiny a angličtiny. Dostaneš slova, která slovník nezná, každé s kouskem věty a s návrhy oprav. \
-    U každého rozhodni podle věty, jestli je to chyba. Chybějící háček nebo čárka je chyba vždy. Vypiš jen chyby, každou na vlastní řádek ve tvaru\nšpatně → správně\n\
-    Správné slovo smí být i jiné než návrh, musí ale sedět do věty. Slovní druh, pád a rod neměň. Jména, značky, odborné, cizí a záměrné \
-    výrazy vynech. Nic nevysvětluj. Když žádná chyba není, napiš jen: nic";
+pub const SYSTEM: &str = "Jsi korektor češtiny a angličtiny. Dostaneš očíslovaná podezřelá slova, každé s kouskem věty, ve které stojí, a někdy s návrhy.\n\
+    Oprav:\n\
+    - slovo s písmeny jiného písma (azbuka, čínština) vždycky, nahraď ho českým slovem, které do věty patří\n\
+    - anglické slovo, které se do české věty zatoulalo omylem a má běžný český výraz\n\
+    - slepená slova, chybějící háčky a čárky, překlepy, neexistující tvary\n\
+    Nech být: jména, značky, odborné a v češtině zavedené výrazy, nářečí a slova, která tak autor napsal schválně.\n\
+    Oprava musí sedět do věty; pád, rod a slovní druh neměň. Odpověz řádkem pro každé číslo: číslo → oprava, nebo číslo → nic. Nic nevysvětluj.\n\n\
+    Příklad\n\
+    1. dnesráno   (…Přijeli dnesráno vlakem…)\n\
+    2. очень   (…Byl to очень hezký den…)\n\
+    3. Novotňák   (…Novotňák otevírá v osm…)\n\
+    4. however   (…Pršelo, however jsme šli ven…)\n\
+    5. server   (…Restartujte server a zkuste to znovu…)\n\
+    Odpověď\n\
+    1 → dnes ráno\n\
+    2 → velmi\n\
+    3 → nic\n\
+    4 → přesto\n\
+    5 → nic";
 
 /// Zadání pro model: jen podezřelá slova, ne celý text.
 pub fn ask(text: &str, found: &[Finding]) -> String {
-    list(text, found).trim_start().to_string()
+    let lines = list(text, found);
+    let numbered = lines.trim_start().split("\n- ").enumerate().map(|(i, l)| format!("{}. {}", i + 1, l.trim_start_matches("- ")));
+    numbered.collect::<Vec<_>>().join("\n")
 }
 
-/// Opravy z odpovědi modelu: jen pro slova ze seznamu a jen za to, co slovník uzná a co je původnímu blízko.
+/// Opravy z odpovědi modelu: jen pro slova ze seznamu a jen za to, co slovník uzná a co je původnímu blízko
+/// (zatoulané slovo jiného jazyka se opravě podobat nemusí).
 pub fn answers(sp: &Speller, found: Vec<Finding>, reply: &str) -> Vec<(Finding, String)> {
     let clean = |s: &str| s.trim_matches(|c: char| !c.is_alphabetic()).to_string();
-    let pairs: Vec<(String, String)> = reply
+    // „3 → oprava“; některé odpovědi opakují i slovo: „3 → slovo → oprava“, „slovo → oprava“
+    let pairs: Vec<(Option<usize>, String, String)> = reply
         .lines()
-        .filter_map(|l| l.split_once('→').or_else(|| l.split_once("->")))
-        .map(|(a, b)| (clean(a).to_lowercase(), clean(b.split(['(', '/']).next().unwrap_or(""))))
+        .map(|l| l.replace("->", "→"))
+        .filter_map(|l| {
+            let (a, b) = l.split_once('→')?;
+            let number = a.trim_matches(|c: char| !c.is_ascii_digit()).parse().ok().filter(|_| !a.contains(char::is_alphabetic));
+            let to = b.rsplit('→').next().unwrap_or(b).split(['(', '/']).next().unwrap_or("");
+            Some((number, clean(a).to_lowercase(), clean(to)))
+        })
         .collect();
     found
         .into_iter()
-        .filter_map(|f| {
+        .enumerate()
+        .filter_map(|(i, f)| {
             let bad = f.bad.to_lowercase();
-            let to = pairs.iter().find(|(a, _)| *a == bad).map(|(_, b)| b.clone())?;
-            // „po传统ní“: do slova se zamíchalo cizí písmo, podoba nic neříká
-            let close = foreign(&f.bad)
+            let to = pairs.iter().find(|(n, a, _)| *n == Some(i + 1) || *a == bad).map(|(_, _, b)| b.clone())?;
+            if to.to_lowercase() == "nic" || golem_tools::spell::has_other_script(&to) {
+                return None;
+            }
+            let words = to.split(' ').count();
+            let close = (f.stray && words <= 3)
                 || f.suggest.contains(&to.to_lowercase())
-                || (similar::TextDiff::from_chars(bad.as_str(), to.to_lowercase().as_str()).ratio() >= 0.7
-                    && to.split(' ').count() <= f.bad.split(' ').count() + 1);
+                || (similar::TextDiff::from_chars(bad.as_str(), to.to_lowercase().as_str()).ratio() >= 0.7 && words <= f.bad.split(' ').count() + 1);
             (to != f.bad && close && sp.accepts(&to)).then_some((f, to))
         })
         .collect()
-}
-
-/// Jsou ve slově písmena mimo latinku?
-fn foreign(word: &str) -> bool {
-    word.chars().any(|c| c.is_alphabetic() && c > '\u{24F}')
 }
 
 #[cfg(test)]
@@ -208,6 +255,7 @@ mod tests {
         assert!(!w(&["Napiš e-mail šéfovi", "díky", "kolik je hodin", "a zítra?"]).public);
         assert!(w(&["Zkontroluj pravopis v dopis.txt"]).review);
         assert!(!w(&["Zkontroluj pravopis v dopis.txt", "díky"]).review);
+        assert!(w(&["Jak se rusky řekne dobrý den?"]).languages && w(&["co znamená 机制"]).languages && !w(&["Napiš dopis do Ostravy"]).languages);
     }
 
     /// Oprava musí být ve slovníku a blízko původnímu slovu; slovo s cizím písmem smí být jiné.
@@ -219,18 +267,38 @@ mod tests {
             std::fs::write(dir.join(f), text).unwrap();
         }
         let sp = Speller::open(&dir, &[]).unwrap();
-        let f = |bad: &str| Finding { bad: bad.into(), at: std::iter::once(0..bad.len()).collect(), suggest: vec![] };
+        let f = |bad: &str| Finding { bad: bad.into(), at: std::iter::once(0..bad.len()).collect(), suggest: vec![], stray: golem_tools::spell::has_other_script(bad) };
         let got = |bad: &str, reply: &str| answers(&sp, vec![f(bad)], reply).pop().map(|(_, to)| to);
         assert_eq!(got("nejak", "- **nejak** → `nějak`.").as_deref(), Some("nějak"));
         assert_eq!(got("nejak", "nejak -> auto"), None);
         assert_eq!(got("nejak", "nejak → nejaký"), None);
         assert_eq!(got("nejak", "nic"), None);
         assert_eq!(got("po传统ní", "po传统ní → po tradiční").as_deref(), Some("po tradiční"));
+        // číslované odpovědi; „nic“ a cizí písmo opravou nejsou
+        assert_eq!(got("nejak", "1 → nějak").as_deref(), Some("nějak"));
+        assert_eq!(got("nejak", "1. → nejak → nějak").as_deref(), Some("nějak"));
+        assert_eq!(got("прямо", "1 → auto").as_deref(), Some("auto"));
+        for none in ["1 → nic", "1 → nejak → nic", "2 → nějak", "1 → прям", "1 →"] {
+            assert_eq!(got("nejak", none), None, "{none}");
+        }
+        let two = "Ten nejak прямо přijel.";
+        assert_eq!(ask(two, &[Finding { at: std::iter::once(4..9).collect(), ..f("nejak") }, Finding { at: std::iter::once(10..20).collect(), ..f("прямо") }]).lines().map(|l| &l[..3]).collect::<Vec<_>>(), ["1. ", "2. "]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn only_sending_tools_and_prose_files() {
+        let dir = std::env::temp_dir().join(format!("golem-cteni-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, text) in [("cs_CZ.aff", "SET UTF-8\n"), ("cs_CZ.dic", "1\npes\n"), ("en_US.aff", "SET UTF-8\n"), ("en_US.dic", "1\nreceive\n")] {
+            std::fs::write(dir.join(f), text).unwrap();
+        }
+        let sp = Speller::open(&dir, &[]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let told = Told { wish: wish(&["Oprav překlep recieve v kódu i dokumentaci".into()]), ..Default::default() };
+        let review = |path: &str| told.review(&sp, "read", &serde_json::json!({"path": path}), "recieve");
+        assert!(review("docs/protokol.md").contains("receive") && review("net/client.py").is_empty());
+
         assert!(sends("mcp__gmail__send_message") && sends("mcp__slack__post-comment") && sends("mcp__gmail__create_draft"));
         assert!(!sends("mcp__video-prepis__get_transcript") && !sends("shell") && !sends("write"));
         assert!(prose_file("web/index.html") && prose_file("Kapitola 1.md") && !prose_file("src/main.rs") && !prose_file("data.json"));

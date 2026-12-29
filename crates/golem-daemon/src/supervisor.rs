@@ -213,7 +213,7 @@ impl Supervisor {
     }
 
     /// Hlavní smyčka; skončí po signálu `shutdown` (true) nebo ve stavu `Failed`.
-    pub async fn run(self, mut shutdown: watch::Receiver<bool>) {
+    pub async fn run(mut self, mut shutdown: watch::Receiver<bool>) {
         let mut restarts: Vec<Instant> = vec![];
         let mut attempt: u32 = 0;
         let mut pause = self.pause.subscribe();
@@ -255,12 +255,19 @@ impl Supervisor {
             }
 
             attempt += 1;
+            let log_from = std::fs::metadata(&self.spec.log_path).map_or(0, |m| m.len());
             let outcome = self.run_once(attempt, &mut shutdown).await;
-            let reason = match outcome {
+            let mut reason = match outcome {
                 Outcome::Shutdown => break,
                 Outcome::Paused => continue,
                 Outcome::Exited(r) => r,
             };
+            if out_of_gpu_memory(&self.spec.log_path, log_from) {
+                reason = "došla paměť grafické karty".into();
+                if let Some(mib) = smaller_cache(&mut self.spec.args) {
+                    reason = format!("{reason}, cache expertů zmenšuju na {mib} MiB");
+                }
+            }
             let now = Instant::now();
             restarts.retain(|t| now.duration_since(*t) < self.policy.window);
             restarts.push(now);
@@ -413,6 +420,32 @@ impl Supervisor {
     }
 }
 
+/// Skončil poslední běh na nedostatku paměti karty? `from` = délka logu před jeho startem.
+fn out_of_gpu_memory(log: &std::path::Path, from: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let tail = || -> std::io::Result<Vec<u8>> {
+        let mut f = std::fs::File::open(log)?;
+        let start = f.metadata()?.len().saturating_sub(16 * 1024).max(from);
+        f.seek(SeekFrom::Start(start))?;
+        let mut buf = vec![];
+        f.read_to_end(&mut buf)?;
+        Ok(buf)
+    };
+    let text = tail().map(|b| String::from_utf8_lossy(&b).to_lowercase());
+    text.is_ok_and(|t| t.contains("cuda") && t.contains("out of memory"))
+}
+
+/// Velikost cache se počítá podle volné paměti při startu; když kartu mezitím zabere jiný program
+/// (třeba 3D hra v prohlížeči), stejně velká by spadla znovu.
+fn smaller_cache(args: &mut [String]) -> Option<u32> {
+    const STEP: u32 = 300;
+    let at = args.iter().position(|a| a == "--moe-cache-mib")? + 1;
+    let now: u32 = args.get(at)?.parse().ok()?;
+    let less = now.checked_sub(STEP).filter(|n| *n > 0)?;
+    args[at] = less.to_string();
+    Some(less)
+}
+
 fn exit_text(st: std::io::Result<std::process::ExitStatus>) -> String {
     match st {
         Ok(s) => s
@@ -535,6 +568,38 @@ srv.serve_forever()
             "{}",
             store.count().await.unwrap()
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Po pádu na paměť karty se další start pokusí o menší cache, jiný pád ji nemění.
+    #[tokio::test]
+    async fn running_out_of_gpu_memory_makes_the_cache_smaller() {
+        let mut none = vec!["--port".to_string(), "1".into()];
+        assert_eq!(smaller_cache(&mut none), None);
+        let mut small = vec!["--moe-cache-mib".to_string(), "300".into()];
+        assert_eq!(smaller_cache(&mut small), None);
+
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("golem-sup-oom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = spec(&py, free_port(), 0.0, &dir);
+        // s cache nad 1 000 MiB spadne, s menší běží; starší záznam o paměti v logu nevadí
+        s.args[1] = format!(
+            "import sys\nif int(sys.argv[4]) > 1000:\n    sys.exit('CUDA error: out of memory')\n{FAKE}"
+        );
+        s.args.extend(["--moe-cache-mib".into(), "1200".into()]);
+        std::fs::write(&s.log_path, "CUDA error: out of memory\n").unwrap();
+        let from = std::fs::metadata(&s.log_path).unwrap().len();
+        assert!(!out_of_gpu_memory(&s.log_path, from));
+        let store = Arc::new(golem_store::SqliteStore::in_memory().await.unwrap());
+        let (sup, mut rx) = Supervisor::new(s, fast_policy(), Some(store));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(sup.run(stop_rx));
+        let state = wait_for(&mut rx, |s| matches!(s, ProcState::Restarting { .. })).await;
+        assert!(format!("{state:?}").contains("zmenšuju na 900 MiB"), "{state:?}");
+        wait_for(&mut rx, |s| matches!(s, ProcState::Ready { .. })).await;
+        stop_tx.send(true).unwrap();
+        task.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

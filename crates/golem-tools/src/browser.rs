@@ -336,15 +336,38 @@ async fn press(page: &Page, key: &chromiumoxide::keys::KeyDefinition, down: bool
     page.execute(cmd.build()?).await.map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// Chyba skriptu čitelně: zpráva se začátkem zásobníku a místo ve skriptu, ne výpis struktury.
+fn script_error(d: &chromiumoxide::cdp::js_protocol::runtime::ExceptionDetails) -> String {
+    let thrown = d.exception.as_ref().and_then(|x| {
+        let text = x.description.clone().or_else(|| {
+            x.value.as_ref().map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string))
+        })?;
+        Some(text.lines().take(4).map(str::trim_end).collect::<Vec<_>>().join("\n"))
+    });
+    let message = thrown.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| d.text.clone());
+    format!("{message}\n(řádek {}, sloupec {})", d.line_number + 1, d.column_number + 1)
+}
+
+/// Skript se vůbec nespustil, protože nejde přeložit. `JSON.parse` za běhu hází taky `SyntaxError`,
+/// ale tam už část skriptu proběhla a druhé spuštění by ji zopakovalo.
+fn not_compiled(e: &chromiumoxide::error::CdpError) -> bool {
+    matches!(e, chromiumoxide::error::CdpError::JavascriptException(d)
+        if d.stack_trace.is_none() && !d.text.contains("in promise") && script_error(d).starts_with("SyntaxError"))
+}
+
 /// Spustí výraz ve stránce a počká na jeho výsledek.
 async fn eval(page: &Page, js: &str) -> Result<serde_json::Value, String> {
     let ask = EvaluateParams::builder().expression(js).await_promise(true).return_by_value(true).build()?;
     let mut done = page.evaluate_expression(ask.clone()).await;
     // `await` na nejvyšší úrovni a opakované `let` umí jen režim konzole, ten zas nepočká na vrácený Promise
-    if done.as_ref().is_err_and(|e| e.to_string().contains("SyntaxError")) {
+    if done.as_ref().is_err_and(not_compiled) {
         done = page.evaluate_expression(EvaluateParams { repl_mode: Some(true), ..ask }).await;
     }
-    Ok(done.map_err(|e| e.to_string())?.value().cloned().unwrap_or(serde_json::Value::Null))
+    let done = done.map_err(|e| match &e {
+        chromiumoxide::error::CdpError::JavascriptException(d) => script_error(d),
+        _ => e.to_string(),
+    })?;
+    Ok(done.value().cloned().unwrap_or(serde_json::Value::Null))
 }
 
 /// Smaže dočasné profily (`golem-browser-<pid>-<n>`) po procesech GOLEMu, které už neběží.
@@ -1940,7 +1963,14 @@ mod tests {
         assert!(js("1 + 1", &mut ctx).await.unwrap().ends_with("Výsledek: 2"));
         assert!(js("await Promise.resolve({a: [1]})", &mut ctx).await.unwrap().ends_with(r#"{"a":[1]}"#));
         let e = js("neni.co", &mut ctx).await.unwrap_err();
-        assert!(e.contains("neni is not defined"), "{e}");
+        assert!(e.contains("neni is not defined") && e.contains("(řádek 1, sloupec 1)") && !e.contains("ExceptionDetails"), "{e}");
+        assert!(js("await Promise.reject('došly náboje')", &mut ctx).await.unwrap_err().contains("došly náboje"));
+        assert!(js("let x = ;", &mut ctx).await.unwrap_err().contains("SyntaxError"));
+        // chyba za běhu skript nespustí podruhé
+        js("window.beh = 0", &mut ctx).await.unwrap();
+        assert!(js("window.beh++; JSON.parse('{')", &mut ctx).await.unwrap_err().contains("SyntaxError"));
+        assert!(js("(async () => { window.beh++; JSON.parse('{') })()", &mut ctx).await.unwrap_err().contains("SyntaxError"));
+        assert!(js("window.beh", &mut ctx).await.unwrap().ends_with("Výsledek: 2"));
         run("browser_key", json!({"key": "w+Shift", "hold_s": 0.2}), &mut ctx).await.unwrap();
         run("browser_key", json!({"key": "space"}), &mut ctx).await.unwrap();
         let keys = js("stisky.join()", &mut ctx).await.unwrap();

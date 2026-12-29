@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use crate::chatbot::{BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender};
+use crate::chatbot::{Attachment, BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender};
 use crate::hub::Hub;
 use crate::link::{BotInfo, ChatApp};
 
@@ -49,12 +49,18 @@ impl BotApi {
     }
 
     pub async fn call(&self, method: &str, body: Value, timeout: Duration) -> anyhow::Result<Value> {
+        self.result(method, self.http.post(format!("{}/{method}", self.base)).json(&body).timeout(timeout)).await
+    }
+
+    async fn upload(&self, method: &str, field: &str, fields: &[(&str, String)], file: &Attachment) -> anyhow::Result<()> {
+        let (kind, body) = file.multipart(fields, field);
+        let request = self.http.post(format!("{}/{method}", self.base)).header("content-type", kind).body(body);
+        self.result(method, request.timeout(Duration::from_secs(180))).await.map(|_| ())
+    }
+
+    async fn result(&self, method: &str, request: reqwest::RequestBuilder) -> anyhow::Result<Value> {
         // chyby bez URL – obsahuje token
-        let r = self
-            .http
-            .post(format!("{}/{method}", self.base))
-            .json(&body)
-            .timeout(timeout)
+        let r = request
             .send()
             .await
             .map_err(|e| anyhow!("Telegram {method}: {}", e.without_url()))?;
@@ -115,6 +121,24 @@ impl Channel for BotApi {
         match self.call("editMessageText", body, Duration::from_secs(30)).await {
             Err(e) if !e.to_string().contains("not modified") => Err(e),
             _ => Ok(()),
+        }
+    }
+
+    async fn send_file(&self, chat: &str, file: &Attachment, caption: &str) -> anyhow::Result<()> {
+        // ID ověřit, ať do formuláře nejde nic jiného než číslo
+        let chat: i64 = chat.parse()?;
+        let (method, field) = match file.mime {
+            // obrázek nad 10 MB Telegram jako fotku nevezme, jako soubor ano
+            m if m.starts_with("image/") && file.bytes.len() < 10_000_000 => ("sendPhoto", "photo"),
+            "video/mp4" => ("sendVideo", "video"),
+            "audio/mpeg" => ("sendAudio", "audio"),
+            _ => ("sendDocument", "document"),
+        };
+        let fields = [("chat_id", chat.to_string()), ("caption", caption.to_string())];
+        match self.upload(method, field, &fields, file).await {
+            // fotku s neobvyklými rozměry odmítne, jako soubor projde
+            Err(_) if method == "sendPhoto" => self.upload("sendDocument", "document", &fields, file).await,
+            r => r,
         }
     }
 
@@ -263,7 +287,9 @@ mod tests {
                 "/{bot}/{method}",
                 axum::routing::post(
                     |State(m): State<Arc<Mock>>, AxPath((bot, method)): AxPath<(String, String)>,
-                     axum::Json(body): axum::Json<Value>| async move {
+                     body: axum::body::Bytes| async move {
+                        let body: Value = serde_json::from_slice(&body)
+                            .unwrap_or_else(|_| json!({"form": String::from_utf8_lossy(&body)}));
                         if bot != "bottest-token" {
                             return axum::Json(json!({"ok": false, "description": "Unauthorized"}));
                         }
@@ -320,6 +346,10 @@ mod tests {
     }
 
     async fn bot_waiting(public: Option<PublicBot>, approvals_after_s: u64) -> (Arc<ChatBot>, Arc<Mock>, Arc<Hub>, watch::Sender<bool>) {
+        bot_asking(public, true, approvals_after_s).await
+    }
+
+    async fn bot_asking(public: Option<PublicBot>, approvals: bool, approvals_after_s: u64) -> (Arc<ChatBot>, Arc<Mock>, Arc<Hub>, watch::Sender<bool>) {
         let (url, mock) = mock_api().await;
         let dir = std::env::temp_dir().join(format!("golem-tg-{}", ulid::Ulid::new()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -332,7 +362,7 @@ mod tests {
             project: Some(dir.to_string_lossy().to_string()),
             mode: "ask".into(),
             modes: vec!["ask".into(), "plan".into(), "accept-edits".into()],
-            approvals: true,
+            approvals,
             approvals_after_s,
             notify_tasks: true,
             max_age_s: 300,
@@ -426,6 +456,50 @@ mod tests {
         assert!(calls[2].1["text"].as_str().unwrap().ends_with("→ ✗ Zamítnuto"));
         assert_eq!(calls[2].1["message_id"], 100);
         let _ = stop.send(true);
+    }
+
+    /// Vypnuté žádosti platí pro práci odjinud. Úkol zadaný z Telegramu se tam ptá dál: 28. 12. 2026
+    /// jinak na povolení mlčky čekal, dokud ho uživatel nezastavil.
+    #[tokio::test]
+    async fn work_from_the_chat_always_asks_there() {
+        let (bot, mock, hub, stop) = bot_asking(None, false, 0).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let owner = OWNER.to_string();
+        bot.update_chat(&owner, |c| c.session_id = Some("moje".into()));
+        bot.active.lock().unwrap().insert(owner);
+        for (id, session) in [("R1", "z-okna"), ("R2", "moje")] {
+            let _ = hub.out.send(ServerMsg::ApprovalRequest {
+                request_id: id.into(),
+                session_id: Some(session.into()),
+                tool: "shell".into(),
+                args: json!({"command": "dir"}),
+                reason: "x".into(),
+                risk: golem_types::Risk::Medium,
+            });
+        }
+        wait_calls(&mock, 1).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let calls = mock.calls.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].1["reply_markup"]["inline_keyboard"][0][0]["callback_data"], "ap:R2:once");
+        let _ = stop.send(true);
+    }
+
+    /// Obrázek z odpovědi přijde jako fotka, zvuk jako skladba.
+    #[tokio::test]
+    async fn pictures_and_sounds_are_sent_as_files() {
+        let (url, mock) = mock_api().await;
+        let api = BotApi::new(&url, "test-token");
+        let file = |name: &str, mime| Attachment { name: name.into(), mime, bytes: b"OBSAH".to_vec() };
+        api.send_file("42", &file("a.png", "image/png"), "Plocha").await.unwrap();
+        api.send_file("42", &file("b.mp3", "audio/mpeg"), "").await.unwrap();
+        assert!(api.send_file("x\r\ny", &file("a.png", "image/png"), "").await.is_err());
+        let calls = mock.calls.lock().unwrap().clone();
+        assert_eq!(calls.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["sendPhoto", "sendAudio"]);
+        let form = calls[0].1["form"].as_str().unwrap();
+        for part in ["name=\"chat_id\"\r\n\r\n42\r\n", "Plocha", "name=\"photo\"; filename=\"a.png\"", "image/png\r\n\r\nOBSAH\r\n--golem"] {
+            assert!(form.contains(part), "{part}: {form}");
+        }
     }
 
     /// Na co uživatel odpoví v okně, to do Telegramu nechodí; co zůstane viset, přijde.

@@ -811,11 +811,12 @@ impl AgentRuntime {
                 true,
             )
             .await;
-            if session.spelling.wish.public
-                && turn.calls.is_empty()
+            if turn.calls.is_empty()
                 && turn.invalid_calls.is_empty()
                 && turn.finish != "length"
-                && let Some((text, _)) = self.fix_spelling(session, cfg, &turn.text).await
+                && let Some(sp) = &self.spelling
+                && let found = session.spelling.check_answer(sp, &turn.text)
+                && let Some((text, _)) = self.fix_spelling(session, cfg, &turn.text, found).await
             {
                 // kolik znaků už zobrazeného textu nahradit
                 let shown = turn.text.chars().count();
@@ -1166,9 +1167,14 @@ impl AgentRuntime {
     /// Opraví překlepy v textu, který půjde ven. Model se zeptá jen na slova, která slovník nezná
     /// (krátký samostatný dotaz mimo konverzaci); při chybě spojení nebo nesrozumitelné odpovědi
     /// zůstane text, jak je. Vrací opravený text a dvojice (špatně, správně).
-    async fn fix_spelling(&self, session: &mut Session, cfg: &RunConfig, text: &str) -> Option<(String, Vec<(String, String)>)> {
+    async fn fix_spelling(
+        &self,
+        session: &mut Session,
+        cfg: &RunConfig,
+        text: &str,
+        found: Vec<golem_tools::spell::Finding>,
+    ) -> Option<(String, Vec<(String, String)>)> {
         let sp = self.spelling.as_ref()?;
-        let found = session.spelling.check(sp, text);
         if found.is_empty() {
             return None;
         }
@@ -1574,8 +1580,15 @@ impl AgentRuntime {
         }
 
         // argumenty podle schématu (aliasy `file_path` → `path`, "42" → 42 …)
-        let (mut args, fixes) =
+        let (mut args, mut fixes) =
             golem_tools::repair::coerce_args(&tool.spec().input_schema, call.arguments.clone());
+        if call.name == "shell"
+            && args.get("cwd").is_none_or(Value::is_null)
+            && let Some(rest) = args["command"].as_str().and_then(|c| golem_tools::repair::drop_cd(c, &session.tool_ctx.cwd))
+        {
+            args["command"] = json!(rest);
+            fixes.push("cd do složky projektu vynechané".into());
+        }
         if !fixes.is_empty() {
             self.emit(
                 session,
@@ -1615,10 +1628,11 @@ impl AgentRuntime {
             args = new;
         }
         let mut spelling = String::new();
-        if self.spelling.is_some() {
+        if let Some(sp) = &self.spelling {
             for place in session.spelling.places(&call.name, &args) {
                 let Some(text) = args.pointer(&place).and_then(Value::as_str).map(str::to_string) else { continue };
-                let Some((fixed, pairs)) = self.fix_spelling(session, cfg, &text).await else { continue };
+                let found = session.spelling.check(sp, &text);
+                let Some((fixed, pairs)) = self.fix_spelling(session, cfg, &text, found).await else { continue };
                 // oprava překlepu v souboru se nesmí vrátit k původnímu znění
                 if args["old_text"].as_str() == Some(fixed.as_str()) {
                     continue;
@@ -1777,7 +1791,7 @@ impl AgentRuntime {
             .complete_inner(session, call, &tool, result, duration_ms)
             .await;
         if let Some(sp) = self.spelling.as_ref().filter(|_| ok) {
-            spelling.push_str(&session.spelling.review(sp, &call.name, &text));
+            spelling.push_str(&session.spelling.review(sp, &call.name, &call.arguments, &text));
         }
         // PostToolUse hooky: kontext (výsledek testů, lint…) k výsledku nástroje
         let post = self

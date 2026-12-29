@@ -6,6 +6,9 @@
 //!   (`file_path` → `path`, `old_string` → `old_text`), `"42"` → 42, `"true"` → true, pole
 //!   poslané jako řetězec s JSON → pole, hodnota enumu bez ohledu na velikost písmen.
 //!
+//! - [`drop_cd`]: zbytečné `cd <projekt>;` před příkazem. Příkaz v projektu běží sám od sebe a s předponou
+//!   by ho pravidla nepoznala (`cd …; cargo test` by se ptalo, `cargo test` ne).
+//!
 //! Oprava nikdy nemění význam: když si není jistá, nechá argumenty být a chybu ohlásí nástroj.
 
 use serde_json::{Map, Value};
@@ -118,6 +121,23 @@ const ARG_ALIASES: &[(&str, &str)] = &[
 ];
 
 /// Argumenty podle schématu; vrací opravené argumenty a popis změn (prázdný = beze změny).
+/// Příkaz bez úvodního přechodu do složky, ve které stejně poběží; `None` = nechat, jak je.
+pub fn drop_cd(command: &str, cwd: &std::path::Path) -> Option<String> {
+    static CD: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?is)^\s*(?:cd|chdir|sl|Set-Location)\s+(?:-(?:Literal)?Path\s+)?(?:"([^"$`\r\n]+)"|'([^'\r\n]+)'|([^\s;&|<>$`"'()]+))\s*(?:;|&&)\s*(\S.*)$"#,
+        )
+        .ok()
+    });
+    let c = CD.as_ref()?.captures(command)?;
+    let to = std::path::Path::new(c.get(1).or(c.get(2)).or(c.get(3))?.as_str());
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        let parts = |p: &std::path::Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+        if cfg!(windows) { parts(a) == parts(b) } else { a == b }
+    };
+    (to.is_absolute() && same(to, cwd)).then(|| c[4].to_string())
+}
+
 pub fn coerce_args(schema: &Value, args: Value) -> (Value, Vec<String>) {
     let mut changes = Vec::new();
     let out = coerce(schema, args, "", &mut changes);
@@ -287,6 +307,26 @@ mod tests {
         .iter()
         .map(|s| s.to_string())
         .collect()
+    }
+
+    #[test]
+    fn needless_cd_is_dropped() {
+        let here = std::path::Path::new(if cfg!(windows) { "C:/Práce/Můj projekt" } else { "/prace/projekt" });
+        let at = here.to_string_lossy();
+        for (command, want) in [
+            (format!("cd '{at}'; cargo test"), Some("cargo test")),
+            (format!("cd \"{at}/\" && python -m pytest -q\nls"), Some("python -m pytest -q\nls")),
+            (format!("Set-Location -Path '{at}' ; dir"), Some("dir")),
+            (format!("cd '{at}/web'; npm test"), None),
+            (format!("cd '{at}/..'; ls"), None),
+            ("cd web; npm test".into(), None),
+            (format!("cd '{at}'"), None),
+            (format!("echo 1; cd '{at}'; ls"), None),
+        ] {
+            assert_eq!(drop_cd(&command, here).as_deref(), want, "{command}");
+        }
+        #[cfg(windows)]
+        assert_eq!(drop_cd("cd c:\\práce\\projekt; ls", std::path::Path::new("C:/Práce/projekt")).as_deref(), Some("ls"));
     }
 
     #[test]

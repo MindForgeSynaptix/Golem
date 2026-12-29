@@ -40,10 +40,85 @@ pub trait Channel: Send + Sync {
     /// Odešle zprávu a vrátí její ID.
     async fn send(&self, chat: &str, text: &str, buttons: &Buttons) -> anyhow::Result<String>;
     async fn edit(&self, chat: &str, msg: &str, text: &str, buttons: &Buttons) -> anyhow::Result<()>;
+    /// Pošle obrázek, zvuk nebo video s popiskem.
+    async fn send_file(&self, chat: &str, file: &Attachment, caption: &str) -> anyhow::Result<()>;
     /// „píše…“
     async fn typing(&self, chat: &str);
     /// Někdo se právě spároval (třeba nabídka příkazů).
     async fn paired(&self) {}
+}
+
+/// Soubor ke zprávě.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+impl Attachment {
+    /// Tělo `multipart/form-data` (typ obsahu, bajty): textová pole a soubor v poli `field`.
+    pub(crate) fn multipart(&self, fields: &[(&str, String)], field: &str) -> (String, Vec<u8>) {
+        let boundary = format!("golem{}", ulid::Ulid::new());
+        let mut body = Vec::with_capacity(self.bytes.len() + 512);
+        for (name, value) in fields {
+            body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").bytes());
+        }
+        body.extend(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                self.name, self.mime
+            )
+            .bytes(),
+        );
+        body.extend(&self.bytes);
+        body.extend(format!("\r\n--{boundary}--\r\n").bytes());
+        (format!("multipart/form-data; boundary={boundary}"), body)
+    }
+}
+
+/// Obrázky a nahrávky, které agent ukazuje v odpovědi (`![popis](b3:…)`, `![popis](golem-media:…)`): text
+/// bez nich a soubory s popisem. Jen to, co ukáže i okno: obrázky z chatu a knihovna médií, jiné cesty ne.
+fn attachments(text: &str, blobs: &Path, library: &Path) -> (String, Vec<(Attachment, String)>) {
+    use golem_app::media::{MEDIA_SCHEME, chat_image, media_file};
+    let (mut out, mut files, mut rest) = (String::new(), Vec::new(), text);
+    while let Some(start) = rest.find("![") {
+        let tail = &rest[start + 2..];
+        let part = tail.split_once("](").and_then(|(alt, t)| Some((alt, t.split_once(')')?)));
+        let Some((alt, (src, after))) = part.filter(|(alt, (src, _))| !alt.contains('\n') && !src.contains('\n')) else {
+            out.push_str(&rest[..start + 2]);
+            rest = tail;
+            continue;
+        };
+        let path = match (src.strip_prefix("b3:"), src.strip_prefix(MEDIA_SCHEME)) {
+            (Some(hex), _) => chat_image(blobs, hex),
+            (_, Some(rel)) => media_file(library, rel),
+            _ => None,
+        };
+        let file = path.and_then(|p| std::fs::read(&p).ok().map(|b| (p, b))).and_then(|(p, bytes)| {
+            let (ext, mime) = match golem_tools::fs::image_mime(&bytes) {
+                Some("image/png") => ("png", "image/png"),
+                Some("image/jpeg") => ("jpg", "image/jpeg"),
+                _ => match p.extension()?.to_str()? {
+                    "mp4" => ("mp4", "video/mp4"),
+                    "mp3" => ("mp3", "audio/mpeg"),
+                    "wav" => ("wav", "audio/wav"),
+                    _ => return None,
+                },
+            };
+            Some(Attachment { name: format!("golem-{}.{ext}", files.len() + 1), mime, bytes })
+        });
+        match file {
+            Some(f) => {
+                out.push_str(&rest[..start]);
+                files.push((f, alt.trim().to_string()));
+            }
+            None => out.push_str(&rest[..rest.len() - after.len()]),
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    (out, files)
 }
 
 /// Kdo zprávu poslal.
@@ -274,7 +349,7 @@ pub const COMMANDS: [(&str, &str, Option<&str>); 7] = [
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct ChatState {
     project: Option<String>,
-    session_id: Option<String>,
+    pub(crate) session_id: Option<String>,
     pub(crate) mode: Option<String>,
     #[serde(default)]
     persona: Option<String>,
@@ -306,7 +381,7 @@ pub struct ChatBot {
     /// Vlastníci: z nastavení a kdo se spároval za běhu.
     owners: Mutex<HashSet<String>>,
     /// Chaty, ve kterých právě běží agent.
-    active: Mutex<HashSet<String>>,
+    pub(crate) active: Mutex<HashSet<String>>,
     /// Cizí uživatelé veřejného chatbota, kteří psali (smí dostat odpověď).
     pub(crate) public_chats: Mutex<HashSet<String>>,
     /// Časy jejich zpráv za poslední hodinu (limit).
@@ -326,6 +401,23 @@ pub struct Watchers {
     tasks: Vec<tokio::task::JoinHandle<()>>,
     /// Bot přijímá žádosti o schválení, pro agenta je to připojený klient.
     client: Option<Arc<Hub>>,
+}
+
+/// Po dobu práce zadané z chatu má agent koho se zeptat, i když je okno zavřené a žádosti
+/// odjinud se do chatu neposílají.
+struct Present(Arc<Hub>);
+
+impl Present {
+    fn new(hub: &Arc<Hub>) -> Self {
+        hub.client_connected();
+        Self(hub.clone())
+    }
+}
+
+impl Drop for Present {
+    fn drop(&mut self) {
+        self.0.client_disconnected();
+    }
 }
 
 impl Drop for Watchers {
@@ -797,9 +889,11 @@ impl ChatBot {
             self.send(chat, msg, None).await;
             return;
         }
+        let present = (who == Who::Owner).then(|| Present::new(&self.hub));
         let r = self
             .run_agent_inner(chat, &project, text, mode_override, persona, who)
             .await;
+        drop(present);
         if let Ok(mut a) = self.active.lock() {
             a.remove(chat);
         }
@@ -979,6 +1073,16 @@ impl ChatBot {
                 vec![("Napíšu připomínky".into(), "plan:feedback".into())],
             ]
         });
+        let env = hub.env();
+        let (reply, files) = attachments(&reply, &env.data_dir().join("blobs"), &golem_app::media::media_dir(env));
+        let mut failed = String::new();
+        for (file, about) in &files {
+            if let Err(e) = self.channel.send_file(chat, file, &head_chars(&redact(about), 900)).await {
+                tracing::warn!("{e}");
+                failed = format!("\n\n(Přílohu „{}“ se nepodařilo poslat, najdeš ji v okně Golema.)", head_chars(about, 80));
+            }
+        }
+        let reply = format!("{}{failed}", reply.trim_end());
         if !reply.trim().is_empty() {
             self.send_long(chat, &redact(&reply), keyboard).await;
         } else if keyboard.is_some() {
@@ -993,12 +1097,13 @@ impl ChatBot {
         let mut out = self.hub.out.subscribe();
         loop {
             match out.recv().await {
-                Ok(m @ ServerMsg::ApprovalRequest { .. }) if self.cfg.approvals => {
-                    // kdo sedí u okna, odpoví tam; sem přijde, jen co zůstalo viset
+                Ok(m @ ServerMsg::ApprovalRequest { .. }) => {
+                    // Práce zadaná odsud se ptá tady vždycky, jinak by mlčky čekala. Na ostatní odpoví,
+                    // kdo sedí u okna; sem přijde, jen co zůstalo viset, a jen když to uživatel chce.
                     let wait = self.cfg.approvals_after_s;
-                    if wait == 0 || self.runs(&m) {
+                    if self.runs(&m) || (self.cfg.approvals && wait == 0) {
                         self.send_approval(m).await;
-                    } else {
+                    } else if self.cfg.approvals {
                         let me = self.clone();
                         tokio::spawn(async move {
                             tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -1155,6 +1260,29 @@ mod tests {
         assert_eq!(tools_count(1), "1 nástroj");
         assert_eq!(tools_count(3), "3 nástroje");
         assert_eq!(tools_count(12), "12 nástrojů");
+    }
+
+    /// Obrázky z odpovědi se posílají jako soubory; co v knihovně není nebo vede jinam, zůstane textem.
+    #[test]
+    fn pictures_in_the_answer_become_files() {
+        let dir = std::env::temp_dir().join(format!("golem-att-{}", ulid::Ulid::new()));
+        let (hash, png) = ("ab".repeat(32), b"\x89PNG\r\n\x1a\nobsah");
+        let (blobs, library) = (dir.join("blobs"), dir.join("media"));
+        std::fs::create_dir_all(blobs.join("ab/ab")).unwrap();
+        std::fs::create_dir_all(library.join("2026-12")).unwrap();
+        std::fs::write(blobs.join("ab/ab").join(&hash), png).unwrap();
+        std::fs::write(library.join("2026-12/a.mp3"), "ID3").unwrap();
+        std::fs::write(dir.join("tajne.png"), png).unwrap();
+        let text = format!(
+            "Tady je plocha:\n\n![Plocha](b3:{})\n\na písnička ![ píseň ](golem-media:2026-12/a.mp3). Konec ![x](../tajne.png) ![y](b3:0123456789ab) ![",
+            &hash[..12]
+        );
+        let (rest, files) = attachments(&text, &blobs, &library);
+        assert_eq!(rest, "Tady je plocha:\n\n\n\na písnička . Konec ![x](../tajne.png) ![y](b3:0123456789ab) ![");
+        let got: Vec<_> = files.iter().map(|(f, about)| (f.name.as_str(), f.mime, about.as_str())).collect();
+        assert_eq!(got, [("golem-1.png", "image/png", "Plocha"), ("golem-2.mp3", "audio/mpeg", "píseň")]);
+        assert_eq!(files[0].0.bytes, png);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

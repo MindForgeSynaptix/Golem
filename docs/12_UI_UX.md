@@ -10,7 +10,7 @@
 | **Web UI** | stejný React build servírovaný démonem | přístup z jiného zařízení v LAN (token) |
 | **Android** | React z desktopu v tenké nativní aplikaci ([Golem-Android](https://github.com/MindForgeSynaptix/Golem-Android), ADR-022) | dálkové ovládání: chaty, průběh práce, schvalování, oznámení |
 | **Hlas** | overlay okno + globální zkratka | ovládání bez klávesnice |
-| **Telegram** | konektor (bot API) | chat s agentem, schvalování akcí, výsledky úloh, `/persona`, veřejný chatbot persony (F2 hotovo – [F2-telegram](../eval/reports/F2-telegram.md), [F2-persony](../eval/reports/F2-persony.md)) |
+| **Telegram** | konektor (bot API) | chat s agentem, schvalování akcí, obrázky a nahrávky z odpovědi, výsledky úloh, `/persona`, veřejný chatbot persony (F2 hotovo – [F2-telegram](../eval/reports/F2-telegram.md), [F2-persony](../eval/reports/F2-persony.md)) |
 | **Discord** | konektor (Gateway + REST) | totéž jako Telegram kromě veřejného chatbota: soukromé zprávy, tlačítka, příkazy z nabídky po `/` |
 | **OpenAI API / MCP** | golem-server | jiné aplikace (VS Code, Hermes…) mohou GOLEM používat jako model/nástroje |
 

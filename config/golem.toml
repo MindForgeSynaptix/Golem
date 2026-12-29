@@ -594,7 +594,7 @@ allowed_user_ids = []
 project = ""                           # složka, ve které bot pracuje, dokud nezvolíš jinou přes /projekt; prázdné = vybere se poslední používaná
 mode = "ask"                           # výchozí režim; /rezim přepne jen mezi `modes`
 modes = ["ask", "plan", "accept-edits"]
-approvals = true                       # žádosti o schválení (i z desktopu/API) chodí i sem
+approvals = true                       # žádosti o schválení z okna a API chodí i sem; práce zadaná z chatu se tu ptá vždycky
 approvals_after_s = 60                 # cizí žádost (třeba z okna) až po tolika sekundách bez odpovědi; 0 = hned
 notify_tasks = true                    # výsledky naplánovaných úloh
 max_age_s = 300                        # starší zprávy (démon neběžel) se nespustí

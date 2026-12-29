@@ -142,7 +142,7 @@ llama-server.exe
 | `--parallel 4 --kv-unified` | hlavní agent, subagenti a pomocné úlohy (shrnutí, paměť) nad sdíleným KV poolem |
 | `--batch 2048 --ubatch 1024` (s předvídáním 2048) | MoE s experty v RAM: větší ubatch = méně průchodů vahami při prefillu (Qwen3-Coder: 780 s → 334 s; Q2, první token po 7,7K: 10,1 → 8,2 s) |
 | `q8_0` KV | hybridní model má malou KV cache, q8_0 bez měřitelné ztráty |
-| `--cpu-moe --moe-cache-mib` | experti v RAM, nejpoužívanější v cache na kartě (kap. 2) |
+| `--cpu-moe --moe-cache-mib` | experti v RAM, nejpoužívanější v cache na kartě (kap. 2); po pádu na paměť karty ji démon při dalším startu zmenší o 300 MiB |
 | `--spec-type draft-mtp`, 2 návrhy | předvídání přes MTP hlavu, kterou má model v sobě |
 | `--load-mode none` | model celý v RAM, jen tak umí llama.cpp hledat experty rovnou na kartě |
 | `--fit on` | když se cache nevejde: llama.cpp sám rozloží vrstvy/experty mezi GPU a CPU s rezervou 1 GB |

@@ -190,7 +190,7 @@ def main() -> int:
     def t_json_schema():
         schema = {"type": "object", "properties": {"jmeno": {"type": "string"}, "vek": {"type": "integer"}},
                   "required": ["jmeno", "vek"], "additionalProperties": False}
-        resp, _ = chat(url, cfg, [{"role": "user", "content": "Vytáhni údaje: Jan Novák, 42 let, z Ostravy."}], "precise",
+        resp, _ = chat(url, cfg, [{"role": "user", "content": "Vytáhni údaje (jmeno = jméno i příjmení): Jan Novák, 42 let, z Ostravy."}], "precise",
                        response_format={"type": "json_schema", "json_schema": {"name": "osoba", "schema": schema, "strict": True}})
         text = msg(resp).get("content") or ""
         data = json.loads(text)

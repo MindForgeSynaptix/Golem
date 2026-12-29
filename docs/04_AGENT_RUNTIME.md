@@ -40,7 +40,8 @@ má limit za běh, aby se agent nikdy nezasekl; subagent dostane stejné pojistk
 | Opakované čtení | byte-identický výsledek téhož čtení (≥ 512 znaků) | místo výstupu odkaz „najdeš výše“ |
 | Cyklus | A,B,A,B (až perioda 4) bez změny souboru | jedno varování |
 
-Úspěšná změna souboru nuluje počítadla volání (opakované testy po opravě nejsou smyčka).
+Úspěšná změna souboru nuluje počítadla volání (opakované testy po opravě nejsou smyčka). Totéž pro stránku v prohlížeči
+udělá krok, který v ní ještě neproběhl: snímek nebo klik na `[1]` po jiném skriptu či adrese není opakování.
 
 **Oprava volání:** jméno nástroje (`Read`, `read_file`, `bash`, `functions.edit`, překlep ≥ 0,7)
 a argumenty podle schématu (`file_path` → `path`, `old_string` → `old_text`, `"42"` → 42,
@@ -123,6 +124,8 @@ knihovny přes přibalené `uv`), zkusmo spustí server a zapíše ho do `data/m
 soubor se servery; dovednosti modulu se přidají ke zdrojům dovedností. První je
 [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), přepisy a návody z videí i celé seznamy videí do složky. Kdo si ji zapojil sám
 (`config/mcp.local.json` a `[skills] external_dirs`), tomu platí dál jeho zapojení a obchod ji ukáže jako připojenou.
+[DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb) (vlastní hlasy, čtení, dabing) si od Golema půjčuje grafickou kartu
+přes `golem gpu run`: model se na dobu namlouvání odloží a pak vrátí. Souhlas s hlasem potvrzuje jen člověk v terminálu.
 Modul nemusí mít server: Pravopis jsou jen data pro funkci, kterou má Golem v sobě.
 
 **Kontrola pravopisu** (28. 12. 2026, `golem-tools/src/spell.rs`, `golem-agent/src/spelling.rs`): čeština a angličtina podle
@@ -139,6 +142,10 @@ Pravopis (4,4 MB; český je pod GNU GPL, proto není součástí programu). Bez
 Bezchybný text nestojí nic navíc (kontrola stránky trvá milisekundy). Když slovník něco najde, model dostane krátký dotaz
 mimo konverzaci jen s podezřelými slovy a kouskem věty, napíše dvojice `špatně → správně` a Golem je do textu dosadí. Přijme
 jen opravu, kterou slovník zná a která je původnímu slovu blízko; slovo, které model nechal být, se v relaci znovu neřeší.
+Od 29. 12. 2026 opravuje i zatoulaná slova jiného jazyka, která malý model občas vloží do české věty: jiné písmo („неудобství“ →
+„nepříjemnosti“) i v běžné odpovědi v chatu, osamocené anglické slovo („request na posun“ → „žádost“) a nesmysl, který se ničemu
+nepodobá, jen v textu pro ostatní. Citát, výčet jazyků a rozhovor o cizím jazyce nechá být. Seznam slov je číslovaný; na 37
+příkladech nový pokyn trefil 27–30 a žádné správné slovo nezkazil, původní cizí písmo většinou nechal.
 Původní postup (seznam chyb k výsledku nástroje) neobstál: model opravoval slovo po slovu a u článku na to spotřeboval 19 tahů.
 Událost `spelling.checked` má slova, opravy a čas; text v okně a v Telegramu nahradí `message.assistant.corrected`.
 

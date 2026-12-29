@@ -219,6 +219,9 @@ bez `;`, `&`, `|`, `<`, `>`, `$`, `(`, `)`, `` ` `` a bez dalších řádků; ji
 - Riziko, které uživatel přijal: chyba modelu nebo pokyn schovaný na webu může smazat soubory kdekoli, kam má uživatel přístup,
   nebo odeslat data ven. Vrátit jdou jen změny nástrojů `write` a `edit`. Zákazy příkazů jsou seznam vzorů, ne izolace; skutečné
   oddělení přinese až sandbox (kap. 5). Kdo chce dotazy, přepne chat na jiný režim.
+- Zákaz `shell-mass-kill` (rozhodnutí uživatele 29. 12. 2026, platí ve všech režimech): Golem neukončí programy hromadně podle
+  jména ani z výpisu procesů, aby nezavřel třeba Chrome s rozdělanou prací. Jeden proces podle čísla ukončit může; čí je,
+  pravidlo nepozná.
 - Zákaz `self-approve` hlídá příkazy, které jde poznat z textu; skript, který si Golem sám napíše, ho může obejít.
 
 ## 5a. Ovládání počítače (F4 ✅)

@@ -46,10 +46,10 @@ function Thumb({ src, size, onRemove }: { src: string; size: number; onRemove?: 
 /** Náhledy obrázků ze zprávy, z výsledku nástroje nebo připravených k odeslání. */
 export function ChatImages({ images, size = 120, onRemove }: { images: string[]; size?: number; onRemove?: (index: number) => void }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <span className="flex flex-wrap gap-2">
       {images.map((src, i) => (
         <Thumb key={src.slice(-80) + i} src={src} size={size} onRemove={onRemove && (() => onRemove(i))} />
       ))}
-    </div>
+    </span>
   );
 }

@@ -417,6 +417,9 @@ fn spawn_printer_opts(
     tokio::spawn(async move {
         let mut thinking_shown = false;
         let mut at_line_start = true;
+        // do souboru nebo roury jde až hotový text, ať je v něm opravený pravopis; v okně se píše průběžně
+        let live = std::io::IsTerminal::is_terminal(&std::io::stdout());
+        let mut held = String::new();
         loop {
             let ev = match rx.recv().await {
                 Ok(ev) => ev,
@@ -457,7 +460,11 @@ fn spawn_printer_opts(
             match ev.kind.as_str() {
                 "message.assistant.delta" => {
                     let t = text("text");
-                    print!("{t}");
+                    if live {
+                        print!("{t}");
+                    } else {
+                        held.push_str(&t);
+                    }
                     let _ = std::io::stdout().flush();
                     at_line_start = t.ends_with('\n');
                 }
@@ -469,6 +476,7 @@ fn spawn_printer_opts(
                         thinking_shown = true;
                     }
                 }
+                "message.assistant.corrected" if !live => held = text("text"),
                 // text už je vypsaný, stačí ukázat, co se v něm opravilo
                 "spelling.checked" if p["fixes"].as_array().is_some_and(|f| !f.is_empty()) => {
                     let fixes: Vec<String> = p["fixes"]
@@ -481,6 +489,8 @@ fn spawn_printer_opts(
                     at_line_start = true;
                 }
                 "message.assistant.done" => {
+                    print!("{}", std::mem::take(&mut held));
+                    let _ = std::io::stdout().flush();
                     if thinking_shown || show_thinking {
                         eprintln!();
                     }
@@ -592,13 +602,16 @@ fn spawn_printer_opts(
                     p["reinforced"].as_array().map_or(0, Vec::len),
                     p["superseded"].as_array().map_or(0, Vec::len)
                 ),
-                "model.retry" => eprintln!(
+                "model.retry" => {
+                    held.clear(); // rozepsaný text se generuje znovu
+                    eprintln!(
                     "\n  ⟳ spojení s modelem přerušeno ({}) – opakuji {}/{} za {} s",
                     first_line(&text("error"), 120),
                     p["attempt"],
                     p["max"],
                     p["delay_ms"].as_u64().unwrap_or(0).div_ceil(1000)
-                ),
+                    );
+                }
                 _ => {}
             }
         }

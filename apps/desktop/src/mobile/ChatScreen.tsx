@@ -14,7 +14,7 @@ import { LinkBanner, Status } from "./Status";
 import { folder, iconButton } from "./ui";
 
 export function ChatScreen() {
-  const { session, notice, newSession, archiveSession, project } = useGolem();
+  const { session, notice, newSession, archiveSession, project, draft } = useGolem();
   const items = useGolem((s) => s.items.length);
   const [rename, setRename] = useState(false);
   const title = session?.title?.trim() || tr("Nová relace");
@@ -58,7 +58,7 @@ export function ChatScreen() {
         <div className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-6">
           <img src={logo} alt="" className="head awake mb-4 h-[min(130px,18vh)] w-auto self-start" />
           <h2 className="font-display text-2xl font-semibold">{tr("Na čem budeme pracovat?")}</h2>
-          <p className="mt-1.5 text-chalk-dim">{tr("Golem pracuje na počítači ve složce projektu a před změnami se podle zvoleného režimu zeptá.")}</p>
+          <p className="mt-1.5 text-chalk-dim">{draft.mode === "auto" ? tr("Golem pracuje na počítači ve složce projektu sám a na nic se neptá. Jiný režim zvolíš u pole pro zprávu.") : tr("Golem pracuje na počítači ve složce projektu a před změnami se podle zvoleného režimu zeptá.")}</p>
         </div>
       )}
       <LinkBanner />

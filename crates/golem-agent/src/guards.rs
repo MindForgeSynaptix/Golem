@@ -376,10 +376,23 @@ pub struct LoopGuard {
     results: HashMap<String, u64>,
     recent: VecDeque<String>,
     cycle_warned: bool,
+    /// kroky ve stránce, které už proběhly (střídání dvou stejných kliků pořád je smyčka)
+    page_steps: std::collections::HashSet<String>,
 }
 
 fn call_key(call: &ToolCall) -> String {
     format!("{}:{}", call.name, call.arguments)
+}
+
+/// Nástroje, které mění stránku v prohlížeči.
+fn changes_page(tool: &str) -> bool {
+    matches!(tool, "browser_open" | "browser_eval" | "browser_click" | "browser_type" | "browser_key")
+}
+
+/// Klíč volání, jehož výsledek závisí na stavu stránky.
+fn is_page_call(key: &str) -> bool {
+    let tool = key.split(':').next().unwrap_or("");
+    tool == "browser_snapshot" || tool == "browser_click" || tool == "browser_key"
 }
 
 fn hash_text(s: &str) -> u64 {
@@ -396,6 +409,7 @@ impl LoopGuard {
         self.results.clear();
         self.recent.clear();
         self.cycle_warned = false;
+        self.page_steps.clear();
     }
 
     /// Byte-identický výsledek téhož čtení jako minule (≥ 512 znaků) → krátký odkaz místo
@@ -426,6 +440,12 @@ impl LoopGuard {
     /// Zaznamená volání a jeho chybu (`None` = úspěch).
     pub fn observe(&mut self, g: &Guards, call: &ToolCall, error: Option<&str>) -> LoopVerdict {
         let key = call_key(call);
+        // Nový krok ve stránce (jiný skript, adresa, prvek) ji změnil: další snímek nebo klik na [1]
+        // pak není opakování, i když má stejné argumenty.
+        if error.is_none() && changes_page(&call.name) && self.page_steps.insert(key.clone()) {
+            self.calls.retain(|k, _| !is_page_call(k));
+            self.recent.retain(|k| !is_page_call(k));
+        }
         let n = self.calls.entry(key.clone()).or_insert(0);
         *n += 1;
         // stejná klávesa se při zkoušení hry mačká opakovaně, smyčka je to až po mnoha stiscích
@@ -683,6 +703,44 @@ mod tests {
         assert!(
             matches!(lg.observe(&g, &b, None), LoopVerdict::Warn(ref w) if w.contains("v kruhu"))
         );
+    }
+
+    /// Snímek nebo klik na [1] po jiném skriptu či stránce není opakování (27. 12. 2026 kvůli tomu
+    /// Golem skončil rozdělanou kontrolu hry); klikání bez jiné změny opakování je.
+    #[test]
+    fn page_steps_between_the_same_calls_are_progress() {
+        let g = Guards::default();
+        let snap = call("browser_snapshot", json!({"image": true}));
+        let click = |i: u32| call("browser_click", json!({"ref": i}));
+        let mut lg = LoopGuard::default();
+        for i in 0..8 {
+            let js = call("browser_eval", json!({"js": format!("krok({i})")}));
+            for c in [&js, &snap, &click(1)] {
+                assert_eq!(lg.observe(&g, c, None), LoopVerdict::Ok, "{i} {}", c.name);
+            }
+        }
+        // tentýž skript dokola nic nového nepřináší
+        let stops = |calls: &[ToolCall]| {
+            let mut lg = LoopGuard::default();
+            (0..8).any(|_| {
+                calls
+                    .iter()
+                    .any(|c| matches!(lg.observe(&g, c, None), LoopVerdict::Stop(_)))
+            })
+        };
+        let js = call("browser_eval", json!({"js": "stav()"}));
+        assert!(stops(&[js, snap.clone()]));
+        assert!(stops(&[click(1), snap.clone()]));
+        assert!(stops(&[click(1), click(2)]));
+        // neúspěšný krok stránku nezměnil
+        let mut lg = LoopGuard::default();
+        let mut last = LoopVerdict::Ok;
+        for i in 0..5 {
+            let js = call("browser_eval", json!({"js": format!("chyba({i})")}));
+            lg.observe(&g, &js, Some(&format!("jiná chyba {i}")));
+            last = lg.observe(&g, &snap, None);
+        }
+        assert!(matches!(last, LoopVerdict::Stop(_)));
     }
 
     #[test]

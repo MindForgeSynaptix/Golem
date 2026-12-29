@@ -571,6 +571,64 @@ mod tests {
         assert_eq!(sh("git log; Remove-Item x"), "ask");
     }
 
+    /// Hromadné ukončení programů je zakázané v každém režimu, jeden proces podle čísla ne.
+    #[test]
+    fn mass_kill_is_denied() {
+        let e = engine();
+        use PermissionMode::*;
+        let sh = |c: &str, m| kind(&decide(&e, "shell", json!({"command": c}), m));
+        for bad in [
+            // skutečný příkaz modelu z 28. 12. 2026
+            "Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq \"C:/Chrome/chrome.exe\" } | Stop-Process -Force",
+            "taskkill /F /IM chrome.exe",
+            "taskkill.exe //im node.exe //f",
+            "cmd /c \"taskkill /fi \"\"IMAGENAME eq node.exe\"\"\"",
+            "Stop-Process -Name chrome -Force",
+            "stop-process -Force -n node",
+            "kill -Name chrome",
+            "pkill node",
+            "npm run build; pkill -f vite",
+            "bash -c 'killall python'",
+            "wmic process where name='chrome.exe' delete",
+            "Get-Process | Stop-Process",
+            "gps node | kill",
+            "Get-Process -Name node | ForEach-Object { Stop-Process -Id $_.Id }",
+            "Get-Process node | % { $_.Kill() }",
+            "(Get-Process chrome).Kill()",
+            "$p = Get-Process chrome\nStop-Process -Id $p.Id -Force",
+            "foreach ($p in Get-Process node) { taskkill /F /PID $p.Id }",
+            "Stop-Process -Id (Get-Process chrome).Id",
+            "[System.Diagnostics.Process]::GetProcessesByName('chrome') | % { $_.Kill() }",
+            "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Invoke-CimMethod -MethodName Terminate",
+            "kill -9 $(pgrep node)",
+            "ps aux | grep node | awk '{print $2}' | xargs kill -9",
+            "python -c \"import psutil; [p.kill() for p in psutil.process_iter()]; [p.kill() for p in x]\"",
+        ] {
+            for m in [Ask, AcceptEdits, Auto, SandboxYolo] {
+                assert_eq!(sh(bad, m), "deny", "{bad}");
+            }
+        }
+        for ok in [
+            "Stop-Process -Id 1234 -Force",
+            "taskkill /F /T /PID 1234",
+            "kill 1234",
+            "$p = Start-Process node server.js -PassThru; Start-Sleep 2; Stop-Process -Id $p.Id",
+            "Get-Process -Id $p.Id; Stop-Process -Id $p.Id",
+            "Get-Process chrome | Select-Object Id, Path",
+            "Get-Process node; Stop-Process -Id 1234 -Confirm:$false 2>$null",
+            "tasklist /FI \"IMAGENAME eq node.exe\"",
+            "tasklist | findstr node",
+            "ps",
+            "Get-Process | Sort-Object CPU -Descending | Select-Object -First 5",
+            "rg -n \"pkill\" src",
+            "npx kill-port 3000",
+            "cargo test skill -- --nocapture",
+            "Stop-Service demo",
+        ] {
+            assert_ne!(sh(ok, Auto), "deny", "{ok}");
+        }
+    }
+
     #[test]
     fn tainted_session_escalates_writes() {
         let e = engine();

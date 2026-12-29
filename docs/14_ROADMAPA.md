@@ -373,6 +373,7 @@ uvažování.
 **Moduly a zprávy z telefonu (25. 12. 2026):**
 
 - ✅ Obchod s moduly: nabídka `config/modules.toml`, instalace, vypnutí, oprava a odebrání z okna i `golem module`; první modul Transcripta vyzkoušený od stažení po shrnutí videa agentem (docs/04)
+- ✅ Modul DabbiDabb v obchodě (29. 12. 2026): vlastní hlasy se souhlasem, čtení s intonací a dabing videí (docs/04)
 - ✅ Kontrola pravopisu češtiny a angličtiny u textů pro ostatní (modul Pravopis, 28. 12. 2026): oprava před zápisem, odesláním a v odpovědi, běžný chat bez zdržení (docs/04)
 - ✅ Discord vedle Telegramu se společným jádrem a průvodcem; zkoušeno s náhradním serverem, skutečná brána Discordu odpověděla, přihlášení čeká na bota uživatele
 - WhatsApp zatím ne (rozhodnutí uživatele)
@@ -382,6 +383,10 @@ uvažování.
   osobnost jde změnit i v rozdělaném chatu; složka bota se vybírá, nepíše
 - ✅ hlas: přepis drží češtinu a zná jméno Goleme (chybných slov 37 → 29 %, `eval/reports/F9-hlas-prepis.md`)
 - ✅ Telegram a Discord: žádost o svolení z okna přijde, až když na ni minutu nikdo neodpoví
+- ✅ Telegram a Discord (29. 12. 2026): úkol zadaný z chatu se tam ptá na svolení vždycky (s vypnutými žádostmi dřív mlčky čekal)
+  a bot pošle obrázky, zvuky a videa, které Golem ukazuje v odpovědi; zkoušeno s náhradním serverem
+- ✅ spolehlivost podle záznamů z provozu (29. 12. 2026): čitelná chyba skriptu ve stránce, konec planých poplachů na opakování
+  při zkoušení stránky, po vyčerpání paměti karty se model spustí s menší cache expertů, zákaz hromadného ukončování programů
 - ✅ režim Automaticky se neptá na nic, zákazy platí dál (rozhodnutí uživatele 26. 12. 2026, docs/11); projekt jde odstranit ze seznamu
 - ✅ počet kroků na úkol není omezený; zacyklení hlídá LoopGuard
 - ✅ vestavěný prohlížeč: Golem kontroluje svou stránku na pozadí, uživatel ji vidí a ovládá v panelu Prohlížeč

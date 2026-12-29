@@ -44,7 +44,8 @@ function TuneOffer() {
 }
 
 function Home() {
-  const { link, linkError, project, setInsert } = useGolem();
+  const { link, linkError, project, setInsert, draft } = useGolem();
+  const about = draft.mode === "auto" ? tr("Golem pracuje ve složce projektu sám a na nic se neptá. Jiný režim zvolíš u pole pro zprávu.") : tr("Golem pracuje ve složce projektu a před změnami se podle zvoleného režimu zeptá.");
   const down = link === "closed" || link === "unauthorized";
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-6 text-center">
@@ -64,7 +65,7 @@ function Home() {
         <>
           <h1 className="font-display text-2xl font-semibold">{project ? tr("Na čem budeme pracovat?") : tr("Začni výběrem projektu")}</h1>
           <p className="mt-2 max-w-[52ch] text-chalk-dim">
-            {project ? tr("Golem pracuje ve složce projektu a před změnami se podle zvoleného režimu zeptá.") : tr("Vlevo najeď na Vytvořit a zvol Nový projekt. Je to složka, ve které bude Golem pracovat.")}
+            {project ? about : tr("Vlevo najeď na Vytvořit a zvol Nový projekt. Je to složka, ve které bude Golem pracovat.")}
           </p>
           {project && link === "open" && (
             <div className="mt-6 flex max-w-[640px] flex-wrap justify-center gap-2">
