@@ -1199,7 +1199,9 @@ impl AgentRuntime {
         };
         let fixes = crate::spelling::answers(sp, found, &reply);
         let pairs: Vec<(String, String)> = fixes.iter().map(|(f, to)| (f.bad.clone(), to.clone())).collect();
-        session.spelling.keep(words.iter().map(String::as_str).filter(|w| !pairs.iter().any(|(bad, _)| bad == w)));
+        // cizí písmo do textu nepatří nikdy, na něj se příště zeptá znovu
+        let left = |w: &&str| !golem_tools::spell::has_other_script(w) && !pairs.iter().any(|(bad, _)| bad == w);
+        session.spelling.keep(words.iter().map(String::as_str).filter(left));
         self.emit(
             session,
             "spelling.checked",

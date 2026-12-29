@@ -132,6 +132,17 @@ pub fn has_other_script(text: &str) -> bool {
     text.chars().any(other_letter)
 }
 
+/// Je celý text česky? Pozná se to podle háčků a čárek: v návodech plných anglických názvů je české slovo
+/// s nimi aspoň každé desáté, písmena ě, ř a ů v jiných jazycích nebývají.
+fn mostly_czech(text: &str) -> bool {
+    let (mut all, mut accented) = (0, 0);
+    for m in WORD.find_iter(text) {
+        all += 1;
+        accented += usize::from(m.as_str().to_lowercase().chars().any(|c| plain(c) != c));
+    }
+    accented * 10 >= all && text.contains(['ě', 'ř', 'ů'])
+}
+
 /// Azbuka, která vypadá jako latinka („vstalа“ s ruským а), přepsaná do latinky.
 fn lookalikes(w: &str) -> Option<String> {
     const FROM: &str = "аеорсухіАЕОРСХВКМНТ";
@@ -340,19 +351,23 @@ impl Speller {
         }
         masked.push_str(&text[end..]);
 
-        let mut found: Vec<Finding> = vec![];
+        let czech = mostly_czech(&masked);
+        // cizí písmo zvlášť, ať ho strop na ostatní nálezy nevytlačí
+        let (mut found, mut strays): (Vec<Finding>, Vec<Finding>) = (vec![], vec![]);
         let mut index: HashMap<String, Option<usize>> = HashMap::new();
         let mut start = 0;
         let cuts: Vec<usize> = PARAGRAPH.find_iter(&masked).map(|m| m.end()).chain([masked.len()]).collect();
         for cut in cuts {
-            self.paragraph(&masked, start..cut, english, &mut found, &mut index);
-            start = cut;
-            if found.len() >= MAX_FINDINGS {
-                break;
+            if found.len() < MAX_FINDINGS || has_other_script(&masked[start..cut]) {
+                self.paragraph(&masked, start..cut, (english, czech), &mut found, &mut strays, &mut index);
             }
+            start = cut;
         }
+        strays.truncate(MAX_FINDINGS);
         found.sort_by_key(|f| f.at[0].start);
-        found.truncate(MAX_FINDINGS);
+        found.truncate(MAX_FINDINGS - strays.len());
+        found.extend(strays);
+        found.sort_by_key(|f| f.at[0].start);
         found
     }
 
@@ -364,12 +379,28 @@ impl Speller {
         if let Some(latin) = lookalikes(w).filter(|l| known(l)) {
             return Finding { bad: w.into(), at: vec![r.clone()], suggest: vec![latin], stray: true };
         }
-        // celé slovo před cizím písmem zůstane; „po“ z „po传统ní“ taky
-        let from = if w[..cut].chars().count() >= 2 && known(&w[..cut]) { r.start + cut } else { r.start };
+        // celé slovo před cizím písmem zůstane; „po“ z „po传统ní“ a název v „taiko鼓“ taky. Azbuka uprostřed bývá
+        // jedno slovo dvěma abecedami („funkции“), tam zůstane jen české slovo před dalším celým slovem.
+        let (head, tail) = (w[..cut].chars().count(), &w[cut..]);
+        let keep = if tail.starts_with(|c| c >= '\u{2E80}') {
+            head >= 2 && known(&w[..cut]) || head >= 4 && tail.chars().all(other_letter)
+        } else {
+            head >= 2 && tail.chars().count() >= 5 && self.cs.check(&w[..cut])
+        };
+        let from = if keep { r.start + cut } else { r.start };
         Finding { bad: text[from..r.end].into(), at: std::iter::once(from..r.end).collect(), suggest: vec![], stray: true }
     }
 
-    fn paragraph(&self, text: &str, part: Range<usize>, english: bool, found: &mut Vec<Finding>, index: &mut HashMap<String, Option<usize>>) {
+    /// `czech`: celý text je česky, i když je v tomhle odstavci víc anglických názvů než českých slov.
+    fn paragraph(
+        &self,
+        text: &str,
+        part: Range<usize>,
+        (english, czech): (bool, bool),
+        found: &mut Vec<Finding>,
+        strays: &mut Vec<Finding>,
+        index: &mut HashMap<String, Option<usize>>,
+    ) {
         let words: Vec<Range<usize>> = WORD
             .find_iter(&text[part.clone()])
             .map(|m| part.start + m.start()..part.start + m.end())
@@ -387,9 +418,7 @@ impl Speller {
             known += usize::from(c || e);
         }
         // jiný jazyk než čeština a angličtina
-        if words.len() >= 8 && known * 100 < words.len() * 60 {
-            return;
-        }
+        let foreign = words.len() >= 8 && known * 100 < words.len() * 60;
         let lang = match words.len() {
             0..4 => Lang::Any,
             _ if (en - cs) * 5 > words.len() as i32 => Lang::English,
@@ -397,6 +426,23 @@ impl Speller {
         };
 
         let other: Vec<bool> = words.iter().map(|r| has_other_script(&text[r.clone()])).collect();
+        // víc takových slov za sebou je citát, výčet jazyků nebo název, ne zatoulané slovo
+        let alone = |v: &[bool], i: usize| v[i] && !(i > 0 && v[i - 1]) && !v.get(i + 1).copied().unwrap_or(false);
+        if czech || (!foreign && lang != Lang::English) {
+            for (_, r) in words.iter().enumerate().filter(|(i, _)| alone(&other, *i)) {
+                let f = self.other_script(text, r);
+                if f.bad.chars().count() > 12 || self.own.contains(&text[r.clone()].to_lowercase()) {
+                    continue;
+                }
+                match strays.iter_mut().find(|x| x.bad == f.bad) {
+                    Some(x) => x.at.extend(f.at),
+                    None => strays.push(f),
+                }
+            }
+        }
+        if foreign || found.len() >= MAX_FINDINGS {
+            return;
+        }
         let loose: Vec<bool> = words
             .iter()
             .map(|r| {
@@ -404,22 +450,17 @@ impl Speller {
                 english && lang == Lang::Czech && w.chars().count() >= 4 && w.chars().all(|c| c.is_ascii_lowercase()) && !self.cs.check(w) && self.en.check(w)
             })
             .collect();
-        // víc takových slov za sebou je citát, výčet jazyků nebo název, ne zatoulané slovo
-        let alone = |v: &[bool], i: usize| v[i] && !(i > 0 && v[i - 1]) && !v.get(i + 1).copied().unwrap_or(false);
 
         for (i, r) in words.iter().enumerate() {
             let w = &text[r.clone()];
-            if other[i] || loose[i] {
-                let f = if loose[i] {
-                    Finding { bad: w.into(), at: vec![r.clone()], suggest: vec![], stray: true }
-                } else {
-                    self.other_script(text, r)
-                };
-                let own = self.own.contains(&w.to_lowercase());
-                let fits = if loose[i] { alone(&loose, i) } else { lang != Lang::English && alone(&other, i) && f.bad.chars().count() <= 12 };
-                match found.iter_mut().find(|x| x.bad == f.bad) {
-                    Some(x) if fits && !own => x.at.extend(f.at),
-                    None if fits && !own => found.push(f),
+            if other[i] {
+                continue;
+            }
+            if loose[i] {
+                let fits = alone(&loose, i) && !self.own.contains(w);
+                match found.iter_mut().find(|x| x.bad == w) {
+                    Some(x) if fits => x.at.push(r.clone()),
+                    None if fits => found.push(Finding { bad: w.into(), at: vec![r.clone()], suggest: vec![], stray: true }),
                     _ => {}
                 }
                 continue;
@@ -592,6 +633,17 @@ mod tests {
         // ruské а místo a má jasnou opravu
         let f = s.check(&format!("{cs}, zpráva dorazilа."));
         assert_eq!((f[0].bad.as_str(), f[0].suggest[0].as_str()), ("dorazilа", "dorazila"));
+        // odstavec plný anglických názvů v českém textu; anglický text zůstane, jak je
+        let mixed = "hello world and it was here, the letter is nice иначе we should have it.";
+        let guide = format!("{cs} ve vodě, zpráva dorazila, rádi bychom výjimku.\n\n- {mixed}");
+        assert_eq!(s.check(&guide).into_iter().map(|f| f.bad).collect::<Vec<_>>(), ["иначе"]);
+        assert_eq!(s.check(mixed), []);
+        // strop na nálezy cizí písmo nevytlačí
+        let many: String = ('a'..='z').flat_map(|a| ['b', 'd'].map(|b| format!("Rádi jsme přišli domu oboheb{a}{b}.\n\n"))).collect();
+        let all = bad(&format!("{many}{cs} прямо."));
+        assert!(all.len() == MAX_FINDINGS && all.last().is_some_and(|w| w == "прямо"), "{all:?}");
+        // ze slepence se nahradí jen to, co do něj nepatří
+        assert_eq!(bad(&format!("{cs} taiko鼓 a včeraпрямо a denции.")), ["鼓", "прямо", "denции"]);
         // citát, výčet jazyků, značka, slovo od uživatele, anglická věta
         for ok in ["очень красивый den.", "中文, 日本語.", "π a μ.", "hello world.", "`should` je kód."] {
             assert_eq!(bad(&format!("{cs} {ok}")), [] as [&str; 0], "{ok}");
