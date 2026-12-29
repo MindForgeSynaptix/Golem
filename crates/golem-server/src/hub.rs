@@ -1126,8 +1126,9 @@ impl Hub {
     }
 
     pub async fn sessions(&self, project: &str) -> anyhow::Result<Vec<Value>> {
-        // stejný tvar cesty jako při ukládání (C:\… s normalizovanými lomítky)
-        let project = golem_app::setup::clean_abs(Path::new(project))?;
+        // stejný tvar cesty jako při ukládání (C:\… s normalizovanými lomítky); smazaná složka
+        // není chyba, její chaty zůstávají pod uloženou cestou
+        let project = golem_app::setup::clean_abs(Path::new(project)).unwrap_or_else(|_| project.replace('/', "\\").into());
         Ok(self
             .store
             .list_sessions(&project.to_string_lossy(), 100)
@@ -1786,6 +1787,25 @@ mod tests {
         assert!(e.contains("s cizími lidmi"), "{e}");
         assert!(again.model_use("neni").await.is_err());
         assert!(!again.restart_requested());
+    }
+
+    /// Smazaná složka projektu není při výpisu chatů chyba – okno se ptá i na projekty,
+    /// které si jen pamatuje. Otevřít chat v ní dál nejde.
+    #[tokio::test]
+    async fn deleted_folder_still_lists_its_chats() {
+        let dir = std::env::temp_dir().join(format!("golem-smazana-{}", ulid::Ulid::new()));
+        std::fs::create_dir_all(dir.join("projekt")).unwrap();
+        let project = golem_app::setup::clean_abs(&dir.join("projekt")).unwrap();
+        crate::test_env(&dir);
+        let store = Arc::new(SqliteStore::open(dir.join("golem.db")).await.unwrap());
+        let hub = Hub::new(golem_app::GolemEnv::load_from(dir.clone()).unwrap(), store);
+        let path = project.to_string_lossy().to_string();
+        hub.open(&path, None, None).await.unwrap();
+        std::fs::remove_dir(&project).unwrap();
+        assert_eq!(hub.sessions(&path).await.unwrap().len(), 1);
+        assert_eq!(hub.sessions(&path.replace('\\', "/")).await.unwrap().len(), 1);
+        assert!(hub.sessions(&dir.join("nikdy").to_string_lossy()).await.unwrap().is_empty());
+        assert!(hub.open(&path, None, None).await.is_err());
     }
 
     /// Příprava začátku chatu ustoupí jinému chatu, stejnému ne; volba okna má přednost

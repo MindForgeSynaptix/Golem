@@ -711,9 +711,14 @@ function handle(m: any, set: Set, get: Get) {
       // jazyk drží konfigurace démona, okno se mu přizpůsobí (první spuštění po instalaci)
       if (m.language && applyLanguage(m.language)) return;
       break;
-    case "projects":
-      set({ projects: m.projects });
+    case "projects": {
+      // rozbalený projekt, který už v seznamu není (odstraněný), si okno nemá dál pamatovat
+      const { project, expanded } = get();
+      const kept = expanded.filter((x) => samePath(x, project) || (m.projects as Project[]).some((p) => samePath(p.path, x)));
+      if (kept.length < expanded.length) localStorage.setItem("golem.expanded", JSON.stringify(kept));
+      set({ projects: m.projects, expanded: kept });
       break;
+    }
     case "notification": {
       const n = m.notification;
       // schvalování má vlastní dialog; otevřená relace v okně s fokusem nepotřebuje upozornění
@@ -867,6 +872,11 @@ function handle(m: any, set: Set, get: Get) {
         // naposledy otevřený chat už není (smazaný, nebo patří jiné instalaci): začít novým, bez hlášky
         localStorage.removeItem("golem.session");
         if (!get().session && !get().items.length) break;
+      }
+      // po startu: složka naposledy otevřeného chatu mezitím zmizela – taky začít novým, bez hlášky
+      if (/^složka .* neexistuje$/s.test(String(m.message)) && localStorage.getItem("golem.session") && !get().session && !get().items.length) {
+        localStorage.removeItem("golem.session");
+        break;
       }
       firstMessage = null;
       {
