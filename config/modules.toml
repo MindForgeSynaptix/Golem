@@ -8,7 +8,7 @@
 [transcripta]
 name = "Transcripta"
 about = "Z videa udělá text, shrnutí nebo návod. Umí YouTube včetně celých seznamů videí, další weby i soubory z disku a všechno zpracuje na tvém počítači."
-version = "1.1.0"
+version = "1.2.0"
 homepage = "https://github.com/MindForgeSynaptix/Transcripta"
 license = "Apache-2.0"
 # kolik se celkem stáhne a kolik místa zabere (knihovny pro rozpoznání řeči na grafické kartě)
@@ -25,9 +25,9 @@ examples = [
 ]
 
 [[transcripta.file]]
-url = "https://github.com/MindForgeSynaptix/Transcripta/releases/download/v1.1.0/Transcripta-1.1.0.zip"
-size = 885567
-sha256 = "5e4a8900f9aff31124dca29cb7da8677f0828e6271ea67e1d6f34211f529334c"
+url = "https://github.com/MindForgeSynaptix/Transcripta/releases/download/v1.2.0/Transcripta-1.2.0.zip"
+size = 889922
+sha256 = "145663692c562619bd229a2ceef09ee124f6dfb9a6ab7de7ecca26ae43585bab"
 path = "data/modules/transcripta"
 unzip = true
 license = "Apache-2.0"
