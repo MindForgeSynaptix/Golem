@@ -136,6 +136,7 @@ Pravopis (4,4 MB; český je pod GNU GPL, proto není součástí programu). Bez
 |---|---|
 | `write`, `edit` | textový soubor (md, txt, html, tex, titulky…), ještě před zápisem |
 | odeslání zprávy (MCP nástroje se `send`, `mail`, `post`, `draft`… v názvu; `browser_type`, když jde o veřejný text) | před odesláním i před případným dotazem na schválení |
+| uložení návodu nebo poznámky (MCP nástroje jako `save_guide`) | před uložením, jen slova jiným písmem; odborné názvy se nechají být |
 | odpověď v chatu | uživatel chce text pro ostatní (e-mail, web, článek, kniha…) |
 | `read` | uživatel chce zkontrolovat pravopis; model dostane seznam slov k přečtenému textu a opravuje sám |
 

@@ -87,10 +87,16 @@ fn prose_file(path: &str) -> bool {
 
 /// Nástroj, který text někam odešle nebo zveřejní.
 fn sends(tool: &str) -> bool {
-    tool.starts_with("mcp__")
-        && tool.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| {
-            ["send", "mail", "email", "gmail", "post", "publish", "reply", "draft", "comment", "tweet", "message"].contains(&w)
-        })
+    named(tool, &["send", "mail", "email", "gmail", "post", "publish", "reply", "draft", "comment", "tweet", "message"])
+}
+
+/// Nástroj, který text ukládá do souboru nebo poznámek (`save_guide` z Transcripty).
+fn saves(tool: &str) -> bool {
+    named(tool, &["save", "write", "create", "add", "append", "update"]) && named(tool, &["guide", "note", "notes", "document", "doc", "page"])
+}
+
+fn named(tool: &str, words: &[&str]) -> bool {
+    tool.starts_with("mcp__") && tool.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|w| words.contains(&w))
 }
 
 /// Souvislé texty v argumentech (předmět, tělo zprávy…).
@@ -124,6 +130,15 @@ impl Told {
         found.filter(|f| !self.kept.contains(&f.bad.to_lowercase()) && !(f.stray && self.wish.languages)).collect()
     }
 
+    /// Co opravit v textu pro nástroj. V návodech a poznámkách bývají odborné názvy, tam jen slova jiným písmem.
+    pub fn check_for(&self, sp: &Speller, tool: &str, text: &str) -> Vec<Finding> {
+        let mut found = self.check(sp, text);
+        if saves(tool) && !sends(tool) {
+            found.retain(|f| f.stray && golem_tools::spell::has_other_script(&f.bad));
+        }
+        found
+    }
+
     /// Co opravit v odpovědi v chatu: v textu pro ostatní všechno, jinak jen slova jiným písmem.
     pub fn check_answer(&self, sp: &Speller, text: &str) -> Vec<Finding> {
         if self.wish.public {
@@ -147,7 +162,7 @@ impl Told {
         match tool {
             "write" if prose_file(path) => out.push("/content".into()),
             "edit" if prose_file(path) => out.push("/new_text".into()),
-            _ if sends(tool) || (self.wish.public && tool == "browser_type") => texts(args, "", &mut out),
+            _ if sends(tool) || saves(tool) || (self.wish.public && tool == "browser_type") => texts(args, "", &mut out),
             _ => {}
         }
         out
@@ -300,6 +315,13 @@ mod tests {
         assert!(review("docs/protokol.md").contains("receive") && review("net/client.py").is_empty());
 
         assert!(sends("mcp__gmail__send_message") && sends("mcp__slack__post-comment") && sends("mcp__gmail__create_draft"));
+        // návod z Transcripty: jen cizí písmo, překlep nebo anglický název ne
+        let args = serde_json::json!({"url": "abc", "markdown": "Pes a прямо."});
+        assert_eq!(told.places("mcp__video-prepis__save_guide", &args), ["/markdown"]);
+        assert!(told.places("mcp__video-prepis__get_transcript", &serde_json::json!({"url": "a b"})).is_empty());
+        let guide = |text: &str| told.check_for(&sp, "mcp__video-prepis__save_guide", text).into_iter().map(|f| f.bad).collect::<Vec<_>>();
+        assert_eq!(guide("Pes pes, pes a прямо pes recieve pes."), ["прямо"]);
+        assert!(guide("Pes pes, pes a `прямо` pes recieve pes.").is_empty());
         assert!(!sends("mcp__video-prepis__get_transcript") && !sends("shell") && !sends("write"));
         assert!(prose_file("web/index.html") && prose_file("Kapitola 1.md") && !prose_file("src/main.rs") && !prose_file("data.json"));
     }

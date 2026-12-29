@@ -1631,7 +1631,7 @@ impl AgentRuntime {
         if let Some(sp) = &self.spelling {
             for place in session.spelling.places(&call.name, &args) {
                 let Some(text) = args.pointer(&place).and_then(Value::as_str).map(str::to_string) else { continue };
-                let found = session.spelling.check(sp, &text);
+                let found = session.spelling.check_for(sp, &call.name, &text);
                 let Some((fixed, pairs)) = self.fix_spelling(session, cfg, &text, found).await else { continue };
                 // oprava překlepu v souboru se nesmí vrátit k původnímu znění
                 if args["old_text"].as_str() == Some(fixed.as_str()) {
