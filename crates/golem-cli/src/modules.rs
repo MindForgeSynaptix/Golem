@@ -63,7 +63,7 @@ pub async fn run(env: &GolemEnv, action: Option<ModuleAction>) -> anyhow::Result
                 match p.step.as_str() {
                     "check" => println!("Zkouším, jestli modul běží"),
                     "" => {}
-                    _ => println!("{} {}/{} MB", p.file, p.done / 1_000_000, p.total / 1_000_000),
+                    _ => println!("{} {}/{} MB", p.file, p.done.div_ceil(1_000_000), p.total.div_ceil(1_000_000)),
                 }
             };
             modules::install(env, &id, &options, &cancel, &report).await?;
