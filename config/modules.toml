@@ -76,6 +76,119 @@ VIDEO_PREPIS_DATA_DIR = "${golem}/data/transcripta"
 VIDEO_PREPIS_WHISPER_MODEL = "small"
 VIDEO_PREPIS_WHISPER_DEVICE = "cpu"
 
+# Vlastní hlasy, čtení a dabing (MCP server). Hlas mluví až se souhlasem, který potvrzuje člověk v terminálu.
+# Engine a modely leží vedle programu, aby je jeho aktualizace nechala být.
+[dabbidabb]
+name = "DabbiDabb"
+about = "Z nahrávky udělá hlas, přečte jím text s intonací a nadabuje video do češtiny. Potřebuje grafickou kartu NVIDIA. Hlasový model je jen pro osobní použití a majitel hlasu musí souhlasit."
+version = "0.1.1"
+homepage = "https://github.com/MindForgeSynaptix/DabbiDabb"
+license = "Apache-2.0"
+download = 3_600_000_000
+disk = 4_400_000_000
+program = "DabbiDabb"
+skills = "skills"
+output = "data/dabbidabb"
+examples = [
+  "Založ mi nový hlas z nahrávky: ",
+  "Přečti mým hlasem: ",
+  "Nadabuj mi do češtiny video: ",
+]
+
+[[dabbidabb.file]]
+url = "https://github.com/MindForgeSynaptix/DabbiDabb/releases/download/v0.1.1/DabbiDabb-0.1.1.zip"
+size = 852361
+sha256 = "01e1651243d818f030eb292a168caddd9c2bf5aedf9b9efe3aebb71e765b029d"
+path = "data/modules/dabbidabb"
+unzip = true
+license = "Apache-2.0"
+
+# engine audio.cpp a knihovny CUDA
+[[dabbidabb.file]]
+url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-bin-windows-x64-cuda13.3.zip"
+size = 289479192
+sha256 = "fa125a53e4218e71927d7aaa2e879e0c619fa911a4f56adf2c680632992cd3f0"
+path = "data/modules/dabbidabb/engine"
+unzip = true
+license = "Apache-2.0"
+
+[[dabbidabb.file]]
+url = "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.9/audio-v0.9.9-cudart-windows-x64-cuda13.3.zip"
+size = 575457454
+sha256 = "a93baa4b3807e32eac5aa7024fbaff2a7a4091d1b65cfac15b84e91382375c89"
+path = "data/modules/dabbidabb/engine"
+unzip = true
+license = "NVIDIA CUDA EULA"
+
+# řeč, zpětný přepis, otisk hlasu; pro dabing oddělení hudby a rozlišení mluvčích
+[[dabbidabb.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/b0cc520b36ebcf0434a97184224a670677379895/OmniVoice-GGUF/omnivoice-q8_0.gguf"
+size = 1350296096
+sha256 = "0e5a721edd1b08d9067ef66f40ded609a6b14f5a8445c703f9869736cabd350a"
+path = "data/modules/dabbidabb/models/OmniVoice-GGUF/omnivoice-q8_0.gguf"
+license = "CC-BY-NC (váhy), Apache-2.0 (kód)"
+
+[[dabbidabb.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/b0cc520b36ebcf0434a97184224a670677379895/DBS-GGUF/dbs-bsrnn-dnr-f32.gguf"
+size = 18912928
+sha256 = "71fb7e90bda319abdcccd40d25e6a1d37db9dbf30d39a328e98e1028850799d4"
+path = "data/modules/dabbidabb/models/DBS-GGUF/dbs-bsrnn-dnr-f32.gguf"
+license = "Apache-2.0"
+
+[[dabbidabb.file]]
+url = "https://huggingface.co/audio-cpp/Nemotron-3-Diarization-GGUF/resolve/647d39feaa0e91dca5ce355a95403837b76dff56/nemotron-3-diarization-bf16.gguf"
+size = 198720928
+sha256 = "84f6f0f12b9ecf2615548427e884534a72fedbca32d00872d95c0f72a078c953"
+path = "data/modules/dabbidabb/models/Nemotron-3-Diarization-GGUF/nemotron-3-diarization-bf16.gguf"
+license = "OpenMDW-1.1"
+
+[[dabbidabb.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/b0cc520b36ebcf0434a97184224a670677379895/Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf"
+size = 915735472
+sha256 = "50d4acd0c99b71cd16a8521c3ffc14aa95fc7363b85df8e7cb5dae0c6c5c1b06"
+path = "data/modules/dabbidabb/models/Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf"
+license = "CC-BY-4.0"
+
+[[dabbidabb.file]]
+url = "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/b0cc520b36ebcf0434a97184224a670677379895/WeSpeaker-ResNet34-LM-GGUF/wespeaker-resnet34-lm-f32.gguf"
+size = 26530432
+sha256 = "33d838bfaf023b980e93ad898b51f98c4dc51e59dc1a40b11c23449310a693b3"
+path = "data/modules/dabbidabb/models/WeSpeaker-ResNet34-LM-GGUF/wespeaker-resnet34-lm-f32.gguf"
+license = "CC-BY-4.0"
+
+# úpravy zvuku a videa; uv připraví Python a knihovny
+[[dabbidabb.file]]
+url = "https://github.com/GyanD/codexffmpeg/releases/download/9.0.1/ffmpeg-9.0.1-essentials_build.zip"
+size = 111253802
+sha256 = "fec81ae03971d9dd4be3ebe02e263bd2ec1d789483f931bdba5f5715e65da2e9"
+path = "data/modules/tools"
+unzip = true
+only = ["ffmpeg.exe", "ffprobe.exe"]
+license = "GPL-3.0"
+
+[[dabbidabb.file]]
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip"
+size = 15809813
+sha256 = "4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
+path = "data/modules/tools"
+unzip = true
+license = "MIT OR Apache-2.0"
+
+[[dabbidabb.step]]
+name = "Připravuji Python a knihovny"
+run = ["${tools}/uv.exe", "sync", "--no-dev", "--frozen"]
+bytes = 170_000_000
+
+# zapíše cesty a půjčování grafické karty, aby souhlas šel potvrdit i mimo Golema
+[[dabbidabb.step]]
+name = "Zapisuji nastavení"
+run = ["${module}/.venv/Scripts/dabbidabb.exe", "nastav", "--golem", "${golem}", "--data", "${golem}/data/dabbidabb", "--engine", "${module}/../engine", "--modely", "${module}/../models", "--nastroje", "${tools}"]
+
+[dabbidabb.mcp]
+name = "dabbidabb"
+command = "${module}/.venv/Scripts/dabbidabb-mcp.exe"
+timeout_s = 3600
+
 # Kontrola pravopisu je přímo v Golemovi (golem-tools `spell.rs`), modul k ní stáhne jen slovníky.
 # Slovníky mají vlastní licenci (český GNU GPL), proto nejsou součástí programu.
 [pravopis]

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import dabbidabb from "../assets/modules/dabbidabb.webp";
 import transcripta from "../assets/modules/transcripta.webp";
 import { panel, usePanel, type ModuleItem, type ModulesState } from "../panels";
 import { useGolem } from "../store";
@@ -10,7 +11,7 @@ const quiet = "rounded-lg border border-rock-600 px-3 py-1 text-[13.5px] hover:b
 const plain = "rounded-lg px-2.5 py-1 text-[13.5px] text-chalk-dim hover:bg-rock-800 disabled:opacity-45";
 const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-45";
 
-const LOGOS: Record<string, string> = { transcripta };
+const LOGOS: Record<string, string> = { dabbidabb, transcripta };
 
 type Progress = NonNullable<NonNullable<ModulesState["job"]>["progress"]>;
 

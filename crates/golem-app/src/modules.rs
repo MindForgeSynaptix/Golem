@@ -462,7 +462,10 @@ mod tests {
             assert!(!m.file.is_empty() && m.homepage.starts_with("https://"));
             for f in &m.file {
                 assert!(f.url.starts_with("https://") && f.sha256.len() == 64 && f.size > 0, "{id}: {}", f.url);
-                let inside = f.path.strip_prefix(&format!("data/modules/{id}/")).is_some_and(|p| !f.unzip && !p.contains(".."));
+                let inside = f.path.strip_prefix(&format!("data/modules/{id}/")).is_some_and(|p| {
+                    // archiv vedle programu ano, přes jeho soubory ne
+                    !p.contains("..") && (!f.unzip || p.split('/').next() != Some(m.program.as_str()))
+                });
                 assert!(inside || f.path == format!("data/modules/{id}") || f.path == "data/modules/tools", "{id}: {}", f.path);
                 assert!(!f.license.is_empty());
             }
