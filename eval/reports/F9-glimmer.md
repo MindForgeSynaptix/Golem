@@ -36,7 +36,8 @@ nabídce modelů, do `config/downloads.toml` nepatří.
 | rychlost psaní | 43 | 4,7–4,9 | 4,5–6,4 |
 
 \* Práce je správně, chybí jen commit. Model ho poslal v jednom příkazu s `git log --format=…` a pravidlo `shell-destructive`
-bere samostatné slovo `format` jako formátování disku. Bez téhle chyby Golema by obě úlohy nejspíš prošly.
+bralo samostatné slovo `format` jako formátování disku (opraveno 30. 12. 2026). Bez téhle chyby by obě úlohy nejspíš prošly;
+znovu je Glimmer po opravě neřešil.
 
 Šest úloh po jednom pokusu na jemné rozdíly nestačí. Volání nástrojů měly oba Glimmery bez jediného neplatného.
 

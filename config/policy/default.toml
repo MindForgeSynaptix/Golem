@@ -148,7 +148,9 @@ modes_allow = ["accept-edits", "auto", "sandbox-yolo"]   # oprava 14. 12. 2026 (
 [[rule]]
 id = "shell-destructive"
 tool = "shell"
-command_regex = '(?i)\b(rm|del|erase|rmdir|rd|Remove-Item|format|diskpart|mkfs|shred|cipher /w)\b|git (push|reset --hard|clean -f|branch -D)|--force\b'
+# Volba `--format` (git log, docker ps) není formátování disku; `format` jinak dál platí
+# (oprava 30. 12. 2026, schváleno uživatelem).
+command_regex = '(?i)\b(rm|del|erase|rmdir|rd|Remove-Item|diskpart|mkfs|shred|cipher /w)\b|(^-?|[^-]|[^-]-)\bformat\b|git (push|reset --hard|clean -f|branch -D)|--force\b'
 action = "ask"
 risk = "high"
 reason = "příkaz maže nebo mění něco, co nejde vrátit"

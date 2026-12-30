@@ -629,6 +629,43 @@ mod tests {
         }
     }
 
+    /// Volba `--format` (git, docker…) není formátování disku; příkaz `format` se hlídá dál.
+    #[test]
+    fn format_option_is_not_disk_format() {
+        let e = engine();
+        let high = |c: &str| match decide(&e, "shell", json!({"command": c}), PermissionMode::AcceptEdits) {
+            Decision::Ask { risk, .. } => risk == golem_types::Risk::High,
+            _ => false,
+        };
+        for ok in [
+            "git add a.py; git commit -m \"fix: x\"; git status --short; git log -1 --format=\"%H %s\"",
+            "git add -A; git commit -m \"release: 1.5.0\"; git log -1 --format=%s",
+            "docker ps --format json",
+            "--format",
+        ] {
+            assert!(!high(ok), "{ok}");
+        }
+        for bad in [
+            "format D:",
+            "FORMAT d: /q",
+            "format.com D: /y",
+            "-format D:",
+            "cmd /c format D:",
+            "cmd /c \"format D: /q\"",
+            "echo y|format D:",
+            "Write-Output y\nformat D:",
+            "C:\\Windows\\System32\\format.com D:",
+            "Format-Volume -DriveLetter D",
+            "git log --format=%s; format D:",
+            "git log --format=%s; Format-Volume -DriveLetter D",
+            "git log --format=%s; rm -r src",
+            "git log --format=%s; git push",
+            "docker rm --format x",
+        ] {
+            assert!(high(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn tainted_session_escalates_writes() {
         let e = engine();
