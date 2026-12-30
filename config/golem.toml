@@ -81,6 +81,7 @@ metrics = true
 webui = false
 sleep_idle_seconds = -1    # -1 = neuspávat (uspávání řídí GPU arbiter)
 extra_args = []            # např. ["--spec-type", "ngram-mod"] po benchmarku
+env = {}                   # proměnné enginu (jen GGML_* a LLAMA_*); GGML_OP_OFFLOAD_MIN_BATCH = "1" = hustý model, který se na kartu nevejde, počítá celý karta
 
 # Volitelný LoRA adaptér (načte se, ale nepoužije; sílu určuje každý požadavek):
 # lora = [{ path = "model/Q2/Qwen4-35B-A3B-hierophant-UD-Q2_K_XL.gguf", scale = 1.03 }]

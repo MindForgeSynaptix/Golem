@@ -105,6 +105,8 @@ fn embed_place(on_card: bool) -> Vec<String> {
 pub struct LlamaCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Proměnné prostředí navíc (`[llm.main] env`).
+    pub env: Vec<(String, String)>,
     /// Volby, které build nezná (přeskočené).
     pub skipped: Vec<String>,
     pub warnings: Vec<String>,
@@ -407,9 +409,19 @@ pub fn build(
     if let Some(extra) = get(m, "extra_args").and_then(Value::as_array) {
         args.extend(extra.iter().map(num));
     }
+    // jen nastavení enginu, ne třeba PATH
+    let mut env = vec![];
+    for (k, v) in get(m, "env").and_then(Value::as_table).into_iter().flatten() {
+        if k.starts_with("GGML_") || k.starts_with("LLAMA_") {
+            env.push((k.clone(), num(v)));
+        } else {
+            warnings.push(format!("proměnná {k} v [llm.main] env se nepoužije, jde jen GGML_* a LLAMA_*"));
+        }
+    }
     Ok(LlamaCommand {
         program,
         args,
+        env,
         skipped,
         warnings,
         notes,
@@ -474,6 +486,7 @@ pub fn build_aux(cfg: &Value, root: &Path, section: &str, hw: Option<Hardware>) 
     Ok(Some(LlamaCommand {
         program: resolve(root, dir).join(exe),
         args,
+        env: vec![],
         skipped: vec![],
         warnings: vec![],
         notes: vec![],
@@ -581,6 +594,12 @@ extra_args = ["--spec-type", "ngram-mod"]
         assert!(c.skipped.contains(&"--fit".to_string()) && !a.contains("--fit on"));
         assert!(!a.contains("--mmproj") && c.warnings.is_empty());
         assert_eq!(c.health_url(), "http://127.0.0.1:7701/health");
+
+        // proměnné enginu ano, cizí ne
+        let with_env = CFG.replace("webui = false", "webui = false\nenv = { GGML_OP_OFFLOAD_MIN_BATCH = 1, PATH = 'x' }");
+        let c = build(&toml::from_str(&with_env).unwrap(), root, &Overrides { no_mmproj: true, ..Default::default() }, None).unwrap();
+        assert_eq!(c.env, [("GGML_OP_OFFLOAD_MIN_BATCH".to_string(), "1".to_string())]);
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
 
         // bez kontroly voleb: vše, dry-multiplier jako 0.0 (jako Python)
         let c = build(&cfg, root, &Overrides::default(), None).unwrap();

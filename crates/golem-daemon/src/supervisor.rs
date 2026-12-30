@@ -24,6 +24,7 @@ pub struct ProcSpec {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
     pub cwd: PathBuf,
     pub log_path: PathBuf,
     pub health_url: String,
@@ -193,6 +194,7 @@ impl Supervisor {
         let err = log.try_clone()?;
         let mut cmd = Command::new(&self.spec.program);
         cmd.args(&self.spec.args)
+            .envs(self.spec.env.iter().map(|(k, v)| (k, v)))
             .current_dir(&self.spec.cwd)
             .stdin(std::process::Stdio::null())
             .stdout(log)
@@ -499,6 +501,7 @@ srv.serve_forever()
             name: "fake-llm".into(),
             program: py.into(),
             args: vec!["-c".into(), FAKE.into(), port.to_string(), life.to_string()],
+            env: vec![],
             cwd: dir.to_path_buf(),
             log_path: dir.join("fake.log"),
             health_url: format!("http://127.0.0.1:{port}/health"),

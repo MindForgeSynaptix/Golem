@@ -340,6 +340,7 @@ async fn run() -> anyhow::Result<()> {
                     health_url: c.health_url(),
                     program: c.program.clone(),
                     args: c.args.clone(),
+                    env: c.env.clone(),
                     cwd: root.clone(),
                     log_path: data_dir.join("logs").join(format!("llama-{section}-{date}.log")),
                 };
@@ -396,6 +397,7 @@ async fn run() -> anyhow::Result<()> {
             health_url: c.health_url(),
             program: c.program.clone(),
             args: c.args.clone(),
+            env: c.env.clone(),
             cwd: root.clone(),
             log_path: data_dir.join("logs").join(format!("llama-main-{date}.log")),
         };
