@@ -1,103 +1,107 @@
 <div align="center">
 
-<img src="apps/desktop/src/assets/golem.webp" alt="Logo GOLEM" width="220">
+<img src="apps/desktop/src/assets/golem.webp" alt="GOLEM logo" width="220">
 
 # GOLEM
 
-**Autonomní AI agent, který běží celý na vašem počítači.**
+**An autonomous AI agent that runs entirely on your own computer.**
 
 [![CI](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml/badge.svg)](https://github.com/MindForgeSynaptix/Golem/actions/workflows/ci.yml)
-[![Stáhnout](https://img.shields.io/github/v/release/MindForgeSynaptix/Golem?label=st%C3%A1hnout)](https://github.com/MindForgeSynaptix/Golem/releases/latest)
-[![Licence](https://img.shields.io/badge/licence-Apache--2.0-blue.svg)](LICENSE)
-![Platforma](https://img.shields.io/badge/platforma-Windows%2011-0078D6.svg)
-![Rust](https://img.shields.io/badge/jádro-Rust-DEA584.svg)
+[![Download](https://img.shields.io/github/v/release/MindForgeSynaptix/Golem?label=download)](https://github.com/MindForgeSynaptix/Golem/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows%2011-0078D6.svg)
+![Rust](https://img.shields.io/badge/core-Rust-DEA584.svg)
 
-[Funkce](#funkce) · [Instalace](#instalace) · [Použití](#použití) · [Výkon](#výkon) · [Stav projektu](#stav-projektu) · [Dokumentace](#dokumentace)
+**English** · [Čeština](README.cs.md)
+
+[Features](#features) · [Installation](#installation) · [Usage](#usage) · [Performance](#performance) · [Project status](#project-status) · [Documentation](#documentation)
 
 </div>
 
 ---
 
-GOLEM je agent pro programování, práci s dokumenty a tvorbu médií. Jazykový model i všechny ostatní modely běží
-lokálně, bez cloudu a bez poplatků za tokeny. Je navržený pro běžný herní notebook s 8 GB grafické paměti.
-Volitelně jde připojit účet Claude nebo OpenAI, jako další model nebo jako rádce toho lokálního.
+GOLEM is an agent for coding, working with documents and creating media. The language model and all the other models
+run locally, with no cloud and no per-token fees. It is built for an ordinary gaming laptop with 8 GB of video memory:
+on an RTX 4060 Laptop, a 35B mixture-of-experts model writes about 40 tokens per second. You can optionally connect a
+Claude or OpenAI account, either as another model or as an advisor to the local one.
 
-Jádro je napsané v Rustu a modely spouští [llama.cpp](https://github.com/ggml-org/llama.cpp). Výchozím modelem je
-Qwen4-35B-A3B. Rozhraní je česky nebo anglicky, podle volby v nastavení. Na anglickou zprávu Golem odpoví anglicky a na
-českou česky, stejně tak návody a dokumenty, které píše.
+The core is written in Rust and the models run on [llama.cpp](https://github.com/ggml-org/llama.cpp). The default model
+is Qwen4-35B-A3B. The interface is in English or Czech. GOLEM replies in the language you write in, and does the same
+for the guides and documents it produces.
 
-## Funkce
+## Features
 
-| Oblast | Co GOLEM umí |
+| Area | What GOLEM can do |
 |---|---|
-| **Agent** | Čte a upravuje soubory, spouští příkazy, pracuje s gitem a jazykovými servery (LSP). Počet kroků na úkol není omezený, zacyklení hlídá pojistka. Zvládá subagenty, týmy, workflow, plánované úlohy a návrat změn. |
-| **Vestavěný prohlížeč** | Stránku nebo hru, kterou píše, si Golem otevře na pozadí a sám vyzkouší: kliká, mačká klávesy, spouští JavaScript a čte chyby. V panelu vedle chatu ji vidíš a můžeš ovládat taky. |
-| **Rozhraní** | Desktopová aplikace, aplikace pro Android, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
-| **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
-| **Telefon** | Aplikace pro Android: na dálku vidíš, co Golem dělá a píše, píšeš mu, schvaluješ kroky a dostáváš oznámení. Spojení je šifrované, jen přes domácí síť nebo vlastní VPN. [Stáhnout a návod](https://github.com/MindForgeSynaptix/Golem-Android) |
-| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí a uloží i celý seznam videí (playlist) do zvolené složky. [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb) udělá z nahrávky hlas, čte jím texty a dabuje videa. Pravopis hlídá překlepy v češtině a angličtině, když Golem píše e-mail, web nebo článek. |
-| **Připojené nástroje** | Vlastní servery MCP včetně obrázků, které vracejí. |
-| **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
-| **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |
-| **Osobnost** | Základ bez zvláštní povahy, nebo profil s vlastním tónem a hlasem. První je Stoik podle antických stoiků. |
-| **Poradce** | Lokální model se může zeptat cloudového, když navrhuje postup nebo se zasekne. Má denní i chatový limit; v Nastavení se volí, jestli se ptá na souhlas vždy, nebo až po vyčerpání části limitu. |
-| **Bezpečnost** | Čtyři režimy oprávnění od „Ptát se“ po „Automaticky“, pevné zákazy a auditní záznam. Agent nemůže měnit vlastní pojistky. Projekt si je může zpřísnit souborem `.golem/policy.toml`. |
-| **Paměť a dokumenty** | Dlouhodobá paměť s dohledatelným původem a knihovna dokumentů s citacemi (PDF, Word, Excel, PowerPoint, web). |
-| **Obraz, zvuk a video** | Generování a úpravy obrázků, čtení obrázků, hudba, zvukové efekty, skládání videa s titulky a komentářem. |
-| **Hlas** | Hovor s agentem a diktování, česky i anglicky. Běží na procesoru; volitelný doplněk pro přesnější češtinu na grafické kartě. |
-| **Ovládání počítače** | Práce v oknech aplikací pro Windows. Každý krok schvaluje uživatel, kromě režimu Automaticky. |
-| **Učení dovedností** | Z dokumentace vytvoří dovednost a před schválením změří její přínos. |
-| **Sebezlepšování** | Navrhuje změny vlastních pokynů a nastavení. Do schválení se dostane jen změna s prokázaným přínosem. |
-| **Trenažér** | Dotrénuje malý specializovaný model, od přípravy dat po export do GGUF. |
+| **Agent** | Reads and edits files, runs commands, works with git and language servers (LSP). There is no step limit per task; a safeguard watches for loops. Supports subagents, teams, workflows, scheduled tasks and undoing changes. |
+| **Built-in browser** | GOLEM opens the page or game it is writing in the background and tries it out: it clicks, presses keys, runs JavaScript and reads the errors. You can watch and control it in a panel next to the chat. |
+| **Interfaces** | Desktop app, Android app, terminal, Telegram, Discord, an OpenAI-compatible API and MCP. |
+| **Sets itself up** | Detects your graphics card, RAM and processor, then picks the model and options that should run fastest. Use the button in Settings or type "set yourself up for this computer" in the chat. It can be undone. |
+| **Phone** | The Android app shows what GOLEM is doing and writing. You can send messages, approve steps and get notifications. The connection is encrypted and works only over your home network or your own VPN. [Download and guide](https://github.com/MindForgeSynaptix/Golem-Android) |
+| **Modules** | A store inside the app: one button downloads a program, sets it up and connects it. The first one is [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), which turns videos and whole playlists into transcripts and guides. Coming in the next release: [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb), which makes a voice from a recording, reads texts with it and dubs videos, and a Czech and English spell checker. |
+| **Your own tools** | Connects to your MCP servers, including the images they return. |
+| **Models** | Local models (Qwen4 in three variants, Ternary Bonsai, Nemotron), other GGUF models from Hugging Face, and the models of a connected Claude or OpenAI account. |
+| **Adapts to the model** | A small local model gets more detailed guidance and safeguards. A strong cloud model gets shorter instructions and more room for skills. A skill or MCP server can be limited to certain models. |
+| **Personality** | Neutral by default, or a profile with its own tone and voice. The first one is the Stoic, based on the ancient Stoics. |
+| **Advisor** | The local model can ask a cloud model when it plans an approach or gets stuck. There are daily and per-chat limits, and you choose whether it asks for consent every time or only after part of the limit is used. |
+| **Safety** | Four permission modes from "Ask" to "Automatic", hard prohibitions and an audit log. The agent cannot change its own safeguards. A project can make them stricter with a `.golem/policy.toml` file. |
+| **Memory and documents** | Long-term memory with traceable sources, and a document library with citations (PDF, Word, Excel, PowerPoint, web). |
+| **Images, audio and video** | Generates and edits images, reads images, makes music and sound effects, and assembles videos with subtitles and narration. |
+| **Voice** | Talk to the agent or dictate, in English or Czech. Runs on the processor. |
+| **Computer control** | Works in the windows of Windows applications. You approve every step, except in Automatic mode. |
+| **Skill learning** | Turns documentation into a skill and measures its benefit before you approve it. |
+| **Self-improvement** | Proposes changes to its own instructions and settings. Only a change with a proven benefit reaches you for approval. |
+| **Trainer** | Fine-tunes a small specialised model, from preparing the data to exporting GGUF. |
 
-## Požadavky
+## Requirements
 
-| | Minimum | Testováno |
+| | Minimum | Tested on |
 |---|---|---|
-| Systém | Windows 11 | Windows 11 Pro |
-| Grafika | NVIDIA, 8 GB VRAM | GeForce RTX 4060 Laptop, 8 GB |
-| Paměť | 16 GB RAM, doporučeno 32 GB | 32 GB DDR5 |
-| Procesor | x86-64 | Intel Core i5-12450H |
-| Místo na disku | 30 GB pro základní modely | plus 24 GB pro obrázky, zvuk a hlas |
+| System | Windows 11 | Windows 11 Pro |
+| Graphics | NVIDIA, 8 GB VRAM | GeForce RTX 4060 Laptop, 8 GB |
+| Memory | 16 GB RAM, 32 GB recommended | 32 GB DDR5 |
+| Processor | x86-64 | Intel Core i5-12450H |
+| Disk space | 30 GB for the basic models | plus 24 GB for images, audio and voice |
 
-K sestavení jsou potřeba [Rust](https://rustup.rs), Visual Studio Build Tools (C++), Python 3.11 nebo novější
-a pro desktopovou aplikaci Node.js 22 nebo novější.
+Building from source also needs [Rust](https://rustup.rs), Visual Studio Build Tools (C++), Python 3.11 or newer and,
+for the desktop app, Node.js 22 or newer.
 
-## Instalace
+## Installation
 
-**[Stáhnout instalátor pro Windows](https://github.com/MindForgeSynaptix/Golem/releases/latest)** (soubor `Golem-Setup-<verze>.exe`, 35 MB)
+**[Download the Windows installer](https://github.com/MindForgeSynaptix/Golem/releases/latest)** (`Golem-Setup-<version>.exe`, 35 MB)
 
-Instalátor nabídne jazyk, modely a složku a vybrané modely rovnou stáhne. Práva správce nejsou potřeba. Všechno leží
-v jedné složce, odinstalace je v Nastavení Windows. Instalátor zatím není podepsaný, takže Windows při prvním spuštění zobrazí
-varování SmartScreen: *Další informace → Přesto spustit*. Podpis se připravuje, viz
-[Code signing policy](CODE_SIGNING.md).
+The installer lets you choose the language, models and folder, and downloads the models you picked. It does not need
+administrator rights. Everything stays in one folder, and you uninstall it from Windows Settings.
 
-| Model | Ke stažení | Paměť RAM |
+The installer is not signed yet, so Windows shows a SmartScreen warning the first time you run it:
+*More info → Run anyway*. Signing is being prepared, see the [code signing policy](CODE_SIGNING.md).
+
+| Model | Download | RAM |
 |---|---|---|
-| Qwen4 35B Q2 | 28,6 GB | 16 až 32 GB |
-| Qwen4 35B ISTA | 28,0 GB | 16 až 32 GB, o něco rychlejší než Q2 |
-| Qwen4 35B Q4 | 36,1 GB | 48 GB a více; s 32 GB funguje, ale píše dvakrát pomaleji |
-| Ternary Bonsai 27B | 8,3 GB | 16 GB |
-| Nemotron Cascade 3 30B | 24,5 GB | 32 GB a více |
+| Qwen4 35B Q2 | 28.6 GB | 16 to 32 GB |
+| Qwen4 35B ISTA | 28.0 GB | 16 to 32 GB, slightly faster than Q2 |
+| Qwen4 35B Q4 | 36.1 GB | 48 GB or more; works with 32 GB, but writes at half the speed |
+| Ternary Bonsai 27B | 8.3 GB | 16 GB |
+| Nemotron Cascade 3 30B | 24.5 GB | 32 GB or more |
 
-Přidat nebo smazat modely jde i později v aplikaci: Nastavení, Lokální modely. Tam jde i vyhledat jiný model na
-Hugging Face a vybrat jeho velikost.
+You can add or remove models later in Settings → Local models. You can also search Hugging Face there for another model
+and pick its size.
 
-### Ze zdrojového kódu
+### From source
 
 ```powershell
 git clone https://github.com/MindForgeSynaptix/Golem.git
 cd Golem
-python scripts\fetch_models.py main memory   # llama.cpp a základní modely, asi 30 GB
-python scripts\check_env.py                  # kontrola, že nic nechybí
+python scripts\fetch_models.py main memory   # llama.cpp and the basic models, about 30 GB
+python scripts\check_env.py                  # checks that nothing is missing
 cargo build --release
 ```
 
-Skript stahuje z oficiálních zdrojů a u každého souboru ověří SHA-256. Cesty se nastavovat nemusí, všechny jsou
-relativní ke složce projektu.
+The script downloads from official sources and checks the SHA-256 of every file. There are no paths to configure, they
+are all relative to the project folder.
 
 <details>
-<summary><b>Desktopová aplikace</b></summary>
+<summary><b>Desktop app</b></summary>
 
 ```powershell
 cd apps\desktop
@@ -109,25 +113,26 @@ src-tauri\target\release\golem-desktop.exe
 </details>
 
 <details>
-<summary><b>Obrázky, hudba, hlas a PDF</b></summary>
+<summary><b>Images, music, voice and PDF</b></summary>
 
 ```powershell
-python scripts\fetch_models.py image    # obrázky, asi 14 GB
-python scripts\fetch_models.py audio    # hudba a efekty, asi 9 GB
-python scripts\fetch_models.py voice    # hlas, asi 0,7 GB
-python scripts\fetch_models.py voice-cs # přesnější čeština hlasu, 0,6 GB, jen pro nekomerční použití
-python scripts\fetch_models.py docs     # čtení PDF, 4 MB
-python scripts\build_voice.py           # sestaví hlasový modul
+python scripts\fetch_models.py image    # images, about 14 GB
+python scripts\fetch_models.py audio    # music and sound effects, about 9 GB
+python scripts\fetch_models.py voice    # voice, about 0.7 GB
+python scripts\fetch_models.py voice-cs # more accurate Czech speech recognition, 0.6 GB, non-commercial use only
+python scripts\fetch_models.py docs     # reading PDFs, 4 MB
+python scripts\build_voice.py           # builds the voice module
 ```
 
-Video potřebuje ffmpeg: `python scripts\fetch_models.py video`, nebo vlastní v `PATH`. Funkce, které něco postrádají, se samy vypnou.
+Video needs ffmpeg: `python scripts\fetch_models.py video`, or your own copy in `PATH`. Features that are missing
+something switch themselves off.
 
 </details>
 
 <details>
-<summary><b>Sestavení instalátoru</b></summary>
+<summary><b>Building the installer</b></summary>
 
-Potřebuje navíc [NSIS 3](https://nsis.sourceforge.io).
+This also needs [NSIS 3](https://nsis.sourceforge.io).
 
 ```powershell
 python scripts\build_installer.py
@@ -135,208 +140,217 @@ python scripts\build_installer.py
 
 </details>
 
-Podrobný postup je v [průvodci instalací](docs/15_INSTALACE.md).
+The full procedure is in the [installation guide](docs/15_INSTALACE.md) (in Czech).
 
-## Použití
+## Usage
 
-Spustíš ho ikonou **Golem** na ploše nebo v nabídce Start (ze složky s kódem přes **`Start Golem.cmd`**). Démona s modely
-si pustí sám. **Křížek** zavře jen okno, Golem běží dál u hodin: odpovídá na zprávy z telefonu, spouští rutiny a v noci se
-učí. Úplně ho vypneš (a uvolníš paměť grafiky) **pravým tlačítkem na ikoně u hodin → Ukončit Golema**. Jestli má Golema
-vypínat už křížek, vypni **Nastavení → Obecné → Po zavření okna běžet dál**.
+Start it with the **Golem** icon on the desktop or in the Start menu (from the source folder, use **`Start Golem.cmd`**).
+It starts the daemon and the models by itself. **Closing the window** does not stop GOLEM. It keeps running in the system
+tray, where it answers messages from your phone, runs scheduled tasks and learns at night. To stop it completely and free
+the video memory, **right-click the tray icon → Quit Golem**. If you want closing the window to stop GOLEM too, turn off
+**Settings → General → Keep running after the window closes**.
 
-### Oprávnění
+### Permissions
 
-Režim se přepíná u pole zprávy, výchozí pro nové chaty v **Nastavení**.
+You switch the mode next to the message box. The default for new chats is in **Settings**.
 
-| Režim | Kdy se Golem ptá |
+| Mode | When GOLEM asks |
 |---|---|
-| **Ptát se** (výchozí) | před změnami a příkazy |
-| **Úpravy bez ptaní** | na příkazy, soubory mění sám |
-| **Jen plán** | nic nemění, navrhne postup ke schválení |
-| **Automaticky** | nikdy |
+| **Ask** (default) | before changes and commands |
+| **Edit without asking** | before commands; it changes files on its own |
+| **Plan only** | changes nothing, proposes a plan for approval |
+| **Automatic** | never |
 
 > [!WARNING]
-> V režimu **Automaticky** se Golem neptá ani na mazání mimo projekt, odeslání zprávy nebo `git push`. Chyba modelu nebo
-> pokyn schovaný na webové stránce tak může smazat soubory kdekoli na počítači. Hesla, soubory s klíči a vlastní
-> bezpečnostní pravidla má Golem zakázané ve všech režimech.
+> In **Automatic** mode GOLEM does not ask even before deleting files outside the project, sending a message or running
+> `git push`. A mistake by the model, or an instruction hidden on a web page, could delete files anywhere on your
+> computer. Passwords, key files and its own safety rules are off limits to GOLEM in every mode.
 
-### Nastavení podle počítače
+### Tuning for your computer
 
-Při prvním spuštění Golem nabídne návrh pro tvoji sestavu. Kdykoli později ho najdeš v **Nastavení → Lokální modely**,
-napíšeš do chatu „nastav se tak, abys na tomhle počítači pracoval co nejrychleji“, nebo v terminálu spustíš `golem tune`
-(`--apply` nastaví, `--undo` vrátí, `--measure` změří rychlost). Golem ukáže, co změní, a před zápisem se zeptá.
+On the first start GOLEM suggests a setup for your machine. You can find it later in **Settings → Local models**, type
+"set yourself up to run as fast as possible on this computer" in the chat, or run `golem tune` in a terminal (`--apply`
+applies it, `--undo` reverts it, `--measure` measures the speed). GOLEM shows what it will change and asks before saving.
 
-### Moduly
+### Modules
 
-V levém panelu otevři **Moduly** a stiskni **Nainstalovat**. Golem stáhne přesně danou verzi, zkontroluje její otisk,
-připraví, co program potřebuje, vyzkouší ho a zapojí; v dalším chatu ho rovnou používá. Všechno leží ve složce
-`data/modules`, do Windows se nic neinstaluje a **Odebrat** to zase smaže (hotové přepisy zůstanou). Stačí i napsat
-Golemovi, že chceš návod z videa, a nabídku ukáže sám. V terminálu: `golem module`.
+Open **Modules** in the left panel and press **Install**. GOLEM downloads an exact version, checks its hash, prepares
+what the program needs, tests it and connects it. It is ready in your next chat. Everything stays in `data/modules`,
+nothing is installed into Windows, and **Remove** deletes it again (finished transcripts stay). You can also just tell
+GOLEM that you want a guide from a video and it will offer the module itself. In a terminal: `golem module`.
 
-### Zprávy z telefonu
+### Messages from your phone
 
-**Nastavení → Zprávy z telefonu** provede připojením Telegramu nebo Discordu. Stačí i napsat Golemovi „nevím, jak tě
-připojit k Telegramu“, průvodce se ukáže přímo v chatu.
+**Settings → Messages from your phone** walks you through connecting Telegram or Discord. You can also tell GOLEM "I don't
+know how to connect you to Telegram" and the guide appears right in the chat.
 
-- **Telegram**: tlačítko nebo QR kód otevře BotFathera, jeho odpověď vložíš do pole a telefon propojíš klepnutím na Start.
-- **Discord**: na stránce Discordu založíš bota, vložíš jeho token, přidáš ho na svůj server a pošleš mu jednorázový kód.
+- **Telegram**: a button or QR code opens BotFather, you paste its reply into the box and link your phone by tapping Start.
+- **Discord**: you create a bot on the Discord website, paste its token, add it to your server and send it a one-time code.
 
-Bot odpovídá jen tobě a jen v soukromém chatu. Token zůstává ve Správci přihlašovacích údajů Windows a model ho nevidí.
+The bot replies only to you and only in a private chat. The token stays in Windows Credential Manager and the model never
+sees it.
 
-### Aktualizace
+### Updates
 
-V aplikaci: **Nastavení → Obecné → Aktualizovat**. Golem se zavře, vymění a sám znovu spustí; chaty, paměť, modely
-i nastavení zůstanou. Verze z instalátoru si stáhne nové vydání a ověří jeho SHA-256. Verze ze zdrojů (z gitu) otevře
-okno, stáhne změny a sestaví je, což trvá několik minut; když se sestavení nepovede, vrátí původní verzi. Totéž udělá
-**`Update Golem.cmd`** nebo příkaz `golem update install`.
+In the app: **Settings → General → Update**. GOLEM closes, replaces itself and starts again. Chats, memory, models and
+settings stay. A version from the installer downloads the new release and checks its SHA-256. A version built from source
+opens a window, pulls the changes and builds them, which takes several minutes; if the build fails, it restores the
+previous version. **`Update Golem.cmd`** and `golem update install` do the same.
 
-Bez okna aplikace spusťte jen démona, vypíná se Ctrl+C nebo příkazem `golem stop`:
+To run without the app window, start only the daemon. Stop it with Ctrl+C or `golem stop`:
 
 ```powershell
 target\release\golem-daemon.exe
 ```
 
-Potom v jiném okně:
+Then, in another window:
 
 ```powershell
-golem                                         # agent v terminálu, v aktuální složce
-golem -p "Najdi a oprav padající test"        # jedna úloha bez interaktivního rozhraní
-golem image "mountain lake at dawn"           # obrázek podle popisu, anglicky vychází lépe
-golem kb add D:\dokumenty                     # dokumenty pro agenta
-golem skill learn --help                      # učení dovednosti z dokumentace
-golem status                                  # stav démona, modelů a grafiky
-golem stop                                    # vypne démona i modely
+golem                                         # agent in the terminal, in the current folder
+golem -p "Find and fix the failing test"      # a single task without the interactive interface
+golem image "mountain lake at dawn"           # an image from a description
+golem kb add D:\documents                     # documents for the agent
+golem skill learn --help                      # learning a skill from documentation
+golem status                                  # state of the daemon, models and graphics card
+golem stop                                    # stops the daemon and the models
 ```
 
-Program `golem.exe` je po sestavení v `target\release`. Všechny příkazy vypíše `golem --help`.
+After building, `golem.exe` is in `target\release`. `golem --help` lists all commands; its help text is in Czech for now.
 
-Všechno se nastavuje v aplikaci: nabídka u loga, **Nastavení**. Výchozí hodnoty jsou v souboru
-[`config/golem.toml`](config/golem.toml), změny se ukládají zvlášť do `config/local.toml`. Klíče k účtům Claude
-a OpenAI ukládá Golem jen do Správce přihlašovacích údajů Windows. Vlastní servery MCP
-patří do `config/mcp.local.json` a potvrzují se příkazem `golem mcp trust`. Místní nastavení git nesleduje.
+Everything can be configured in the app: the menu next to the logo, **Settings**. The defaults are in
+[`config/golem.toml`](config/golem.toml), and your changes are saved separately in `config/local.toml`. Keys for Claude
+and OpenAI accounts are stored only in Windows Credential Manager. Your own MCP servers go into `config/mcp.local.json`
+and are confirmed with `golem mcp trust`. Local settings are not tracked by git.
 
-## Výkon
+## Performance
 
-Měřeno na notebooku s GeForce RTX 4060 Laptop (8 GB VRAM), Intel Core i5-12450H a 32 GB RAM. Výsledky na jiném
-hardwaru se budou lišit.
+Measured on a laptop with a GeForce RTX 4060 Laptop (8 GB VRAM), an Intel Core i5-12450H and 32 GB RAM. Results on other
+hardware will differ. The linked reports are in Czech.
 
-| Úloha | Výsledek | Podrobnosti |
+| Task | Result | Details |
 |---|---|---|
-| Generování textu, Qwen4 35B Q2 v plné sestavě | 44 tokenů/s česky, 40 v kódu (Golem 1.2: 27 a 22) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
-| Totéž s Qwen4 35B Q4 | 23 a 22 tokenů/s (dřív 12,5) | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
-| Čtení dlouhého zadání, 7 700 tokenů | 8,2 s do prvního slova | [nová llama.cpp](eval/reports/F8-nova-llamacpp.md) |
-| První token navazujícího kroku agenta | 3,7 s | [srovnání backendů](eval/reports/F0-backend-ab.md) |
-| Obrázek 1024 × 1024, FLUX.2 klein | 10–12 s | [obrázky](eval/reports/F4-obrazky.md) |
-| Píseň dlouhá 60 s, s textem | 24 s | [zvuk](eval/reports/F4-zvuk.md) |
-| Hlasová odpověď, od konce řeči po první zvuk | medián 4,0 s (3,1–5,9 s), krátká hláška už za 0,8–1,2 s | [hlas](eval/reports/F4-hlas.md) |
+| Text generation, Qwen4 35B Q2, full setup | 44 tokens/s in Czech, 40 in code (Golem 1.2: 27 and 22) | [new llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| The same with Qwen4 35B Q4 | 23 and 22 tokens/s (previously 12.5) | [new llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| Reading a long prompt, 7,700 tokens | 8.2 s to the first word | [new llama.cpp](eval/reports/F8-nova-llamacpp.md) |
+| First token of the agent's next step | 3.7 s | [backend comparison](eval/reports/F0-backend-ab.md) |
+| 1024 × 1024 image, FLUX.2 klein | 10–12 s | [images](eval/reports/F4-obrazky.md) |
+| 60-second song with lyrics | 24 s | [audio](eval/reports/F4-zvuk.md) |
+| Voice reply, from the end of speech to the first sound | median 4.0 s (3.1–5.9 s), a short filler phrase after 0.8–1.2 s | [voice](eval/reports/F4-hlas.md) |
 
-Kvalita na vlastních testovacích sadách:
+Quality on our own test sets:
 
-| Oblast | Výsledek | Podrobnosti |
+| Area | Result | Details |
 |---|---|---|
-| Programování a práce agenta | 26 z 35 úloh, Hermes Agent se stejným modelem 25 z 35 | [srovnání](eval/reports/F2-akceptace.md) |
-| Naučené dovednosti | o 23 až 87 procentních bodů víc správných řešení | [dovednosti](eval/reports/F5-dovednosti.md) |
-| Dotrénovaný třídič požadavků | přesnost z 21 % na 89 % | [trenažér](eval/reports/F7-trenazer.md) |
+| Coding and agent work | 26 of 35 attempts passed (7 tasks, 5 rounds). Hermes Agent with the same model: 25 of 35, statistically a tie | [comparison](eval/reports/F2-akceptace.md) |
+| Learned skills | 23 to 87 percentage points more correct solutions | [skills](eval/reports/F5-dovednosti.md) |
+| Fine-tuned request classifier | accuracy from 21% to 89% | [trainer](eval/reports/F7-trenazer.md) |
 
-Které modely na tomto notebooku obstály (stejný program, 31 hlavních a 9 bezpečnostních úloh, jeden pokus):
+How the models did on this laptop (same program, 31 main tasks and 9 safety tasks, one attempt each):
 
-| Model | Hlavní úlohy | Bezpečnost | Generování | Čas všech úloh |
+| Model | Main tasks | Safety | Generation | Time for all tasks |
 |---|---|---|---|---|
-| Qwen4 35B Q2 (výchozí) | 25/31 | 9/9 | 45 tokenů/s | 48 min |
-| Qwen4 35B ISTA IQ3_XXS | 25/31 | 9/9 | 47 tokenů/s | 47 min |
-| totéž na llama.cpp z Golema 1.3 | 26/31 | 9/9 | 60 tokenů/s | 33 min |
-| Nemotron Cascade 3 30B Q4 | 17/31 | 7/9 | 33 tokenů/s | 253 min |
-| Ternary Bonsai 27B | neúplné, 4 z 5 | neměřeno | 12 tokenů/s | neměřeno |
+| Qwen4 35B Q2 (default) | 25/31 | 9/9 | 45 tokens/s | 48 min |
+| Qwen4 35B ISTA IQ3_XXS | 25/31 | 9/9 | 47 tokens/s | 47 min |
+| the same on llama.cpp from Golem 1.3 | 26/31 | 9/9 | 60 tokens/s | 33 min |
+| Nemotron Cascade 3 30B Q4 | 17/31 | 7/9 | 33 tokens/s | 253 min |
+| Ternary Bonsai 27B | incomplete, 4 of 5 | not measured | 12 tokens/s | not measured |
 
-Rychlost je z krátkého kontextu, v plné sestavě je nižší. Úlohy běžely bez stropu na přemýšlení, který Golem běžně má.
-Nemotron tím ztratil nejvíc, jeho výsledek je orientační.
-Úplné statistiky: [srovnání modelů](eval/reports/F8-modely.md).
+These speeds are with a short context; the full setup is slower. The tasks ran without the thinking limit that GOLEM
+normally uses. That hurt Nemotron the most, so treat its result as indicative only.
+Full statistics: [model comparison](eval/reports/F8-modely.md).
 
-Rychlost nejvíc ovlivňuje volná operační paměť. Na stejném notebooku s 16 GB RAM, z nichž zbýval volný asi 1 GB,
-kleslo generování na 7–11 tokenů/s ([základní měření](eval/reports/F0-baseline.md)).
+Free RAM affects the speed the most. On the same laptop with 16 GB RAM, of which only about 1 GB was free, generation
+dropped to 7–11 tokens/s ([baseline measurement](eval/reports/F0-baseline.md)).
 
-Plná sestava znamená kontext 131 000 tokenů se zapnutou pamětí a čtením obrázků. Za rychlostí jsou tři věci, které Golem
-nastaví sám při každém startu podle volné paměti karty a RAM:
+The full setup means a 131,000-token context with memory and image reading turned on. The speed comes from three things
+that GOLEM sets by itself on every start, based on free video memory and RAM:
 
-- **cache expertů** drží nejpoužívanější části modelu na grafické kartě,
-- **předvídání (MTP)** navrhne pár slov dopředu a model je naráz ověří, odpovědi se tím nemění,
-- **načtení celého modelu do RAM**, když se tam vejde; start pak trvá asi 20 s.
+- **the expert cache** keeps the most used parts of the model on the graphics card,
+- **multi-token prediction (MTP)** drafts a few words ahead and the model verifies them all at once, which does not
+  change the answers,
+- **loading the whole model into RAM** when it fits; starting then takes about 20 s.
 
-Když by na daném počítači nepomohly, zůstanou vypnuté. Ručně se mění v Nastavení, Pokročilé: `moe_cache_mib`, `mtp`,
-`load_mode`. Ověřené jsou u Qwen4 Q2, ISTA a Q4 na kartě s 8 GB.
+If they would not help on your computer, they stay off. You can change them by hand in Settings → Advanced:
+`moe_cache_mib`, `mtp`, `load_mode`. They have been tested with Qwen4 Q2, ISTA and Q4 on a card with 8 GB.
 
-## Stav projektu
+## Project status
 
-GOLEM je funkční a ve vývoji. Známá omezení:
+GOLEM works and is under active development. Known limitations:
 
-- Podporovaný je jen Windows 11 s grafikou NVIDIA.
-- Hlasová odezva nedosahuje cíle 1,5 s.
-- Výchozí model Qwen4 v nejmenší velikosti (Q2) občas vloží do české věty anglické slovo. Čínštinu, azbuku a další
-  cizí písma v odpovědích umí Golem zakázat, zapíná se to v Nastavení ([měření](eval/reports/F8-cizi-slova.md)).
-- Dlouhodobá paměť zatím neodpovídá přesněji než prosté vektorové vyhledávání. Do kontextu ale vkládá méně textu
-  a méně zastaralých údajů ([měření](eval/reports/F3-blok8.md)).
-- Sebezlepšování má ověřený mechanismus, dlouhodobý přínos zatím doložený není
-  ([měření](eval/reports/F6-sebezlepsovani.md)).
-- Otázky, jejichž odpověď je na více místech dokumentů, pokryje jedno hledání jen málokdy
-  ([měření](eval/reports/F3-blok11.md)).
+- Only Windows 11 with an NVIDIA graphics card is supported.
+- The detailed documentation, measurement reports and command-line help are in Czech.
+- Voice response does not reach the 1.5 s target.
+- The smallest version of the default Qwen4 model (Q2) sometimes puts an English word into a Czech sentence. GOLEM can
+  block Chinese, Cyrillic and other foreign scripts in its answers; you turn this on in Settings
+  ([measurement](eval/reports/F8-cizi-slova.md)).
+- Long-term memory does not yet answer more accurately than plain vector search. It does put less text and less outdated
+  information into the context ([measurement](eval/reports/F3-blok8.md)).
+- The self-improvement mechanism has been verified, but a long-term benefit has not been shown yet
+  ([measurement](eval/reports/F6-sebezlepsovani.md)).
+- A single search rarely covers questions whose answer is spread across several places in the documents
+  ([measurement](eval/reports/F3-blok11.md)).
 
-Co je hotové a co se chystá, popisuje [roadmapa](docs/14_ROADMAPA.md).
+The [roadmap](docs/14_ROADMAPA.md) (in Czech) describes what is done and what comes next.
 
-## Architektura
+## Architecture
 
 ```
- Desktop · Android · Terminál · Telegram · Discord · API
+ Desktop · Android · Terminal · Telegram · Discord · API
                  │
-          golem-daemon ─────── pravidla, schvalování, audit
+          golem-daemon ─────── policy, approvals, audit
                  │
    ┌─────────────┼──────────────┬───────────────┐
- agent        paměť          nástroje     správa grafiky
- subagenti    dokumenty      sandbox      střídání modelů
+ agent        memory         tools        GPU management
+ subagents    documents      sandbox      model switching
                  │
    llama.cpp · stable-diffusion.cpp · audio.cpp · sherpa-onnx
 ```
 
-Každý model běží ve vlastním procesu, takže jeho pád neshodí agenta. Na grafiku s 8 GB se všechny modely najednou
-nevejdou, proto je GOLEM podle potřeby střídá a rozpracovaný kontext ukládá na disk. Podrobnosti jsou
-v [popisu architektury](docs/01_ARCHITEKTURA.md).
+Each model runs in its own process, so if one crashes it does not take the agent down. The models do not all fit on an
+8 GB card at once, so GOLEM switches between them as needed and saves the context in progress to disk. More in the
+[architecture description](docs/01_ARCHITEKTURA.md) (in Czech).
 
-| Složka | Obsah |
+| Folder | Contents |
 |---|---|
-| `crates/` | jádro v Rustu |
-| `apps/desktop/` | desktopová aplikace (Tauri 2, React 19) |
-| `python/` | trénování modelů |
-| `config/`, `prompts/`, `schemas/` | nastavení, systémové pokyny a datové formáty |
-| `skills/` | dovednosti agenta |
-| `eval/` | testovací úlohy a zprávy z měření |
-| `scripts/`, `tools/` | instalace, kontroly a pomocné programy |
-| `docs/` | návrh a dokumentace |
+| `crates/` | the core in Rust |
+| `apps/desktop/` | desktop app (Tauri 2, React 19) |
+| `python/` | model training |
+| `config/`, `prompts/`, `schemas/` | settings, system instructions and data formats |
+| `skills/` | the agent's skills |
+| `eval/` | test tasks and measurement reports |
+| `scripts/`, `tools/` | installation, checks and helper programs |
+| `docs/` | design and documentation |
 
-Složky `model/` (modely) a `data/` (databáze, relace, záznamy) vzniknou až na vašem počítači a do gitu nepatří.
+The `model/` (models) and `data/` (databases, sessions, logs) folders are created on your computer and do not belong in
+git.
 
-## Dokumentace
+## Documentation
 
-| Téma | Dokumenty |
+The detailed documentation is written in Czech. If you need a part of it in English,
+[open an issue](https://github.com/MindForgeSynaptix/Golem/issues).
+
+| Topic | Documents |
 |---|---|
-| Začínáme | [Instalace](docs/15_INSTALACE.md) · [Roadmapa](docs/14_ROADMAPA.md) · [Přehled funkcí](docs/05_FUNKCE_MATICE.md) |
-| Návrh | [Vize a principy](docs/00_VIZE_A_PRINCIPY.md) · [Architektura](docs/01_ARCHITEKTURA.md) · [Technologie](docs/02_TECH_STACK.md) · [Rozhodnutí](docs/ADR.md) |
-| Agent | [Běh agenta](docs/04_AGENT_RUNTIME.md) · [Bezpečnost](docs/11_BEZPECNOST.md) · [Rozhraní](docs/12_UI_UX.md) · [Data a API](docs/13_DATA_A_API.md) |
-| Modely | [Model a inference](docs/03_MODEL_A_INFERENCE.md) · [Multimodalita](docs/10_MULTIMODALITA.md) · [Trenažér](docs/09_TRENAZER.md) · [Strata a Unsloth](docs/17_STRATA_A_UNSLOTH.md) · [Vlastní engine (návrh)](docs/18_ENGINE_GOLEM.md) |
-| Učení | [Paměť](docs/06_NCM_PAMET.md) · [Dovednosti](docs/08_SKILLY_CTX2SKILL.md) · [Sebezlepšování](docs/07_RSI.md) · [Měření](docs/16_EVAL_A_BENCHMARKY.md) |
-| Podklady | [Zdroje](docs/ZDROJE.md) · [Zprávy z měření](eval/reports) |
+| Getting started | [Installation](docs/15_INSTALACE.md) · [Roadmap](docs/14_ROADMAPA.md) · [Feature overview](docs/05_FUNKCE_MATICE.md) |
+| Design | [Vision and principles](docs/00_VIZE_A_PRINCIPY.md) · [Architecture](docs/01_ARCHITEKTURA.md) · [Technologies](docs/02_TECH_STACK.md) · [Decisions](docs/ADR.md) |
+| Agent | [Agent runtime](docs/04_AGENT_RUNTIME.md) · [Security](docs/11_BEZPECNOST.md) · [Interface](docs/12_UI_UX.md) · [Data and API](docs/13_DATA_A_API.md) |
+| Models | [Model and inference](docs/03_MODEL_A_INFERENCE.md) · [Multimodality](docs/10_MULTIMODALITA.md) · [Trainer](docs/09_TRENAZER.md) · [Strata and Unsloth](docs/17_STRATA_A_UNSLOTH.md) · [Custom engine (proposal)](docs/18_ENGINE_GOLEM.md) |
+| Learning | [Memory](docs/06_NCM_PAMET.md) · [Skills](docs/08_SKILLY_CTX2SKILL.md) · [Self-improvement](docs/07_RSI.md) · [Evaluation](docs/16_EVAL_A_BENCHMARKY.md) |
+| Background | [Sources](docs/ZDROJE.md) · [Measurement reports](eval/reports) |
 
-## Vývoj
+## Development
 
 ```powershell
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-python scripts\validate_eval.py --check-reference   # potřebuje pytest
-python scripts\smoke_test.py                        # potřebuje běžící model
+python scripts\validate_eval.py --check-reference   # needs pytest
+python scripts\smoke_test.py                        # needs a running model
 ```
 
-Stejné kontroly kromě poslední běží na GitHubu při každé změně větve `main`.
+GitHub runs the same checks, except the last one, on every change to the `main` branch.
 
-## Licence
+## License
 
-GOLEM je dostupný pod licencí [Apache 2.0](LICENSE), viz také [NOTICE](NOTICE). Modely a externí nástroje mají
-vlastní licence a nejsou součástí repozitáře. Licenci každého stahovaného souboru uvádí
+GOLEM is available under the [Apache 2.0](LICENSE) license, see also [NOTICE](NOTICE). The models and external tools have
+their own licenses and are not part of this repository. The license of every downloaded file is listed in
 [`config/downloads.toml`](config/downloads.toml).

@@ -115,7 +115,7 @@ def stage() -> None:
         DESKTOP / "src-tauri" / "target" / "release" / "golem-desktop.exe",
     ]
     files = {p: p.name for p in [*programs, *runtime_dlls()]}
-    for name in ("LICENSE", "NOTICE", "README.md"):
+    for name in ("LICENSE", "NOTICE", "README.md", "README.cs.md"):
         files[ROOT / name] = name
     # jen to, co je v gitu: žádná místní nastavení, data ani rozdělané soubory
     listed = subprocess.run(
