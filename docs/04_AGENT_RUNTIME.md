@@ -126,6 +126,8 @@ soubor se servery; dovednosti modulu se přidají ke zdrojům dovedností. Prvn�
 (`config/mcp.local.json` a `[skills] external_dirs`), tomu platí dál jeho zapojení a obchod ji ukáže jako připojenou.
 [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb) (vlastní hlasy, čtení, dabing) si od Golema půjčuje grafickou kartu
 přes `golem gpu run`: model se na dobu namlouvání odloží a pak vrátí. Souhlas s hlasem potvrzuje jen člověk v terminálu.
+[Atelier 3D](https://github.com/MindForgeSynaptix/Atelier3D) (scény, modely a malé hry; přidaný 31. 12. 2026) běží na přibaleném Node.js,
+k prohlížení výsledku použije Edge nebo Chrome ze systému a projekty ukládá do `data/atelier3d`; Blender je volitelný.
 Modul nemusí mít server: Pravopis jsou jen data pro funkci, kterou má Golem v sobě.
 
 **Kontrola pravopisu** (28. 12. 2026, `golem-tools/src/spell.rs`, `golem-agent/src/spelling.rs`): čeština a angličtina podle
@@ -413,7 +415,7 @@ F2 hotovo ([F2-persony](../eval/reports/F2-persony.md)):
   F2 hotovo: `config/workflows/*.yaml`, `<projekt>/.golem/workflows/*.yaml`; kroky `tool` (přes
   policy jako volání modelu) a `agent`, šablony, `if`, `continue_on_error`; `golem workflow
   run/resume/show/list`, `golem cron add … --workflow` ([F2-workflow](../eval/reports/F2-workflow.md)).
-- **Notifikace:** desktop toast, Telegram, zvuk/TTS. F2 hotovo: `golem-app::notify` v démonu –
+- **Notifikace:** desktop toast, Telegram, zvuk/TTS. Oznámení i texty botů jsou v jazyce aplikace (`[app] language`). F2 hotovo: `golem-app::notify` v démonu –
   konec úlohy agenta delší než `min_run_s`, čekající schválení, doběhnutí na pozadí, cron
   úloha, selhaná záloha, aktualizace, pád modelu; do UI vždy (WS `notification`), systémová
   notifikace Windows (PowerShell + WinRT, se zvukem) jen když žádné okno nemá fokus

@@ -290,7 +290,7 @@ pub(crate) fn lighter(msg: &mut ServerMsg, language: impl Fn() -> String) {
     if let ServerMsg::Notification { notification } = msg
         && language() == "en"
     {
-        notification.title = golem_app::notify::english(&notification.title).into();
+        *notification = notification.clone().english();
     }
     let ServerMsg::Session { session } = msg else { return };
     for m in session["messages"].as_array_mut().into_iter().flatten().filter(|m| m["role"] == "tool") {

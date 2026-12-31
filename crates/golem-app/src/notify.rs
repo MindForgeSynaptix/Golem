@@ -208,8 +208,8 @@ impl Notifier {
                     }
                 }
                 None => {
-                    let title = if self.cfg.english { english(&n.title) } else { &n.title };
-                    toast(title, &n.body, self.cfg.sound);
+                    let n = if self.cfg.english { n.english() } else { n };
+                    toast(&n.title, &n.body, self.cfg.sound);
                 }
             }
         }
@@ -217,9 +217,51 @@ impl Notifier {
     }
 }
 
-/// Nadpis pro systémové oznámení; okno si texty překládá samo.
-pub fn english(title: &str) -> &str {
+impl Notification {
+    /// Anglická podoba pro oznámení Windows a boty; okno si texty překládá samo.
+    pub fn english(mut self) -> Self {
+        self.title = english(&self.title);
+        match self.kind.as_str() {
+            "update.available" => {
+                for (cs, en) in [
+                    (" nových commitů v ", " new commits in "),
+                    (" (máš ", " (you have "),
+                    (" (nainstalovaný ", " (installed "),
+                    (" buildů starší)", " builds behind)"),
+                    (", o ", ", "),
+                    (". Aktualizuješ v Nastavení, Obecné.", ". Update in Settings, General."),
+                ] {
+                    self.body = self.body.replace(cs, en);
+                }
+            }
+            "background.finished" => self.body = english_exit(&self.body),
+            _ => {}
+        }
+        self
+    }
+}
+
+/// „skončil, exit code 1 po 3 s – výstup“ → „finished, exit code 1 after 3 s – výstup“; výstup zůstane, jak je.
+fn english_exit(body: &str) -> String {
+    let Some((head, tail)) = body.split_once("skončil, exit code ") else { return body.to_string() };
+    let (state, output) = tail.split_once(" – ").map_or((tail, None), |(s, o)| (s, Some(o)));
+    let output = output.map(|o| format!(" – {o}")).unwrap_or_default();
+    format!("{head}finished, exit code {}{output}", state.replacen(" po ", " after ", 1))
+}
+
+fn english(title: &str) -> String {
+    let task = |end: &str| title.strip_prefix("Úloha „").and_then(|t| t.strip_suffix(end));
+    if let Some(name) = task("“ hotová") {
+        return format!("Task \u{201c}{name}\u{201d} is done");
+    }
+    if let Some(name) = task("“ selhala") {
+        return format!("Task \u{201c}{name}\u{201d} failed");
+    }
     match title {
+        "Příkaz na pozadí doběhl" => "Background command finished",
+        "Příkaz na pozadí skončil chybou" => "Background command failed",
+        "Subagent na pozadí doběhl" => "Background subagent finished",
+        "Subagent na pozadí selhal" => "Background subagent failed",
         "Čeká na schválení" => "Waiting for approval",
         "Plán je připravený ke schválení" => "The plan is ready for approval",
         "Agent dokončil úlohu" => "The agent finished the task",
@@ -240,6 +282,7 @@ pub fn english(title: &str) -> &str {
         "Měření se nepovedlo" => "Measuring failed",
         other => other,
     }
+    .to_string()
 }
 
 const TOAST_PS: &str = r#"
@@ -361,6 +404,16 @@ pub fn from_task(v: &serde_json::Value) -> Notification {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_notifications() {
+        let n = Notification::new("update.available", "info", "Jsou k dispozici aktualizace", "Golem 1.6.0 (máš 1.5.1). Aktualizuješ v Nastavení, Obecné.").english();
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Updates are available", "Golem 1.6.0 (you have 1.5.1). Update in Settings, General."));
+        let n = Notification::new("background.finished", "warn", "Příkaz na pozadí skončil chybou", "build (j1): skončil, exit code 1 po 3 s – jeden po druhém").english();
+        assert_eq!((n.title.as_str(), n.body.as_str()), ("Background command failed", "build (j1): finished, exit code 1 after 3 s – jeden po druhém"));
+        assert_eq!(english("Úloha „zálohy“ hotová"), "Task \u{201c}zálohy\u{201d} is done");
+        assert_eq!(english("vlastní"), "vlastní");
+    }
 
     #[tokio::test]
     async fn routing_dedup_and_filters() {

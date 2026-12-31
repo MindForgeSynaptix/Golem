@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
-use crate::chatbot::{Attachment, BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender, split_message};
+use crate::chatbot::{Attachment, BotConfig, Buttons, Channel, ChatBot, Sender, commands, split_message};
 use crate::hub::Hub;
 use crate::link::{BotInfo, ChatApp};
 
@@ -113,12 +113,12 @@ impl Api {
     }
 
     /// Nabídka příkazů po napsání `/`, jen v soukromém chatu s botem.
-    async fn register_commands(&self, app: &str) -> anyhow::Result<()> {
-        let list: Vec<Value> = COMMANDS
+    async fn register_commands(&self, app: &str, en: bool) -> anyhow::Result<()> {
+        let list: Vec<Value> = commands(en)
             .iter()
             .map(|(name, about, arg)| {
                 let options: Vec<Value> =
-                    arg.iter().map(|a| json!({"type": 3, "name": "hodnota", "description": a, "required": false})).collect();
+                    arg.iter().map(|a| json!({"type": 3, "name": if en { "value" } else { "hodnota" }, "description": a, "required": false})).collect();
                 json!({"type": 1, "name": name, "description": about, "options": options, "contexts": [1], "integration_types": [0]})
             })
             .collect();
@@ -349,7 +349,7 @@ impl DiscordBot {
     /// Ověří token, nahraje příkazy a vrátí adresu Gateway.
     async fn start(&self) -> anyhow::Result<String> {
         let me = self.api.me().await?;
-        if let Err(e) = self.api.register_commands(&me.app).await {
+        if let Err(e) = self.api.register_commands(&me.app, self.bot.en()).await {
             tracing::warn!("{e}");
         }
         let g = self.api.call(Method::GET, "adresa spojení", "/gateway/bot", None).await?;
@@ -501,7 +501,7 @@ impl DiscordBot {
         match i["type"].as_i64() {
             Some(2) => {
                 if !self.bot.allowed(&from).await {
-                    return self.api.respond(i, json!({"type": 4, "data": {"content": "Nemáš oprávnění.", "flags": EPHEMERAL}})).await;
+                    return self.api.respond(i, json!({"type": 4, "data": {"content": self.bot.t("Nemáš oprávnění.", "You don't have permission."), "flags": EPHEMERAL}})).await;
                 }
                 self.api.respond(i, json!({"type": 5})).await;
                 let arg = i["data"]["options"][0]["value"].as_str().unwrap_or("").trim();

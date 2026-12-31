@@ -189,6 +189,51 @@ name = "dabbidabb"
 command = "${module}/.venv/Scripts/dabbidabb-mcp.exe"
 timeout_s = 3600
 
+# 3D scény, věci a malé hry (MCP server). Prohlížeč Edge nebo Chrome už v systému je, Blender a uv jsou volitelné.
+[atelier3d]
+name = "Atelier 3D"
+about = "Z popisu vytvoří 3D model, scénu nebo malou hru. Sám výsledek změří, prohlédne a opraví."
+version = "0.1.0"
+homepage = "https://github.com/MindForgeSynaptix/Atelier3D"
+license = "Apache-2.0 AND GPL-3.0-or-later"
+download = 116_020_186
+disk = 151_654_283
+program = "Atelier3D"
+skills = "skills"
+output = "data/atelier3d"
+examples = [
+  "Vytvoř 3D scénu: ",
+  "Vymodeluj v Blenderu: ",
+  "Udělej jednoduchou 3D hru, kde ",
+  "Zmenši tenhle model pro web: ",
+]
+
+# balíček modulu včetně webových knihoven
+[[atelier3d.file]]
+url = "https://github.com/MindForgeSynaptix/Atelier3D/releases/download/v0.1.0/Atelier3D-0.1.0.zip"
+size = 22075538
+sha256 = "1c3e5a7f4712181a0bf851d8b46c9035d8dd423df1ae420ac22e6cb69739dee1"
+path = "data/modules/atelier3d"
+unzip = true
+license = "Apache-2.0 AND GPL-3.0-or-later"
+
+# samotný Node, bez instalátoru; vedle programu, aby ho aktualizace nechala být
+[[atelier3d.file]]
+url = "https://nodejs.org/dist/v24.22.3/win-x64/node.exe"
+size = 93944648
+sha256 = "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6"
+path = "data/modules/atelier3d/node.exe"
+license = "MIT"
+
+[atelier3d.mcp]
+name = "atelier3d"
+command = "${module}/../node.exe"
+args = ["${module}/src/server.ts"]
+timeout_s = 600
+
+[atelier3d.env]
+ATELIER_GOLEM = "${golem}"
+
 # Kontrola pravopisu je přímo v Golemovi (golem-tools `spell.rs`), modul k ní stáhne jen slovníky.
 # Slovníky mají vlastní licenci (český GNU GPL), proto nejsou součástí programu.
 [pravopis]

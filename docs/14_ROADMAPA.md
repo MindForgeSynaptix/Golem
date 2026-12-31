@@ -374,6 +374,8 @@ uvažování.
 
 - ✅ Obchod s moduly: nabídka `config/modules.toml`, instalace, vypnutí, oprava a odebrání z okna i `golem module`; první modul Transcripta vyzkoušený od stažení po shrnutí videa agentem (docs/04)
 - ✅ Modul DabbiDabb v obchodě (29. 12. 2026): vlastní hlasy se souhlasem, čtení s intonací a dabing videí (docs/04)
+- ✅ Modul Atelier 3D v obchodě (31. 12. 2026): 3D scény, věci a malé hry s vlastní kontrolou výsledku
+- ✅ Bot v Telegramu a Discordu mluví jazykem aplikace, příkazy fungují česky i anglicky (31. 12. 2026)
 - ✅ Kontrola pravopisu češtiny a angličtiny u textů pro ostatní (modul Pravopis, 28. 12. 2026): oprava před zápisem, odesláním a v odpovědi, běžný chat bez zdržení (docs/04)
 - ✅ Discord vedle Telegramu se společným jádrem a průvodcem; zkoušeno s náhradním serverem, skutečná brána Discordu odpověděla, přihlášení čeká na bota uživatele
 - WhatsApp zatím ne (rozhodnutí uživatele)

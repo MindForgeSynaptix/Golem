@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "golem-agent"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "golem-app"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1625,7 +1625,7 @@ dependencies = [
 
 [[package]]
 name = "golem-bus"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "golem-cli"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "golem-context"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "golem-types",
@@ -1686,7 +1686,7 @@ dependencies = [
 
 [[package]]
 name = "golem-daemon"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "golem-doc"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1727,7 +1727,7 @@ dependencies = [
 
 [[package]]
 name = "golem-evolve"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "serde",
  "toml 0.9.12+spec-1.1.0",
@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "golem-gpu"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "golem-llm"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anthropic",
  "anyhow",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "golem-mcp"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "golem-media"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "golem-gpu",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "golem-memory"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1816,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "golem-plugins"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "golem-policy"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "globset",
  "golem-types",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "golem-screen"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "png",
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "golem-server"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1898,7 +1898,7 @@ dependencies = [
 
 [[package]]
 name = "golem-skills"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1912,7 +1912,7 @@ dependencies = [
 
 [[package]]
 name = "golem-store"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "golem-tools"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1961,14 +1961,14 @@ dependencies = [
 
 [[package]]
 name = "golem-trainer"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "golem-types"
-version = "1.5.1"
+version = "1.6.0"
 dependencies = [
  "chrono",
  "regex",

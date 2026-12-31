@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
-use crate::chatbot::{Attachment, BotConfig, Buttons, COMMANDS, Channel, ChatBot, Sender};
+use crate::chatbot::{Attachment, BotConfig, Buttons, Channel, ChatBot, Sender, commands};
 use crate::hub::Hub;
 use crate::link::{BotInfo, ChatApp};
 
@@ -148,9 +148,9 @@ impl Channel for BotApi {
     }
 
     /// Nabídka příkazů u pole pro zprávu.
-    async fn paired(&self) {
-        let commands: Vec<Value> = COMMANDS.iter().map(|(c, d, _)| json!({"command": c, "description": d})).collect();
-        if let Err(e) = self.call("setMyCommands", json!({"commands": commands}), Duration::from_secs(15)).await {
+    async fn paired(&self, en: bool) {
+        let list: Vec<Value> = commands(en).iter().map(|(c, d, _)| json!({"command": c, "description": d})).collect();
+        if let Err(e) = self.call("setMyCommands", json!({"commands": list}), Duration::from_secs(15)).await {
             tracing::debug!("{e}");
         }
     }
@@ -389,6 +389,31 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         mock.calls.lock().unwrap().clone()
+    }
+
+    /// Bot mluví jazykem aplikace, příkazy ale platí v obou jazycích.
+    #[tokio::test]
+    async fn bot_speaks_the_app_language() {
+        let (_bot, mock, hub, stop) = bot_with_mock().await;
+        std::fs::write(hub.env().root.join("config/local.toml"), "[app]\nlanguage = \"en\"\n").unwrap();
+        for (n, (text, want)) in [
+            ("/mode plan", "Mode: plan"),
+            ("/rezim sandbox-yolo", "Mode sandbox-yolo isn't available via Telegram. Allowed: ask, plan, accept-edits"),
+            ("/new", "The next message starts a new chat."),
+            ("/what", "Unknown command. /help shows what I can do."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            mock.updates.lock().unwrap().push(msg(OWNER, text, 0));
+            assert_eq!(wait_calls(&mock, n + 1).await[n].1["text"], want);
+        }
+        for (n, command) in ["/status", "/project", "/persona", "/help"].into_iter().enumerate() {
+            mock.updates.lock().unwrap().push(msg(OWNER, command, 0));
+            let text = wait_calls(&mock, n + 5).await[n + 4].1["text"].as_str().unwrap().to_string();
+            assert!(!["Projekt", "Relace", "Režim", "Přepnutí", "Znám"].iter().any(|w| text.contains(w)), "{text}");
+        }
+        let _ = stop.send(true);
     }
 
     #[tokio::test]

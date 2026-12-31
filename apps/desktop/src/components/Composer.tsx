@@ -68,7 +68,7 @@ function ModelPicker({ disabled }: { disabled: boolean }) {
   const { session, draft, models, loadModels, setModel, setView, switching, chooseLocal, running } = useGolem();
   const current = session ? session.model : draft.model;
   const cloud = models.cloud.find((m) => m.id === current);
-  const local = models.local ?? tr("Lokální model");
+  const local = models.local ? td(models.local) : tr("Lokální model");
   const price = (m: (typeof models.cloud)[number]) => (m.input_usd === null ? m.provider : tr("{0}, {1} / {2} USD za milion tokenů", m.provider, m.input_usd.toLocaleString(LOCALE), (m.output_usd ?? 0).toLocaleString(LOCALE)));
   const localHint = (m: LocalModel) => {
     if (m.running) return phone ? tr("Běží na počítači") : tr("Běží na tomhle počítači");

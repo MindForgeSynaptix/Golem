@@ -37,7 +37,7 @@ Qwen4-35B-A3B. Rozhraní je česky nebo anglicky, podle volby v nastavení. Na a
 | **Rozhraní** | Desktopová aplikace, aplikace pro Android, terminál, Telegram, Discord, API kompatibilní s OpenAI a protokol MCP. |
 | **Nastaví se sám** | Zjistí grafiku, RAM a procesor a vybere model a volby, se kterými poběží nejrychleji. Stačí tlačítko v Nastavení, nebo napsat do chatu „nastav se podle tohohle počítače“. Jde to vrátit. |
 | **Telefon** | Aplikace pro Android: na dálku vidíš, co Golem dělá a píše, píšeš mu, schvaluješ kroky a dostáváš oznámení. Spojení je šifrované, jen přes domácí síť nebo vlastní VPN. [Stáhnout a návod](https://github.com/MindForgeSynaptix/Golem-Android) |
-| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. Prvním je [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), která dělá přepisy a návody z videí a uloží i celý seznam videí (playlist) do zvolené složky. V příštím vydání přibudou dva: [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb), který udělá z nahrávky hlas, čte jím texty a dabuje videa, a Pravopis, který hlídá překlepy v češtině a angličtině, když Golem píše e-mail, web nebo článek. |
+| **Moduly** | Obchod v aplikaci: jedním tlačítkem Golem stáhne program, nastaví ho a zapojí. [Transcripta](https://github.com/MindForgeSynaptix/Transcripta) dělá přepisy a návody z videí i z celých seznamů. [Atelier 3D](https://github.com/MindForgeSynaptix/Atelier3D) staví 3D scény, modely a malé hry a výsledek zkontroluje. [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb) udělá z nahrávky hlas, čte jím texty a dabuje videa. Pravopis hlídá překlepy v češtině a angličtině, když Golem píše e-mail, web nebo článek. |
 | **Připojené nástroje** | Vlastní servery MCP včetně obrázků, které vracejí. |
 | **Modely** | Výběr z lokálních modelů (Qwen4 ve třech variantách, Ternary Bonsai, Nemotron), dalších modelů GGUF z Hugging Face a modelů připojeného účtu Claude nebo OpenAI. |
 | **Podle modelu** | Malý lokální model dostane podrobnější vedení a pojistky, silný cloudový stručnější pokyny a víc místa na dovednosti. Dovednost i server MCP jde vyhradit jen pro některé modely. |
@@ -172,8 +172,15 @@ napíšeš do chatu „nastav se tak, abys na tomhle počítači pracoval co nej
 
 V levém panelu otevři **Moduly** a stiskni **Nainstalovat**. Golem stáhne přesně danou verzi, zkontroluje její otisk,
 připraví, co program potřebuje, vyzkouší ho a zapojí; v dalším chatu ho rovnou používá. Všechno leží ve složce
-`data/modules`, do Windows se nic neinstaluje a **Odebrat** to zase smaže (hotové přepisy zůstanou). Stačí i napsat
+`data/modules`, do Windows se nic neinstaluje a **Odebrat** to zase smaže (co ti modul vytvořil, zůstane). Stačí i napsat
 Golemovi, že chceš návod z videa, a nabídku ukáže sám. V terminálu: `golem module`.
+
+| Modul | Co potřebuje | Stáhne se |
+|---|---|---|
+| **Transcripta** | nic dalšího; s kartou NVIDIA rozpoznává řeč rychleji | 1,4 GB |
+| **Atelier 3D** | Edge nebo Chrome; Blender 4.2 nebo novější je volitelný | 0,1 GB |
+| **DabbiDabb** | kartu NVIDIA; čte a dabuje česky, hlasový model je jen pro nekomerční použití | 3,6 GB |
+| **Pravopis** | nic dalšího | 4 MB |
 
 ### Zprávy z telefonu
 
@@ -182,6 +189,8 @@ připojit k Telegramu“, průvodce se ukáže přímo v chatu.
 
 - **Telegram**: tlačítko nebo QR kód otevře BotFathera, jeho odpověď vložíš do pole a telefon propojíš klepnutím na Start.
 - **Discord**: na stránce Discordu založíš bota, vložíš jeho token, přidáš ho na svůj server a pošleš mu jednorázový kód.
+
+Bot mluví jazykem aplikace. Příkazy (`/projekt`, `/nova`, `/rezim`, `/stav`, `/stop`) vypíše `/help`.
 
 Bot odpovídá jen tobě a jen v soukromém chatu. Token zůstává ve Správci přihlašovacích údajů Windows a model ho nevidí.
 

@@ -53,6 +53,15 @@ pub fn project_scope(project: &Path) -> String {
 }
 
 /// Ladění chyby → při vybavení přednost chybám a jejich opravám (valence).
+/// Pokyny pro paměť jsou česky a model by tak psal i vzpomínky. V jiném jazyce aplikace dostane pokyn navíc.
+fn in_language(prompt: String, language: &str) -> String {
+    if language == "cs" {
+        return prompt;
+    }
+    let word = crate::persona::language_word(language);
+    format!("{}\n\nTexty vzpomínek (content, merged) napiš {word}, i když jsou pokyny a podklady česky.\n", prompt.trim_end())
+}
+
 fn looks_like_debugging(text: &str) -> bool {
     let t = text.to_lowercase();
     [
@@ -290,8 +299,11 @@ impl AppMemory {
             },
         };
         let public = persona.is_some_and(|p| p.is_public());
-        let prompt =
-            |name: &str| std::fs::read_to_string(env.root.join("prompts/memory").join(name)).ok();
+        let language = env.language();
+        let prompt = |name: &str| {
+            let text = std::fs::read_to_string(env.root.join("prompts/memory").join(name)).ok()?;
+            Some(in_language(text, &language))
+        };
         // enkodér jen s pomocným slotem: v hlavním by přepsal KV cache relace
         let encoder = summary_slot.filter(|_| settings.encode).map(|slot| {
             Arc::new(
@@ -999,7 +1011,7 @@ pub async fn run_consolidation(
                     let relate = env.root.join("prompts/memory/relate.md");
                     Some(
                         Encoder::new(Arc::new(llm), settings.encode_profile.clone(), Some(slot))
-                            .with_prompts(None, std::fs::read_to_string(relate).ok()),
+                            .with_prompts(None, std::fs::read_to_string(relate).ok().map(|t| in_language(t, &env.language()))),
                     )
                 }
                 None => {
@@ -1015,6 +1027,7 @@ pub async fn run_consolidation(
     };
     let prompt = std::fs::read_to_string(env.root.join("prompts/memory/consolidate.md"))
         .unwrap_or_else(|_| golem_memory::consolidate::DEFAULT_CONSOLIDATE.to_string());
+    let prompt = in_language(prompt, &env.language());
     let mut rep = golem_memory::consolidate(&mem, encoder.as_ref(), &prompt, &opts).await;
     rep.errors.extend(notes);
     // knowledge base: úseky přidané při výpadku embeddingu dostanou vektor taky ve „spánku“
@@ -1301,6 +1314,12 @@ mod tests {
             tool_call_id: None,
             reasoning: None,
         }
+    }
+
+    #[test]
+    fn memories_follow_the_app_language() {
+        assert_eq!(in_language("Vyber fakta.\n".into(), "cs"), "Vyber fakta.\n");
+        assert!(in_language("Vyber fakta.\n".into(), "en").ends_with("napiš anglicky, i když jsou pokyny a podklady česky.\n"));
     }
 
     /// Plán spánku: termín cronu za posledních 24 h + nečinnost; po konsolidaci až další termín.

@@ -38,7 +38,7 @@ for the guides and documents it produces.
 | **Interfaces** | Desktop app, Android app, terminal, Telegram, Discord, an OpenAI-compatible API and MCP. |
 | **Sets itself up** | Detects your graphics card, RAM and processor, then picks the model and options that should run fastest. Use the button in Settings or type "set yourself up for this computer" in the chat. It can be undone. |
 | **Phone** | The Android app shows what GOLEM is doing and writing. You can send messages, approve steps and get notifications. The connection is encrypted and works only over your home network or your own VPN. [Download and guide](https://github.com/MindForgeSynaptix/Golem-Android) |
-| **Modules** | A store inside the app: one button downloads a program, sets it up and connects it. The first one is [Transcripta](https://github.com/MindForgeSynaptix/Transcripta), which turns videos and whole playlists into transcripts and guides. Coming in the next release: [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb), which makes a voice from a recording, reads texts with it and dubs videos, and a Czech and English spell checker. |
+| **Modules** | A store inside the app: one button downloads a program, sets it up and connects it. [Transcripta](https://github.com/MindForgeSynaptix/Transcripta) turns videos and whole playlists into transcripts and guides. [Atelier 3D](https://github.com/MindForgeSynaptix/Atelier3D) builds 3D scenes, models and small games and checks the result. [DabbiDabb](https://github.com/MindForgeSynaptix/DabbiDabb) makes a voice from a recording, reads texts with it and dubs videos. A Czech and English spell checker is there too. |
 | **Your own tools** | Connects to your MCP servers, including the images they return. |
 | **Models** | Local models (Qwen4 in three variants, Ternary Bonsai, Nemotron), other GGUF models from Hugging Face, and the models of a connected Claude or OpenAI account. |
 | **Adapts to the model** | A small local model gets more detailed guidance and safeguards. A strong cloud model gets shorter instructions and more room for skills. A skill or MCP server can be limited to certain models. |
@@ -176,8 +176,15 @@ applies it, `--undo` reverts it, `--measure` measures the speed). GOLEM shows wh
 
 Open **Modules** in the left panel and press **Install**. GOLEM downloads an exact version, checks its hash, prepares
 what the program needs, tests it and connects it. It is ready in your next chat. Everything stays in `data/modules`,
-nothing is installed into Windows, and **Remove** deletes it again (finished transcripts stay). You can also just tell
-GOLEM that you want a guide from a video and it will offer the module itself. In a terminal: `golem module`.
+nothing is installed into Windows, and **Remove** deletes it again (what the module made for you stays). You can also
+just tell GOLEM that you want a guide from a video and it will offer the module itself. In a terminal: `golem module`.
+
+| Module | What it needs | Download |
+|---|---|---|
+| **Transcripta** | nothing else; an NVIDIA card makes speech recognition faster | 1.4 GB |
+| **Atelier 3D** | Edge or Chrome; Blender 4.2 or newer is optional | 0.1 GB |
+| **DabbiDabb** | an NVIDIA card; reads and dubs in Czech, the voice model is for non-commercial use only | 3.6 GB |
+| **Pravopis** (spell checker) | nothing else | 4 MB |
 
 ### Messages from your phone
 
@@ -186,6 +193,8 @@ know how to connect you to Telegram" and the guide appears right in the chat.
 
 - **Telegram**: a button or QR code opens BotFather, you paste its reply into the box and link your phone by tapping Start.
 - **Discord**: you create a bot on the Discord website, paste its token, add it to your server and send it a one-time code.
+
+The bot speaks the language of the app. Its commands (`/project`, `/new`, `/mode`, `/status`, `/stop`) are listed by `/help`.
 
 The bot replies only to you and only in a private chat. The token stays in Windows Credential Manager and the model never
 sees it.

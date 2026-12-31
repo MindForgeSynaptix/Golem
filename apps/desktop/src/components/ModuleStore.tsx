@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import atelier3d from "../assets/modules/atelier3d.webp";
 import dabbidabb from "../assets/modules/dabbidabb.webp";
 import transcripta from "../assets/modules/transcripta.webp";
 import { panel, usePanel, type ModuleItem, type ModulesState } from "../panels";
@@ -11,7 +12,7 @@ const quiet = "rounded-lg border border-rock-600 px-3 py-1 text-[13.5px] hover:b
 const plain = "rounded-lg px-2.5 py-1 text-[13.5px] text-chalk-dim hover:bg-rock-800 disabled:opacity-45";
 const primary = "rounded-lg bg-glow px-3.5 py-1.5 font-medium text-rock-950 hover:brightness-110 disabled:opacity-45";
 
-const LOGOS: Record<string, string> = { dabbidabb, transcripta };
+const LOGOS: Record<string, string> = { atelier3d, dabbidabb, transcripta };
 
 type Progress = NonNullable<NonNullable<ModulesState["job"]>["progress"]>;
 
@@ -64,7 +65,7 @@ function Module({ m, data, act }: { m: ModuleItem; data: ModulesState; act: (req
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h2 className="font-display text-xl font-semibold">{m.name}</h2>
+          <h2 className="font-display text-xl font-semibold">{td(m.name)}</h2>
           {ready && !installing && <span className="text-[13.5px] text-moss">{m.own ? tr("Zapojená tebou") : tr("Připojeno")}</span>}
           {m.installed !== null && !m.enabled && !installing && <span className="text-[13.5px] text-brass">{tr("Vypnuto")}</span>}
         </div>
@@ -143,7 +144,7 @@ function Module({ m, data, act }: { m: ModuleItem; data: ModulesState; act: (req
             </button>
             {m.installed === m.version && (
               <button type="button" disabled={blocked} title={why ?? tr("Doplní chybějící soubory a znovu modul vyzkouší")} onClick={() => install(m.chosen ?? [])} className={plain}>
-                {tr("Opravit")}
+                {tr("Opravit instalaci")}
               </button>
             )}
             <button type="button" disabled={blocked} title={why} onBlur={() => setSure(false)} onClick={() => (sure ? run({ op: "module_remove", id: m.id }) : setSure(true))} className={`${plain} ${sure ? "text-cinnabar" : ""}`}>
@@ -152,7 +153,7 @@ function Module({ m, data, act }: { m: ModuleItem; data: ModulesState; act: (req
           </div>
         )}
         <p className="mt-3 text-[13px] text-rock-400">
-          {tr("Verze {0}, licence {1}.", m.installed ?? m.version, m.license)}{" "}
+          {tr("Verze {0}, licence {1}.", m.installed ?? m.version, td(m.license))}{" "}
           <a href={m.homepage} target="_blank" rel="noreferrer" className="hover:text-chalk hover:underline">
             {tr("O modulu")}
           </a>
