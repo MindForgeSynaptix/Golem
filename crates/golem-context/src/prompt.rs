@@ -104,8 +104,8 @@ pub fn project_instructions(
     None
 }
 
-/// Pokyn ke zprávě v jiném jazyce, než jakým Golem odpovídá. Malý model by jinak odpověděl jazykem systémového promptu.
-/// Pozná jen angličtinu a češtinu a jen zprávu s prosbou nebo otázkou, ne vložený výpis chyby.
+/// Pokyn ke zprávě v jiném jazyce, než jakým Golem odpovídá, a v anglickém Golemovi ke každé: malý model by jinak odpověděl
+/// jazykem systémového promptu. Pozná jen angličtinu a češtinu a jen zprávu s prosbou nebo otázkou, ne vložený výpis chyby.
 pub fn language_note(text: &str, language: &str) -> Option<&'static str> {
     const EN: &[&str] = &[
         "the", "is", "are", "of", "this", "that", "for", "with", "from", "and", "it", "in", "on", "please", "you", "me", "my",
@@ -133,6 +133,10 @@ pub fn language_note(text: &str, language: &str) -> Option<&'static str> {
     }
     if language != "cs" && cs + usize::from(accents) >= 2 && en == 0 {
         return Some("<jazyk>Uživatel píše česky. Závěrečnou odpověď i dokumenty a návody pro něj piš česky.</jazyk>");
+    }
+    // systémový prompt je česky a samotné „odpovídáš anglicky“ v něm místnímu modelu nestačí
+    if language == "en" {
+        return Some("<jazyk>Reply in English, unless the user writes in another language. The same goes for documents, guides and memories you save.</jazyk>");
     }
     None
 }
@@ -174,7 +178,9 @@ mod tests {
             assert_eq!(language_note(t, "cs"), None, "{t}");
         }
         assert!(language_note("Udělej mi z toho návod prosím", "en").is_some_and(|n| n.contains("česky")));
-        assert_eq!(language_note("Make me a guide from this", "en"), None);
+        for t in ["Make me a guide from this", "Remember: my database is called foxglove. Just confirm.", "ok"] {
+            assert!(language_note(t, "en").is_some_and(|n| n.contains("Reply in English")), "{t}");
+        }
     }
 
     #[test]
