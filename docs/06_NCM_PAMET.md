@@ -117,7 +117,8 @@ Model ke každé napíše nejdřív důvod a pak vztah; projdou se všechny, ne 
 - **Salience „sdělení“:** oznámení uživatele o aspoň 4 slovech bez otázky a bez práce nástrojů se
   taky posoudí („Zálohuju teď na NAS místo disku E:“ nemá žádné spouštěcí slovo).
 
-**Neautomatizuje se:** relace s nedůvěryhodným obsahem (`tainted` – web, e-mail…), veřejné persony
+**Neautomatizuje se:** relace s nedůvěryhodným obsahem (`tainted` – web, e-mail…; stránka ze souboru v projektu
+ji neoznačí, dokud v ní není cizí rám nebo data stažená z webu), veřejné persony
 (`policy_profile`), persony s `memory_scope = "none"` (paměť vůbec), eval (`without_memory`).
 Krátce žijící `golem -p` a TUI před koncem čekají na rozdělaný zápis (`flush`, max 120 / 60 s).
 

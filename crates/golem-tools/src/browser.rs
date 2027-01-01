@@ -188,7 +188,19 @@ async fn own_page(page: &Page, ctx: &ToolContext) -> Result<Option<OwnPage>, Too
     Ok((foreign == Some(false)).then_some(own))
 }
 
+/// Řekla si stránka z projektu o data z webu? Pak v ní může být cizí text, i když je sama vlastní.
+/// Knihovna nebo obrázek odjinud se nepočítá. Když to nejde zjistit, platí, že ano.
+async fn asked_web(page: &Page) -> bool {
+    page.evaluate("window.__golemWeb").await.ok().and_then(|r| r.into_value::<bool>().ok()) != Some(false)
+}
+
+/// Výstup prohlížeče, ve kterém nic ze stránky není.
+fn own_words(ok: bool, text: impl Into<String>) -> ToolOutput {
+    ToolOutput { own_file: true, ..ToolOutput::text(ok, text) }
+}
+
 /// Sbírá chyby stránky od jejího začátku (skripty, nenačtené soubory, `console.error`, třeba chyby shaderů).
+/// U stránky ze souboru si pamatuje, jestli chtěla data z webu (`__golemWeb`).
 /// U stránky z tohoto počítače navíc umí pozastavit animace a posunout jim čas (`__golemSkip`); skrytá se nezasekne na `alert`.
 const ERRORS_JS: &str = r#"(() => {
   const list = [];
@@ -201,6 +213,16 @@ const ERRORS_JS: &str = r#"(() => {
   addEventListener('unhandledrejection', e => add('nezachycená chyba: ' + ((e.reason && e.reason.message) || e.reason)));
   const old = console.error;
   console.error = (...a) => { add(a.map(x => (x && x.message) || x).join(' ')); old.apply(console, a); };
+  if (location.protocol === 'file:') {
+    let web = false;
+    const asks = u => { try { if (/^(http|ws)s?:$/.test(new URL((u && u.url) || u, document.baseURI).protocol)) web = true; } catch {} };
+    const get = window.fetch, open = XMLHttpRequest.prototype.open;
+    window.fetch = function (...a) { asks(a[0]); return get.apply(this, a); };
+    XMLHttpRequest.prototype.open = function (...a) { asks(a[1]); return open.apply(this, a); };
+    for (const k of ['WebSocket', 'EventSource'])
+      window[k] = new Proxy(window[k], { construct(t, a, n) { asks(a[0]); return Reflect.construct(t, a, n); } });
+    Object.defineProperty(window, '__golemWeb', { get: () => web });
+  }
   if (location.protocol !== 'file:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) return;
   if (HIDDEN) { window.alert = m => add('alert: ' + m); window.confirm = m => (add('confirm: ' + m), true);
     window.prompt = m => (add('prompt: ' + m), null); }
@@ -1544,7 +1566,7 @@ impl Tool for BrowserTool {
                     .and_then(|r| r.into_value::<bool>().ok())
                     .unwrap_or(true);
                 if sensitive {
-                    return Ok(ToolOutput::text(
+                    return Ok(own_words(
                         false,
                         format!(
                             "ZAMÍTNUTO: [{id}] je pole pro heslo nebo platební údaje – ty vyplňuje \
@@ -1577,7 +1599,7 @@ impl Tool for BrowserTool {
             }
             Action::Close => {
                 let closed = hub.close().await;
-                return Ok(ToolOutput::text(
+                return Ok(own_words(
                     true,
                     if closed {
                         "Prohlížeč zavřen."
@@ -1636,8 +1658,9 @@ impl Tool for BrowserTool {
             hub.play(false).await;
         }
         let mut out = ToolOutput::text(true, format!("{head}\n{text}"));
-        out.tainted = true;
-        out.own_file = own == Some(OwnPage::File);
+        // až po výpisu: co stránka stáhla před ním, v něm už může být
+        out.own_file = own == Some(OwnPage::File) && !asked_web(&page).await;
+        out.tainted = !out.own_file;
         if let Some(blob) = shot {
             out.content.push(golem_types::ContentPart::Image { blob, mime: "image/jpeg".into() });
         }
@@ -1811,6 +1834,7 @@ mod tests {
         assert!(e.to_string().contains("není stránka"), "{e}");
         let closed = tool("browser_close").run(json!({}), &mut ctx).await.unwrap();
         assert_eq!(closed.as_text(), "Prohlížeč zavřen.");
+        assert!(closed.own_file && !closed.tainted);
         let e = tool("browser_snapshot").run(json!({}), &mut ctx).await.unwrap_err();
         assert!(e.to_string().contains("neběží"));
     }
@@ -1847,7 +1871,7 @@ mod tests {
         let text = out.as_text();
         assert!(text.starts_with("Okno: skryté") && text.contains("Ostrov"), "{text}");
         assert!(text.contains("chyb: 3") && text.contains("shader 7") && text.contains("neni is not defined"), "{text}");
-        assert!(text.contains("nenačteno: file:") && out.own_file, "{text}");
+        assert!(text.contains("nenačteno: file:") && out.own_file && !out.tainted, "{text}");
         assert!(matches!(&out.content[1], golem_types::ContentPart::Image { mime, .. } if mime == "image/jpeg"));
 
         // mezi kontrolami stránka spí, při další běží dál
@@ -1860,6 +1884,32 @@ mod tests {
         snap.run(json!({"wait_s": 0.7}), &mut ctx).await.unwrap();
         let awake = frames().await;
         assert!(asleep <= before + 2 && awake > asleep + 10, "{before} {asleep} {awake}");
+
+        // cizí text má jen stránka s cizím rámem nebo s daty z webu, knihovna z webu ne
+        let eval = tools.iter().find(|t| t.spec().name == "browser_eval").unwrap();
+        let web = "http://127.0.0.1:9/x";
+        for (name, body, js, foreign) in [
+            ("knihovna", format!("<script src='{web}.js'></script>"), "1 + 1".to_string(), false),
+            ("data", "<p>nic</p>".into(), "fetch('data:,a').then(r => r.text())".into(), false),
+            ("dotaz", "<p>nic</p>".into(), format!("fetch('{web}').catch(() => 0)"), true),
+            ("objekt", "<p>nic</p>".into(), format!("fetch(new Request('{web}')).catch(() => 0)"), true),
+            ("xhr", "<p>nic</p>".into(), format!("new XMLHttpRequest().open('GET', '{web}')"), true),
+            ("proud", "<p>nic</p>".into(), "new WebSocket('ws://127.0.0.1:9/') && 0".into(), true),
+        ] {
+            std::fs::write(dir.join(format!("web/{name}.html")), body).unwrap();
+            let out = open.run(json!({"url": format!("{name}.html")}), &mut ctx).await.unwrap();
+            assert!(out.own_file && !out.tainted, "{name}");
+            let out = eval.run(json!({"js": js}), &mut ctx).await.unwrap();
+            assert_eq!((out.tainted, out.own_file), (foreign, !foreign), "{name}: {}", out.as_text());
+        }
+        for (name, body) in [
+            ("ram", format!("<iframe src='{web}'></iframe>")),
+            ("sama", format!("<script>fetch('{web}').catch(() => 0)</script>")),
+        ] {
+            std::fs::write(dir.join(format!("web/{name}.html")), body).unwrap();
+            let out = open.run(json!({"url": format!("{name}.html")}), &mut ctx).await.unwrap();
+            assert!(out.tainted && !out.own_file, "{name}");
+        }
 
         // cizí relace prohlížeč nezavře, vlastní ano
         let running = async || hub.hidden_page().await.is_some();

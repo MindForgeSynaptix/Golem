@@ -1827,7 +1827,7 @@ impl AgentRuntime {
                 if output.ok && matches!(call.name.as_str(), "write" | "edit") {
                     session.tool_ctx.edited = true;
                 }
-                // stránka ze souboru v projektu není cizí web
+                // stránka ze souboru v projektu není cizí web, jinak by se z práce na ní nic nezapamatovalo
                 if output.tainted || (tool.spec().taints_context && !output.own_file) {
                     session.tainted = true;
                 }
@@ -3171,6 +3171,41 @@ mod tests {
             rt.run(&mut s, text, &cfg(PermissionMode::Auto)).await;
         }
         assert_eq!(*seen.lock().unwrap(), [(true, false), (true, true), (false, false)]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Nástroj, který čte cizí obsah, relaci označí; vlastní stránka z projektu ne.
+    #[tokio::test]
+    async fn own_page_keeps_the_session_clean() {
+        struct Web(golem_tools::ToolSpec);
+        #[async_trait]
+        impl golem_tools::Tool for Web {
+            fn spec(&self) -> &golem_tools::ToolSpec {
+                &self.0
+            }
+            async fn run(&self, args: Value, _: &mut ToolContext) -> Result<ToolOutput, ToolError> {
+                let mut out = ToolOutput::text(true, "stránka");
+                out.own_file = args["own"] == true;
+                out.tainted = args["tainted"] == true;
+                Ok(out)
+            }
+        }
+        let dir = temp("vlastni-stranka");
+        let mut spec = golem_tools::fs::ReadTool::new().spec().clone();
+        spec.name = "web".into();
+        spec.taints_context = true;
+        for (own, tainted, expected) in [(true, false, false), (false, false, true), (false, true, true), (true, true, true)] {
+            let turns = vec![
+                vec![call("a", "web", json!({"own": own, "tainted": tainted})), Ok(Delta::Done)],
+                vec![Ok(Delta::Text("Hotovo.".into())), Ok(Delta::Done)],
+            ];
+            let (mut rt, _, _) = runtime(turns, &dir).await;
+            rt.tools.add(Arc::new(Web(spec.clone())));
+            let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+            rt.run(&mut s, "zkontroluj stránku", &cfg(PermissionMode::Auto)).await;
+            assert!(s.messages.iter().any(|m| format!("{:?}", m.content).contains("stránka")));
+            assert_eq!(s.tainted, expected, "{own} {tainted}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

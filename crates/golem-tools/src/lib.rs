@@ -170,7 +170,7 @@ pub struct ToolOutput {
     pub ok: bool,
     pub content: Vec<ContentPart>,
     pub tainted: bool,
-    /// Výstup je stránka ze souboru v projektu bez cizích rámů.
+    /// Nástroj jinak čte cizí obsah, ale tenhle výstup žádný nenese (stránka ze souboru v projektu, zavření prohlížeče).
     pub own_file: bool,
 }
 
