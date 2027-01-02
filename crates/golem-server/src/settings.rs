@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
 use golem_app::backup::BackupConfig;
-use golem_app::{catalog, cloud, settings, tune, update};
+use golem_app::{catalog, cloud, settings, strata, tune, update};
 use golem_llm::cloud::Provider;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -134,6 +134,7 @@ impl Hub {
         let env = self.env();
         let all = catalog::load(&env.root)?;
         let live = env.live();
+        let engines = settings::engines(&env.root);
         let preset = |c: &toml::Value| {
             c.get("llm").and_then(|l| l.get("main")).and_then(|m| m.get("preset")).and_then(|p| p.as_str()).map(String::from)
         };
@@ -143,12 +144,21 @@ impl Hub {
             .map(|(id, g)| {
                 let mut licenses: Vec<&str> = g.files().map(|f| f.license.as_str()).collect();
                 licenses.dedup();
+                // engine na výběr mají jen modely, které umí i Stratu
+                let engine = g.strata.as_ref().map(|p| {
+                    json!({
+                        "chosen": strata::chosen(&engines, id).unwrap_or("auto"),
+                        "installed": strata::find(&p.shape).is_some(),
+                        "ready": strata::ready(&env.root, id, g),
+                        "bytes": p.bytes,
+                    })
+                });
                 json!({
                     "id": id, "name": g.name, "about": g.about, "model": g.is_model(), "ram_gb": g.ram_gb,
                     "required": g.required, "recommended": g.recommended, "bytes": g.size(),
                     "installed": g.installed(&env.root), "custom": g.custom,
                     "missing_bytes": catalog::to_download(&env.root, &all, std::slice::from_ref(id)),
-                    "licenses": licenses,
+                    "licenses": licenses, "engine": engine,
                 })
             })
             .collect();
@@ -161,6 +171,8 @@ impl Hub {
             // zvolený v nastavení a ten, se kterým démon opravdu běží
             "selected": preset(&live),
             "running": preset(&env.config),
+            // engine, který opravdu běží, a proč to případně není zvolená Strata
+            "engine": self.status.get().map(|s| s.borrow()["engine"].clone()),
             "disk_free": golem_app::gpu::telemetry::disk_free(&env.root),
             "download": progress,
             "cloud": cloud::models(env).iter().map(cloud::summary).collect::<Vec<_>>(),
@@ -176,6 +188,27 @@ impl Hub {
         let needs_restart = all
             .iter()
             .any(|(id, g)| ids.contains(id) && !g.installed(&root) && (!g.is_model() || selected == json!(id)));
+        let cancel = self.download_begin()?;
+        let hub = self.me();
+        tokio::spawn(async move {
+            let report = |p: &catalog::Progress| {
+                if let Some(h) = hub.upgrade() {
+                    h.download_progress(p);
+                }
+            };
+            let result = catalog::install(&root, &ids, &cancel, &report).await;
+            let Some(h) = hub.upgrade() else { return };
+            h.download_end(&result, &cancel);
+            let ok = result.is_ok();
+            if ok && needs_restart {
+                h.downloads.fresh.store(true, Ordering::Relaxed);
+            }
+            h.audit("models.installed", json!({"items": ids, "ok": ok})).await;
+        });
+        self.models()
+    }
+
+    fn download_begin(&self) -> anyhow::Result<Arc<AtomicBool>> {
         let cancel = {
             let mut c = self.downloads.cancel.lock().unwrap_or_else(|e| e.into_inner());
             if c.is_some() {
@@ -183,37 +216,89 @@ impl Hub {
             }
             c.insert(Arc::new(AtomicBool::new(false))).clone()
         };
-        if let Ok(mut p) = self.downloads.progress.lock() {
-            *p = Some(catalog::Progress { state: "running".into(), ..Default::default() });
+        self.download_progress(&catalog::Progress { state: "running".into(), ..Default::default() });
+        Ok(cancel)
+    }
+
+    fn download_progress(&self, p: &catalog::Progress) {
+        if let Ok(mut s) = self.downloads.progress.lock() {
+            *s = Some(p.clone());
         }
-        let hub = self.me();
+    }
+
+    fn download_end(&self, result: &anyhow::Result<()>, cancel: &AtomicBool) {
+        if let Ok(mut p) = self.downloads.progress.lock()
+            && let Some(p) = p.as_mut()
+        {
+            let stopped = cancel.load(Ordering::Relaxed);
+            (p.state, p.error) = match result {
+                Ok(()) => ("done".into(), None),
+                Err(_) if stopped => ("canceled".into(), None),
+                Err(e) => ("error".into(), Some(format!("{e:#}"))),
+            };
+        }
+        if let Ok(mut c) = self.downloads.cancel.lock() {
+            *c = None;
+        }
+    }
+
+    /// Zvolí engine modelu. Stratě se napřed připraví soubory, volba platí, až budou hotové.
+    pub(crate) async fn model_engine(&self, id: &str, engine: &str) -> anyhow::Result<Value> {
+        let root = self.env().root.clone();
+        let model = catalog::model(&root, id).with_context(|| format!("neznámý model {id}"))?;
+        let Some(profile) = &model.strata else { bail!("tenhle model běží jen na llama.cpp") };
+        let wanted = match engine {
+            "auto" => None,
+            strata::LLAMA | strata::STRATA => Some(engine),
+            _ => bail!("neznámý engine {engine}"),
+        };
+        if wanted != Some(strata::STRATA) || strata::ready(&root, id, &model) {
+            self.engine_save(id, wanted).await?;
+            return self.models();
+        }
+        if strata::find(&profile.shape).is_none() {
+            bail!("Strata na tomhle počítači není nainstalovaná");
+        }
+        if !model.installed(&root) {
+            bail!("tenhle model není stažený; stáhni ho v Nastavení, Lokální modely");
+        }
+        let cancel = self.download_begin()?;
+        let (hub, id) = (self.me(), id.to_string());
         tokio::spawn(async move {
             let report = |p: &catalog::Progress| {
-                if let Some(h) = hub.upgrade()
-                    && let Ok(mut s) = h.downloads.progress.lock()
-                {
-                    *s = Some(p.clone());
+                if let Some(h) = hub.upgrade() {
+                    h.download_progress(p);
                 }
             };
-            let result = catalog::install(&root, &ids, &cancel, &report).await;
+            let result = strata::prepare(&root, &id, &model, &cancel, &report).await;
             let Some(h) = hub.upgrade() else { return };
-            if let Err(e) = &result
-                && let Ok(mut p) = h.downloads.progress.lock()
-                && let Some(p) = p.as_mut()
-            {
-                let stopped = cancel.load(Ordering::Relaxed);
-                p.state = if stopped { "canceled" } else { "error" }.into();
-                p.error = (!stopped).then(|| format!("{e:#}"));
-            }
-            if let Ok(mut c) = h.downloads.cancel.lock() {
-                *c = None;
-            }
-            let ok = result.is_ok();
-            if ok && needs_restart {
-                h.downloads.fresh.store(true, Ordering::Relaxed);
-            }
-            h.audit("models.installed", json!({"items": ids, "ok": ok})).await;
+            let result = match result {
+                Ok(()) => h.engine_save(&id, Some(strata::STRATA)).await,
+                e => e,
+            };
+            h.download_end(&result, &cancel);
         });
+        self.models()
+    }
+
+    async fn engine_save(&self, id: &str, engine: Option<&str>) -> anyhow::Result<()> {
+        settings::set_engine(&self.env().root, id, engine)?;
+        self.audit("models.engine", json!({"item": id, "engine": engine.unwrap_or("auto")})).await;
+        Ok(())
+    }
+
+    pub(crate) async fn strata_remove(&self, id: &str) -> anyhow::Result<Value> {
+        let env = self.env();
+        let model = catalog::model(&env.root, id).with_context(|| format!("neznámý model {id}"))?;
+        // běžící i zvolený engine: soubory musí zůstat i do restartu
+        let m = self.models()?;
+        let runs = m["running"] == json!(id) && m["engine"]["name"] == strata::STRATA;
+        let engines = settings::engines(&env.root);
+        if runs || strata::engine(&engines, id, &model) == strata::STRATA {
+            bail!("tenhle model Stratu používá; nejdřív zvol llama.cpp a restartuj Golema");
+        }
+        let freed = strata::forget(&env.root, id)?;
+        self.audit("models.strata_removed", json!({"item": id, "bytes": freed})).await;
         self.models()
     }
 

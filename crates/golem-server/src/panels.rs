@@ -226,6 +226,15 @@ pub enum PanelRequest {
     ModelUse {
         id: String,
     },
+    /// Engine modelu: `auto` | `llama.cpp` | `strata`. Strata si předtím připraví soubory.
+    ModelEngine {
+        id: String,
+        engine: String,
+    },
+    /// Smaže soubory připravené pro Stratu.
+    StrataRemove {
+        id: String,
+    },
     /// Nastavení podle počítače: sestava, návrh a jestli se už použil.
     Tune,
     TuneApply,
@@ -354,6 +363,8 @@ impl Hub {
             ModelAdd { repo, quant } => self.model_add(&repo, &quant).await?,
             SetPersona { session_id, persona } => self.set_persona(&session_id, &persona).await?,
             ModelUse { id } => self.model_use(&id).await?,
+            ModelEngine { id, engine } => self.model_engine(&id, &engine).await?,
+            StrataRemove { id } => self.strata_remove(&id).await?,
             SetModel { session_id, model } => self.set_model(&session_id, model.as_deref()).await?,
             Tune => self.tune().await?,
             TuneApply => self.tune_apply().await?,

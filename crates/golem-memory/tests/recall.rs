@@ -325,7 +325,7 @@ async fn encoder_extracts_and_resolves_contradiction() {
         .await
         .unwrap();
 
-    let extract = serde_json::json!({"candidates": [
+    let extract = serde_json::json!({"analysis": "Dvě věci k zapamatování.", "candidates": [
         {"kind": "preference", "content": new_text, "entities": [], "importance": 0.8,
          "valence": "neutral", "confidence": 0.9, "scope": "user"},
         {"kind": "procedural", "content": "Build GOLEMu padá na LNK1104, když běží démon; pomůže ho zavřít.",
@@ -403,6 +403,27 @@ async fn encoder_extracts_and_resolves_contradiction() {
     cue.scopes = scopes.recall_scopes();
     let ids = mem.recall(&cue).await.unwrap().ids();
     assert!(ids.contains(&r.created[0]) && !ids.contains(&old.id().to_string()));
+}
+
+/// Engine bez gramatiky (Strata) občas tvar nedodrží: model dostane schéma a jeden další pokus.
+#[tokio::test]
+async fn encoder_asks_again_for_the_right_shape() {
+    use golem_memory::Encoder;
+    let good = r#"{"analysis": "nic", "candidates": []}"#;
+    let cand = r#"{"candidates": [{"kind": "semantic", "content": "Projekt používá pnpm.", "importance": 0.8, "valence": "neutral", "confidence": 0.9, "scope": "project"}]}"#;
+    // (odpovědi, kolik vzpomínek vyšlo, kolikrát se model ptal)
+    for (answers, found, calls) in [
+        (vec![good], Some(0), 1),
+        (vec!["Tady je výsledek: nic.", good], Some(0), 2),
+        // ani napodruhé: použije se, co se přečíst dá
+        (vec![cand, "promiň"], Some(1), 2),
+        (vec!["nevím", "nevím"], None, 2),
+    ] {
+        let llm = Arc::new(Scripted(std::sync::Mutex::new(answers.iter().map(|a| a.to_string()).collect()), Default::default()));
+        let got = Encoder::new(llm.clone(), "precise", Some(1)).extract("epizoda").await;
+        assert_eq!(got.ok().map(|c| c.len()), found, "{answers:?}");
+        assert_eq!(llm.1.load(std::sync::atomic::Ordering::SeqCst), calls, "{answers:?}");
+    }
 }
 
 async fn edge_count(store: &golem_store::SqliteStore, kind: &str) -> i64 {

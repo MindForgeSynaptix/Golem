@@ -1786,6 +1786,18 @@ mod tests {
         let e = again.set_persona(v["id"].as_str().unwrap(), "golem").await.unwrap_err().to_string();
         assert!(e.contains("s cizími lidmi"), "{e}");
         assert!(again.model_use("neni").await.is_err());
+
+        // engine se volí u modelu a jen u toho, který ho má na výběr
+        let engine = |m: &Value, id: &str| m["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["engine"].clone();
+        let m = again.model_engine("qwen4-ista", "llama.cpp").await.unwrap();
+        assert_eq!((engine(&m, "qwen4-ista")["chosen"].as_str(), engine(&m, "qwen4-q2")), (Some("llama.cpp"), Value::Null));
+        let m = again.model_engine("qwen4-ista", "auto").await.unwrap();
+        assert_eq!(engine(&m, "qwen4-ista")["chosen"], "auto");
+        assert!(again.model_engine("qwen4-q2", "strata").await.is_err());
+        assert!(again.model_engine("qwen4-ista", "jiny").await.is_err());
+        // model v dočasné složce není stažený, příprava se proto nesmí rozběhnout
+        assert!(again.model_engine("qwen4-ista", "strata").await.is_err());
+        assert_eq!(again.strata_remove("qwen4-ista").await.unwrap()["download"], Value::Null);
         assert!(!again.restart_requested());
     }
 

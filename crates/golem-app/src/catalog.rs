@@ -90,6 +90,9 @@ pub struct Group {
     /// Stupně přemýšlení (`reasoning_effort`), které šablona modelu nezná → nejbližší, který zná.
     #[serde(default)]
     pub efforts: BTreeMap<String, String>,
+    /// Umí běžet i na Stratě ([`crate::strata`]).
+    #[serde(default)]
+    pub strata: Option<crate::strata::Profile>,
     #[serde(default)]
     pub file: Vec<FileEntry>,
 }
@@ -635,6 +638,7 @@ pub fn remove(root: &Path, id: &str) -> anyhow::Result<u64> {
             let _ = fs::remove_dir(d); // jen prázdná
         }
     }
+    freed += crate::strata::forget(root, id)?;
     if g.custom {
         crate::hf::forget(root, id)?;
     }

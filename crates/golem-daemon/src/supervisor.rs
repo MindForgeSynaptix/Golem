@@ -115,7 +115,16 @@ async fn pause_wanted(pause: &mut watch::Receiver<Option<String>>) {
     }
 }
 
+/// Náhradní program, když hlavní nenaběhne nebo padá (Strata → llama.cpp).
+pub struct Fallback {
+    pub spec: ProcSpec,
+    pub startup_timeout: Duration,
+    /// Dostane důvod výměny.
+    pub tell: Box<dyn Fn(&str) + Send + Sync>,
+}
+
 pub struct Supervisor {
+    pub fallback: Option<Fallback>,
     pub spec: ProcSpec,
     pub policy: RestartPolicy,
     pub state: watch::Sender<ProcState>,
@@ -143,6 +152,7 @@ impl Supervisor {
             .expect("http klient");
         (
             Self {
+                fallback: None,
                 spec,
                 policy,
                 state: tx,
@@ -270,9 +280,23 @@ impl Supervisor {
                     reason = format!("{reason}, cache expertů zmenšuju na {mib} MiB");
                 }
             }
+            let ran = matches!(*self.state.borrow(), ProcState::Ready { .. });
             let now = Instant::now();
             restarts.retain(|t| now.duration_since(*t) < self.policy.window);
             restarts.push(now);
+            // nenaběhl, nebo spadl podruhé: dál s náhradním programem
+            if let Some(f) = self.fallback.take_if(|_| !ran || restarts.len() > 1) {
+                if let Some(said) = last_line(&self.spec.log_path, log_from) {
+                    reason = format!("{reason}: {said}");
+                }
+                self.event("system.llm.fallback", json!({"reason": reason, "to": f.spec.name})).await;
+                (f.tell)(&reason);
+                self.spec = f.spec;
+                self.policy.startup_timeout = f.startup_timeout;
+                restarts.clear();
+                attempt = 0;
+                continue;
+            }
             if restarts.len() as u32 > self.policy.max_restarts {
                 let r = format!(
                     "{} pádů za {} s – vzdávám (poslední: {reason})",
@@ -422,19 +446,30 @@ impl Supervisor {
     }
 }
 
-/// Skončil poslední běh na nedostatku paměti karty? `from` = délka logu před jeho startem.
-fn out_of_gpu_memory(log: &std::path::Path, from: u64) -> bool {
+/// Konec logu posledního běhu; `from` = délka logu před jeho startem.
+fn tail(log: &std::path::Path, from: u64) -> std::io::Result<String> {
     use std::io::{Read, Seek, SeekFrom};
-    let tail = || -> std::io::Result<Vec<u8>> {
-        let mut f = std::fs::File::open(log)?;
-        let start = f.metadata()?.len().saturating_sub(16 * 1024).max(from);
-        f.seek(SeekFrom::Start(start))?;
-        let mut buf = vec![];
-        f.read_to_end(&mut buf)?;
-        Ok(buf)
-    };
-    let text = tail().map(|b| String::from_utf8_lossy(&b).to_lowercase());
-    text.is_ok_and(|t| t.contains("cuda") && t.contains("out of memory"))
+    let mut f = std::fs::File::open(log)?;
+    let start = f.metadata()?.len().saturating_sub(16 * 1024).max(from);
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![];
+    f.read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Skončil poslední běh na nedostatku paměti karty?
+fn out_of_gpu_memory(log: &std::path::Path, from: u64) -> bool {
+    tail(log, from).is_ok_and(|t| {
+        let t = t.to_lowercase();
+        t.contains("cuda") && t.contains("out of memory")
+    })
+}
+
+/// Co program řekl naposled.
+fn last_line(log: &std::path::Path, from: u64) -> Option<String> {
+    let text = tail(log, from).ok()?;
+    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    Some(golem_app::notify::clip(line, 200))
 }
 
 /// Velikost cache se počítá podle volné paměti při startu; když kartu mezitím zabere jiný program
@@ -506,6 +541,35 @@ srv.serve_forever()
             log_path: dir.join("fake.log"),
             health_url: format!("http://127.0.0.1:{port}/health"),
         }
+    }
+
+    /// Program, který nenaběhne, hned vystřídá náhradní; důvod se ohlásí.
+    #[tokio::test]
+    async fn falls_back_when_the_program_does_not_start() {
+        let Some(py) = python() else { return };
+        let dir = std::env::temp_dir().join(format!("golem-sup-nahrada-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = spec(&py, free_port(), 0.0, &dir);
+        let mut bad = good.clone();
+        bad.name = "strata-main".into();
+        bad.args = vec!["-c".into(), "print('soubor chybi', flush=True); raise SystemExit(5)".into()];
+        let (mut sup, mut rx) = Supervisor::new(bad, fast_policy(), None);
+        let told = Arc::new(std::sync::Mutex::new(vec![]));
+        let t = told.clone();
+        sup.fallback = Some(Fallback {
+            spec: good,
+            startup_timeout: Duration::from_secs(20),
+            tell: Box::new(move |r| t.lock().unwrap().push(r.to_string())),
+        });
+        let (stop, stopped) = watch::channel(false);
+        let run = tokio::spawn(sup.run(stopped));
+        let ready = rx.wait_for(|s| matches!(s, ProcState::Ready { .. }));
+        tokio::time::timeout(Duration::from_secs(30), ready).await.expect("náhradní program běží").unwrap();
+        assert_eq!(told.lock().unwrap().len(), 1);
+        assert_eq!(told.lock().unwrap()[0], "skončil při startu (exit code 5): soubor chybi");
+        stop.send(true).unwrap();
+        run.await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn fast_policy() -> RestartPolicy {

@@ -397,6 +397,8 @@ export interface ModelItem {
   /** Přidaný z Hugging Face. */
   custom: boolean;
   licenses: string[];
+  /** Jen u modelů, které umí i Stratu. `ready` = má připravené soubory (`bytes`). */
+  engine: { chosen: "auto" | "llama.cpp" | "strata"; installed: boolean; ready: boolean; bytes: number } | null;
 }
 export interface FoundModel {
   repo: string;
@@ -419,6 +421,8 @@ export interface ModelsState {
   recommended: string | null;
   selected: string | null;
   running: string | null;
+  /** Engine běžícího modelu a proč to případně není zvolená Strata. */
+  engine: { name?: string; fallback?: string } | null;
   disk_free: number | null;
   download: { state: "running" | "done" | "error" | "canceled"; item: string; file: string; step: string; done: number; total: number; bytes_per_s: number; error: string | null } | null;
   cloud: CloudModel[];

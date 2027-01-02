@@ -30,6 +30,7 @@ pub mod settings;
 pub mod setup;
 pub mod setup_tool;
 pub mod skills;
+pub mod strata;
 pub mod train;
 pub mod tune;
 

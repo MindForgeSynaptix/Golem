@@ -32,9 +32,11 @@ queue_timeout_s = 600                # jak dlouho čekat, když agent pracuje ji
 
 # ---------------------------------------------------------------------------------------------
 # Inferenční backend hlavního modelu (docs/03 kap. 2a, docs/17, ADR-015)
-#   "llama.cpp" – výchozí: vyhrál A/B F0 14. 12. 2026 (agentní tah 4,4 s vs 8,4 s na Stratě, eval/reports/F0-backend-ab.md)
-#   "strata"    – nainstalovaná a funkční; v agentní práci pomalejší i s 32 GB RAM (F0-backend-ab, 23. 12. 2026).
-# Pomocné modely (embeddings, rerank) a gramatikou vynucený JSON běží vždy na llama.cpp.
+#   "llama.cpp" – výchozí
+#   "strata"    – jen modely, které ji umí (sekce `strata` v config/downloads.toml); ostatní zůstanou na llama.cpp
+# Tohle platí pro modely nastavené na „Automaticky“. Jeden model se přepíná v Nastavení, Lokální modely
+# ([llm.engines] v local.toml). Když Strata nenaběhne, model se spustí na llama.cpp.
+# Pomocné modely (embeddings, rerank) běží vždy na llama.cpp.
 # ---------------------------------------------------------------------------------------------
 [inference]
 backend = "llama.cpp"
@@ -171,8 +173,8 @@ thinking_budget = 0              # nepřemýšlí; šablona ale musí být jako 
                                  # přepnutí psaní ↔ hlas četl celý začátek chatu znovu (~18 s)
 chat_template_kwargs = { enable_thinking = true, reasoning_effort = "high" }
 
-# Backend B: Strata (https://github.com/Niko1221/Strata, MIT). Instaluje se jejím instalátorem
-# (docs/15 kap. 1a) – GOLEM ji jen spouští a řídí přes `strata launch`. Volby ověřit `strata launch --help`.
+# Strata (https://github.com/Niko1221/Strata, MIT) s jejími vlastními modely, jen pro ruční spuštění
+# `python scripts/start_llm.py --backend strata`. Golem sám ji spouští podle config/downloads.toml.
 [llm.strata]
 cli = "strata"                   # na PATH po instalaci
 family = "qwen4-35b-a3b"

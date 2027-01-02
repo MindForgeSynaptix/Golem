@@ -171,16 +171,24 @@ pub fn read_config(root: &Path, file: &Path) -> anyhow::Result<(String, toml::Va
         .into_iter()
         .flatten()
         .find_map(|c| c.get("llm")?.get("main")?.get("preset")?.as_str().map(String::from));
-    let model = preset.and_then(|p| crate::catalog::model(root, &p));
+    let model = preset.as_ref().and_then(|p| crate::catalog::model(root, p));
     if over.is_none() && model.is_none() {
         return Ok((text, config));
     }
-    let (launch, efforts) = model.map(|m| (m.launch, m.efforts)).unwrap_or_default();
+    let (launch, efforts) = model.as_ref().map(|m| (m.launch.clone(), m.efforts.clone())).unwrap_or_default();
     if let Some(main) = config.get_mut("llm").and_then(|l| l.get_mut("main")) {
         overlay(main, toml::Value::Table(launch));
     }
     if let Some(over) = over {
         overlay(&mut config, over);
+    }
+    // engine zvoleného modelu; volby ostatních modelů běžícího Golema nemění
+    let engine = preset.zip(model.as_ref()).map(|(p, m)| crate::strata::engine(&config, &p, m));
+    if let Some(llm) = config.get_mut("llm").and_then(|l| l.as_table_mut()) {
+        llm.remove("engines");
+        if let (Some(e), Some(main)) = (engine, llm.get_mut("main").and_then(|m| m.as_table_mut())) {
+            main.insert("engine".into(), e.into());
+        }
     }
     // stupeň, který šablona modelu nezná, by skončil chybou při každém dotazu
     let profiles = config.get_mut("llm").and_then(|l| l.get_mut("profiles")?.as_table_mut());

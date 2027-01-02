@@ -3,7 +3,7 @@
 # GOLEMu; složka `model/` není v gitu.
 #
 # kind = "model": hlavní jazykový model na výběr. Jeho `launch` přepisuje [llm.main] z golem.toml,
-# když je zvolený (`[llm.main] preset`). Pořadí skupin = pořadí v nabídce.
+# když je zvolený (`[llm.main] preset`). Sekce `strata` = model umí běžet i na Stratě. Pořadí skupin = pořadí v nabídce.
 
 [llama]
 name = "llama.cpp"
@@ -75,6 +75,14 @@ auto = { ram_gb = 16, rank = 2 }
 moe_cache = { base_mib = 3570, per_1k_ctx_mib = 16.8 }
 moe_fast = { base_mib = 4040, per_1k_ctx_mib = 20.8, ubatch_size = 2048, mtp = 2 }
 model = "model/ISTA/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"
+
+# druhý engine na výběr (Nastavení, Lokální modely); soubory si Golem jednou připraví do model/strata/
+[qwen4-ista.strata]
+shape = "q4_lite"
+arch = "qwen4exp_q4_lite"
+bytes = 17_500_000_000
+mtp = 3
+args = ["--expert-cache", "auto", "--prefill", "4096", "--vram-reserve-mib", "256", "--kv", "int8", "--spec", "2", "--kv-resident", "16384"]
 
 [[qwen4-ista.file]]
 url = "https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF/resolve/5b8788d17dd22efd7ba0b78c05ac2d02ce35a121/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf"

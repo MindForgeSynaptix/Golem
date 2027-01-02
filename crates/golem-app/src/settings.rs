@@ -151,11 +151,48 @@ fn table<'a>(doc: &'a mut DocumentMut, path: &[&str]) -> anyhow::Result<&'a mut 
 
 /// Uloží jednu volbu; `null` nebo výchozí hodnota řádek z `local.toml` odebere.
 pub fn set(root: &Path, path: &str, value: Json) -> anyhow::Result<()> {
-    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let _g = lock();
     let field = fields(root)?
         .into_iter()
         .find(|f| f.path == path)
         .with_context(|| format!("volba {path} neexistuje nebo se z aplikace nemění"))?;
+    let keys: Vec<&str> = path.split('.').collect();
+    let (leaf, section) = keys.split_last().context("prázdná volba")?;
+    let value = match value.is_null() || value == field.default {
+        true => None,
+        false => Some(convert(field.kind, &value).with_context(|| path.to_string())?),
+    };
+    write(root, section, leaf, value)
+}
+
+/// Engine modelu z katalogu; `None` = automaticky.
+pub fn set_engine(root: &Path, model: &str, engine: Option<&str>) -> anyhow::Result<()> {
+    let _g = lock();
+    write(root, &["llm", "engines"], model, engine.map(Value::from))
+}
+
+/// `[inference]` a `[llm.engines]` tak, jak je uživatel uložil ([`crate::setup::read_config`] z nich
+/// nechá jen engine zvoleného modelu).
+pub fn engines(root: &Path) -> toml::Value {
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).ok().and_then(|t| toml::from_str::<toml::Value>(&t).ok());
+    let (main, local) = (read("config/golem.toml"), read("config/local.toml"));
+    let first = |path: &str| [&local, &main].into_iter().find_map(|c| at(c.as_ref()?, path).cloned());
+    let mut out = toml::Table::new();
+    for (section, path) in [("inference", "inference"), ("llm", "llm.engines")] {
+        if let Some(v) = first(path) {
+            let v = if section == "llm" { toml::Table::from_iter([("engines".into(), v)]).into() } else { v };
+            out.insert(section.into(), v);
+        }
+    }
+    out.into()
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    WRITE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Zapíše jednu hodnotu do `config/local.toml`; `None` ji odebere.
+fn write(root: &Path, section: &[&str], leaf: &str, value: Option<Value>) -> anyhow::Result<()> {
     let file = root.join("config/local.toml");
     let text = match std::fs::read_to_string(&file) {
         Ok(t) => t,
@@ -163,21 +200,18 @@ pub fn set(root: &Path, path: &str, value: Json) -> anyhow::Result<()> {
         Err(e) => return Err(e.into()),
     };
     let mut doc: DocumentMut = text.parse().context("config/local.toml má chybu, oprav ji ručně")?;
-    let keys: Vec<&str> = path.split('.').collect();
-    let (leaf, section) = keys.split_last().context("prázdná volba")?;
-    if value.is_null() || value == field.default {
-        if let Ok(t) = table(&mut doc, section) {
-            t.remove(leaf);
-        }
-        prune(doc.as_table_mut());
-    } else {
-        let mut new = convert(field.kind, &value).with_context(|| path.to_string())?;
+    if let Some(mut new) = value {
         let t = table(&mut doc, section)?;
         // komentář za hodnotou zůstane
         if let Some(old) = t.get(leaf).and_then(Item::as_value) {
             *new.decor_mut() = old.decor().clone();
         }
         t.insert(leaf, Item::Value(new));
+    } else {
+        if let Ok(t) = table(&mut doc, section) {
+            t.remove(leaf);
+        }
+        prune(doc.as_table_mut());
     }
     let new = doc.to_string();
     let _: toml::Value = toml::from_str(&new)?;
@@ -239,6 +273,35 @@ pub fn view(root: &Path, running: &toml::Value) -> anyhow::Result<Json> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Engine patří k modelu: změna u zvoleného čeká na restart, u jiného ne.
+    #[test]
+    fn engine_is_chosen_per_model() {
+        let root = std::env::temp_dir().join(format!("golem-engine-{}", golem_types::JobId::new()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let main = root.join("config/golem.toml");
+        std::fs::write(&main, "[inference]\nbackend = \"llama.cpp\"\n[llm.main]\npreset = \"a\"\n").unwrap();
+        let model = |id: &str| format!("[{id}]\nkind = \"model\"\nlaunch = {{ model = \"{id}.gguf\" }}\nstrata = {{ shape = \"q\", arch = \"q\", bytes = 1 }}\n");
+        std::fs::write(root.join("config/downloads.toml"), model("a") + &model("b")).unwrap();
+        let engine = || crate::setup::read_config(&root, &main).unwrap().1["llm"]["main"]["engine"].as_str().unwrap().to_string();
+        let (_, running) = crate::setup::read_config(&root, &main).unwrap();
+        assert_eq!(engine(), "llama.cpp");
+
+        set_engine(&root, "b", Some("strata")).unwrap();
+        assert!(!needs_restart(&root, &running), "běží jiný model");
+        set_engine(&root, "a", Some("strata")).unwrap();
+        assert!(needs_restart(&root, &running));
+        assert_eq!(engine(), "strata");
+        assert_eq!(crate::strata::chosen(&engines(&root), "a"), Some("strata"));
+
+        set_engine(&root, "a", None).unwrap();
+        assert_eq!(engine(), "llama.cpp");
+        assert!(!needs_restart(&root, &running));
+        // přepnutí modelu vezme i jeho engine
+        set(&root, "llm.main.preset", json!("b")).unwrap();
+        assert_eq!(engine(), "strata");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn writes_only_local_file_and_keeps_its_comments() {

@@ -824,6 +824,20 @@ export const en: Record<string, string> = {
   "doporučený pro tenhle počítač": "recommended for this computer",
   "Používá se": "In use",
   "Po restartu": "After restart",
+  "Automaticky (doporučeno)": "Automatic (recommended)",
+  "Připravuje se pro Stratu:": "Preparing for Strata:",
+  "Soubory pro Stratu jsou připravené.": "The files for Strata are ready.",
+  "Příprava je zastavená, engine zůstal stejný.": "Preparation stopped, the engine stayed the same.",
+  "Smazat soubory pro Stratu ({0})": "Delete the files for Strata ({0})",
+  "Strata potřebuje vlastní soubory. Golem je vyrobí z tohohle modelu, nic se nestahuje. Zaberou {0} a trvá to pár minut.": "Strata needs its own files. Golem makes them from this model, nothing is downloaded. They take up {0} and it takes a few minutes.",
+  "Připravit": "Prepare",
+  "Strata se nespustila, model teď běží na llama.cpp: {0}": "Strata didn't start, the model now runs on llama.cpp: {0}",
+  "Strata se nespustila, model běží na llama.cpp": "Strata didn't start, the model runs on llama.cpp",
+  "tenhle model běží jen na llama.cpp": "this model only runs on llama.cpp",
+  "tenhle model na Stratě běžet neumí": "this model can't run on Strata",
+  "Strata na tomhle počítači není nainstalovaná": "Strata isn't installed on this computer",
+  "soubory pro Stratu nejsou připravené": "the files for Strata aren't ready",
+  "tenhle model Stratu používá; nejdřív zvol llama.cpp a restartuj Golema": "this model uses Strata; choose llama.cpp first and restart Golem",
   "Používat": "Use",
   "Co ještě umí": "What else it can do",
   "Staženo": "Downloaded",
@@ -1571,6 +1585,7 @@ export const en: Record<string, string> = {
 
 /** Věty démona s hodnotami uvnitř. */
 export const enPatterns: [RegExp, string][] = [
+  [/^skončil při startu \(exit code (-?\d+)\)(.*)$/s, "it ended while starting (exit code $1)$2"],
   [/^zlepšení (.+) p\.b\. < (.+)$/s, "improvement $1 pp < $2"],
   [/^ACE-Step 1\.5 Turbo: .+$/s, "ACE-Step 1.5 Turbo: music and songs with lyrics"],
   [/^Stable Audio 3 Small: .+$/s, "Stable Audio 3 Small: short effects and noises"],

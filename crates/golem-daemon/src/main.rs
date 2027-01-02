@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
+use golem_app::strata;
 use golem_bus::{EventStore, StoreError};
 use golem_store::SqliteStore;
 use golem_types::Event;
@@ -85,6 +86,28 @@ fn missing_json(reason: &str) -> serde_json::Value {
     s
 }
 
+/// Příkaz Straty, když na ní má zvolený model běžet. `Err` = proč to nejde.
+fn strata_launch(cfg: &Value, root: &Path, data: &Path, c: &llama::LlamaCommand, ov: &llama::Overrides) -> Option<anyhow::Result<strata::Launch>> {
+    let main = cfg.get("llm")?.get("main")?;
+    if main.get("engine")?.as_str()? != strata::STRATA {
+        return None;
+    }
+    let id = main.get("preset")?.as_str()?;
+    let model = golem_app::catalog::model(root, id)?;
+    let int = |k: &str| main.get(k).and_then(Value::as_integer);
+    let vision = main.get("mmproj").and_then(Value::as_str).filter(|p| !p.is_empty() && !ov.no_mmproj);
+    let serve = strata::Serve {
+        host: &c.host,
+        port: c.port,
+        context: ov.ctx_size.or(int("ctx_size").map(|n| n as u32)).unwrap_or(131_072),
+        vision: vision.map(|p| llama::resolve(root, p)),
+        data,
+        slots: llama::resolve(root, main.get("slot_save_path").and_then(Value::as_str).unwrap_or("data/kv-slots")),
+        reasoning_budget: int("reasoning_budget"),
+    };
+    Some(strata::launch(root, id, &model, &serve))
+}
+
 fn status_json(llm: &ProcState, llm_enabled: bool) -> serde_json::Value {
     serde_json::json!({
         "daemon": {"version": env!("CARGO_PKG_VERSION"), "pid": std::process::id()},
@@ -133,6 +156,8 @@ fn main() -> anyhow::Result<()> {
 
 /// Proměnná, podle které nový démon pozná, že má počkat na konec předchozího.
 const RESTARTED: &str = "GOLEM_RESTARTED";
+/// Strata naběhne do minuty; déle se na ni nečeká a nastoupí llama.cpp.
+const STRATA_START: Duration = Duration::from_secs(240);
 
 async fn run() -> anyhow::Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
@@ -142,17 +167,11 @@ async fn run() -> anyhow::Result<()> {
     let cfg_path = root.join("config/golem.toml");
     let (_, cfg) = golem_app::setup::read_config(&root, &cfg_path)?;
 
-    // příkaz llama-serveru
-    let backend = cfg
-        .get("inference")
-        .and_then(|i| i.get("backend"))
-        .and_then(Value::as_str)
-        .unwrap_or("llama.cpp");
+    // příkaz llama-serveru; i pro model na Stratě, je to náhrada, když nenaběhne
     let llm_enabled = !args.no_llm
         && sup_get(&cfg, "start_llm")
             .and_then(Value::as_bool)
-            .unwrap_or(true)
-        && backend == "llama.cpp";
+            .unwrap_or(true);
     // před startem modelů: kolik je volno na kartě, rozhoduje o cache expertů (jen s jednou kartou)
     let hardware = match golem_gpu::telemetry::gpus().await.as_slice() {
         [g] => golem_gpu::telemetry::ram_total_mib().zip(golem_gpu::telemetry::ram_free_mib()).map(|(ram_total_mib, ram_free_mib)| {
@@ -215,9 +234,6 @@ async fn run() -> anyhow::Result<()> {
         }
         Some(c)
     } else {
-        if backend != "llama.cpp" {
-            tracing::info!("backend {backend}: supervisor F1 umí jen llama.cpp – LLM spusť ručně");
-        }
         None
     };
     if args.dry_run {
@@ -401,6 +417,41 @@ async fn run() -> anyhow::Result<()> {
             cwd: root.clone(),
             log_path: data_dir.join("logs").join(format!("llama-main-{date}.log")),
         };
+        // {"name", "fallback": proč neběží zvolená Strata}
+        let engine = Arc::new(std::sync::Mutex::new(serde_json::json!({"name": strata::LLAMA})));
+        let fell_back = {
+            let (engine, notifier) = (engine.clone(), notifier.clone());
+            move |reason: &str| {
+                tracing::warn!("Strata neběží ({reason}), model jede na llama.cpp");
+                *engine.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::json!({"name": strata::LLAMA, "fallback": reason});
+                notifier.notify(golem_app::notify::Notification::new(
+                    "llm.failed",
+                    "warn",
+                    "Strata se nespustila, model běží na llama.cpp",
+                    golem_app::notify::clip(reason, 200),
+                ));
+            }
+        };
+        let (spec, fallback) = match strata_launch(&cfg, &root, &data_dir, &c, &overrides) {
+            Some(Ok(l)) => {
+                *engine.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::json!({"name": strata::STRATA});
+                let first = ProcSpec {
+                    name: "strata-main".into(),
+                    program: l.program,
+                    args: l.args,
+                    env: l.env,
+                    cwd: l.cwd,
+                    log_path: data_dir.join("logs").join(format!("strata-main-{date}.log")),
+                    health_url: spec.health_url.clone(),
+                };
+                (first, Some(spec))
+            }
+            Some(Err(e)) => {
+                fell_back(&format!("{e:#}"));
+                (spec, None)
+            }
+            None => (spec, None),
+        };
         tracing::info!("llama-server: {}", c.display());
         let policy = RestartPolicy {
             startup_timeout: secs(&cfg, "startup_timeout_s", 900),
@@ -416,7 +467,11 @@ async fn run() -> anyhow::Result<()> {
         };
         let event_store: Arc<dyn EventStore> = store.clone();
         let start_timeout = policy.startup_timeout;
-        let (sup, mut state_rx) = Supervisor::new(spec, policy, Some(event_store));
+        let (mut sup, mut state_rx) = Supervisor::new(spec, policy, Some(event_store));
+        if let Some(spec) = fallback {
+            sup.policy.startup_timeout = start_timeout.min(STRATA_START);
+            sup.fallback = Some(supervisor::Fallback { spec, startup_timeout: start_timeout, tell: Box::new(fell_back) });
+        }
         let kv = gpu::KvKeeper {
             dir: root.join(
                 cfg.get("llm")
@@ -462,7 +517,9 @@ async fn run() -> anyhow::Result<()> {
                     }
                     _ => {}
                 }
-                let _ = status_tx.send(status_json(&s, true));
+                let mut status = status_json(&s, true);
+                status["engine"] = engine.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let _ = status_tx.send(status);
                 if state_rx.changed().await.is_err() {
                     break;
                 }

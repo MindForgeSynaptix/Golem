@@ -69,7 +69,7 @@ GOLEM nekoliduje s Hermes Local AI (porty 8080–8083).
 | Proces | Port | Spouští | Poznámka |
 |---|---|---|---|
 | `golem-daemon` (Rust) | 7700 | uživatel / autostart | HTTP + WS + SSE, OpenAI API na `/v1`, MCP server na `/mcp` |
-| hlavní LLM: `llama-server` **nebo Strata** | 7701 | supervisor démona | chat + vision, KV sloty na disk; backend podle `[inference] backend` (docs/03 kap. 2a) |
+| hlavní LLM: `llama-server` **nebo Strata** | 7701 | supervisor démona | chat + vision, KV sloty na disk; engine se volí u modelu (docs/03 kap. 2a) |
 | `llama-server` – embeddings | 7702 | supervisor | Qwen3-Embedding-0.6B; na 8GB kartě na procesoru, na větší na GPU (~1 GB VRAM); startuje před hlavním modelem |
 | `llama-server` – reranker | 7703 | supervisor (na vyžádání) | `--rerank`, uspává se |
 | `sd-cli`, `audiocpp_cli` | – | nástroj (jeden proces na výstup, GPU lease) | obrázky, hudba, zvuky |

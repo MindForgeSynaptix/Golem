@@ -488,19 +488,45 @@ impl Encoder {
         self
     }
 
+    /// Odpověď ve tvaru `schema`. Engine, který ho neumí vynutit (Strata), dostane při chybě druhý
+    /// pokus i s popisem tvaru.
     pub(crate) async fn ask_json(&self, prompt: String, schema: Value) -> Result<Value> {
+        let say = |role, text: String| Message {
+            role,
+            content: vec![ContentPart::Text { text }],
+            tool_calls: vec![],
+            tool_call_id: None,
+            reasoning: None,
+        };
+        let parse = |text: &str| serde_json::from_str(text.trim()).ok().or_else(|| golem_llm::repair_json(text));
+        let wrong = |v: &Option<Value>| match v {
+            Some(v) => golem_llm::check_schema(v, &schema).err(),
+            None => Some("odpověď není JSON".into()),
+        };
+        let mut messages = vec![say(Role::User, prompt)];
+        let text = self.ask(messages.clone(), &schema).await?;
+        let first = parse(&text);
+        let Some(why) = wrong(&first) else { return Ok(first.unwrap_or_default()) };
+        messages.push(say(Role::Assistant, text.clone()));
+        messages.push(say(
+            Role::User,
+            format!("Neplatná odpověď ({why}). Vrať ji znovu, jen jako JSON podle tohoto schématu, bez dalšího textu:\n{schema}"),
+        ));
+        let second = parse(&self.ask(messages, &schema).await?);
+        match wrong(&second) {
+            None => Ok(second.unwrap_or_default()),
+            // z neúplné odpovědi se dá použít aspoň část
+            Some(_) => first.or(second).ok_or_else(|| format!("neplatný JSON: {}", clip(&text, 200)).into()),
+        }
+    }
+
+    async fn ask(&self, messages: Vec<Message>, schema: &Value) -> Result<String> {
         let req = ChatRequest {
-            messages: vec![Message {
-                role: Role::User,
-                content: vec![ContentPart::Text { text: prompt }],
-                tool_calls: vec![],
-                tool_call_id: None,
-                reasoning: None,
-            }],
+            messages,
             tools: vec![],
             profile: ProfileName(self.profile.clone()),
             slot: self.slot,
-            json_schema: Some(schema),
+            json_schema: Some(schema.clone()),
         };
         let collect = async {
             let mut stream = self.llm.chat_stream(req).await?;
@@ -514,14 +540,9 @@ impl Encoder {
             }
             Ok::<_, golem_llm::LlmError>(text)
         };
-        let text = tokio::time::timeout(self.timeout, collect)
+        Ok(tokio::time::timeout(self.timeout, collect)
             .await
-            .map_err(|_| "model neodpověděl včas")??;
-        match serde_json::from_str(text.trim()) {
-            Ok(v) => Ok(v),
-            Err(_) => golem_llm::repair_json(&text)
-                .ok_or_else(|| format!("neplatný JSON: {}", clip(&text, 200)).into()),
-        }
+            .map_err(|_| "model neodpověděl včas")??)
     }
 
     pub async fn extract(&self, episode_text: &str) -> Result<Vec<Candidate>> {

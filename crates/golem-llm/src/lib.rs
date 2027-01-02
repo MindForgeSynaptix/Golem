@@ -14,6 +14,7 @@ pub mod embed;
 pub mod rerank;
 pub mod openai;
 pub mod repair;
+pub mod schema;
 pub mod scripts;
 
 use async_trait::async_trait;
@@ -26,6 +27,7 @@ pub use embed::{EmbedKind, Embedder, HttpEmbedder};
 pub use rerank::{HttpReranker, Reranker};
 pub use openai::{OpenAiClient, SseDecoder, profiles_from_toml};
 pub use repair::repair_json;
+pub use schema::check_schema;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamplingProfile {

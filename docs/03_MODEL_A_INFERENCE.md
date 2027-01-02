@@ -86,8 +86,9 @@ je proto stejně důležitý; navíc nemá smysl „šetřit“ pod velikost jed
 
 ## 2a. Dva inferenční backendy: llama.cpp a Strata
 
-GOLEM mluví s modelem přes OpenAI-kompatibilní API, takže engine je vyměnitelný (`[inference] backend`
-v `config/golem.toml`). Podrobná analýza a zdroje čísel: [17_STRATA_A_UNSLOTH.md](17_STRATA_A_UNSLOTH.md).
+GOLEM mluví s modelem přes OpenAI-kompatibilní API, takže engine je vyměnitelný. Patří k modelu: volí se
+v Nastavení → Lokální modely (`[llm.engines]` v `config/local.toml`) a s přepnutím modelu se přepne sám;
+`[inference] backend` v `config/golem.toml` platí pro modely nastavené na „Automaticky“. Podrobná analýza a zdroje čísel: [17_STRATA_A_UNSLOTH.md](17_STRATA_A_UNSLOTH.md).
 
 | | **A: llama.cpp** (výchozí – vyhrál A/B F0) | **B: Strata** (nainstalovaná, druhý backend) |
 |---|---|---|
@@ -99,15 +100,21 @@ v `config/golem.toml`). Podrobná analýza a zdroje čísel: [17_STRATA_A_UNSLOT
 | Uložení KV relace | `--slot-save-path` | `--slot-save-path` (stejné API) |
 | Uvolnění VRAM za běhu | ne (jen uspat/restartovat) | **`POST /v1/vram`** (elastická expert cache) |
 | LoRA za běhu | ano | ne |
-| JSON gramatikou | ano (`json_schema`) | ne (prompt + validace) |
+| JSON gramatikou | ano (`json_schema`) | ne: odpověď se ověří (`check_schema`) a jednou zopakuje |
 | Embeddings / rerank | ano (pomocné servery) | ne |
-| Soubor modelu | UD-Q2_K_XL (máme) | Strata Compact v3 15,3 GB (+ vlastní PLE) / GSQ-RCO-IQ2_S 13,39 GB / UD-IQ3_XXS 17,2 GB (+ **naše** PLE); náš UD-Q2_K_XL Strata neumí |
+| Soubor modelu | UD-Q2_K_XL, ISTA (GSQ-RCO-IQ3_XXS) | ISTA po přípravě vlastních souborů (17,5 GB, kap. 3a), nebo modely Straty; náš UD-Q2_K_XL neumí |
 
 **Výsledek A/B 14. 12. 2026** ([report](../eval/reports/F0-backend-ab.md)): na 8 GB VRAM + 16 GB RAM vede
 llama.cpp v agentním tahu (TTFT 4,4 s vs 8,2–8,6 s), v relaci 5 tahů (28 s vs 48 s) a v prefillu 25K tokenů
 (~790 vs ~435 tok/s); Strata vede jen v prvním tokenu krátkého dotazu (0,6 s vs 3 s) a generování chatu
 (17 vs 14,5 tok/s). Strata pinuje do RAM jen ~6,4 GB → 40–47 % expertů a PLE tabulka zůstávají na disku.
 S 32 GB RAM změřeno 23. 12. 2026, výsledek stejný.
+
+**Nové měření 1. 1. 2027** (Strata 0.2.48, ISTA, 32 GB RAM, kontext 32K): dřívější nastavení Straty bylo
+nevhodné. Teď píše 88 tok/s česky a 106 v kódu (llama.cpp 55 a 70), 25K tokenů přečte za 12 s (26 s) a pět
+agentních tahů zvládne za 9 s (20 s). Ve třech kolech sady úloh (1. a 2. 1. 2027, bez paměťové úlohy, která
+potřebuje běžící službu) splnila 101 ze 120, llama.cpp 107 ze 120; rozdíl může být náhoda. Kolo trvalo na
+Stratě 20 až 26 minut, na llama.cpp 39 až 51. Výchozí zatím zůstává llama.cpp, Strata je na výběr v Nastavení.
 
 **Pravidlo:** hlavní chat/agent běží na rychlejším backendu podle benchmarku F0 (kap. 11);
 llama.cpp zůstává vždy pro embeddings, reranking, gramatikou vynucené výstupy a LoRA profily.
@@ -155,10 +162,21 @@ llama-server.exe
 
 ## 3a. Spouštěcí profil Straty (backend B)
 
-Strata se instaluje a aktualizuje vlastním nástrojem (`strata`, MIT). GOLEM ji nespouští jako vlastní
-kód, ale řídí ji: `strata launch` → přečte adresu → hlídá `/health` → zastaví `strata launch --stop`
-(stejně to dělá Unsloth Studio). Konfigurace `[llm.strata]` v `config/golem.toml`,
-`python scripts/start_llm.py --backend strata --dry-run` vypíše příkaz:
+Strata se instaluje a aktualizuje vlastním instalátorem (MIT), GOLEM její kód nekopíruje.
+
+**V Golemovi** (od 1. 1. 2027, `crates/golem-app/src/strata.rs`): na výběr ji mají modely se sekcí
+`strata` v `config/downloads.toml`, zatím Qwen4 ISTA.
+
+- `strata launch` naše soubory ISTA odmítne (nezná tuhle velikost). Golem proto jednou připraví vlastní
+  kopii jejími nástroji (`qwen4_split_gguf.py`, `iq_pack.py --compat-bf16`, `qwen4_mtp_rt.py`) do
+  `model/strata/<model>/`: 17,5 GB, pár minut, nic se nestahuje. Původní model zůstane pro llama.cpp.
+- Démon pak spouští přímo její server (`serve/server.py --offline`) s konfigurací v `data/strata/`, na
+  stejném portu jako llama.cpp a pod stejným supervisorem. Obrázky čte `strata-vision` na procesoru.
+- Nenaběhne-li, nebo spadne-li podruhé, nastoupí llama.cpp; důvod je v oznámení a v Nastavení.
+- Má jeden slot: subagenti a pomocné úlohy čekají, až hlavní agent dopíše.
+
+**Ručně** s modely Straty (`[llm.strata]` v `config/golem.toml`): `strata launch` → `/health` →
+`strata launch --stop`. `python scripts/start_llm.py --backend strata --dry-run` vypíše příkaz:
 
 ```
 strata launch --family qwen4-35b-a3b --model Compact

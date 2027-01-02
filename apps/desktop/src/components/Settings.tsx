@@ -312,8 +312,8 @@ function Version() {
 // ---------------------------------------------------------------- modely
 
 function DownloadState({ d, onStop }: { d: NonNullable<ModelsState["download"]>; onStop: () => void }) {
-  if (d.state === "done") return <p className="mb-4 text-moss">{tr("Staženo.")}</p>;
-  if (d.state === "canceled") return <p className="mb-4 text-chalk-dim">{tr("Stahování je zastavené. Příště naváže tam, kde skončilo.")}</p>;
+  if (d.state === "done") return <p className="mb-4 text-moss">{d.step === "prepare" ? tr("Soubory pro Stratu jsou připravené.") : tr("Staženo.")}</p>;
+  if (d.state === "canceled") return <p className="mb-4 text-chalk-dim">{d.step === "prepare" ? tr("Příprava je zastavená, engine zůstal stejný.") : tr("Stahování je zastavené. Příště naváže tam, kde skončilo.")}</p>;
   if (d.state === "error") return <p className="mb-4 text-cinnabar">{td(d.error)}</p>;
   const pct = d.total ? Math.min(100, (d.done / d.total) * 100) : 0;
   const left = d.bytes_per_s ? Math.ceil((d.total - d.done) / d.bytes_per_s / 60) : null;
@@ -321,7 +321,7 @@ function DownloadState({ d, onStop }: { d: NonNullable<ModelsState["download"]>;
     <section aria-live="polite" className="mb-6 rounded-2xl border border-glow-dim bg-rock-850 px-4 py-3">
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 truncate">
-          {d.step === "verify" ? tr("Kontroluje se") : d.step === "unpack" ? tr("Rozbaluje se") : tr("Stahuje se")} {td(d.item)}
+          {d.step === "prepare" ? tr("Připravuje se pro Stratu:") : d.step === "verify" ? tr("Kontroluje se") : d.step === "unpack" ? tr("Rozbaluje se") : tr("Stahuje se")} {td(d.item)}
         </p>
         <button type="button" onClick={onStop} className={quiet}>
           {tr("Zastavit")}
@@ -339,6 +339,54 @@ function DownloadState({ d, onStop }: { d: NonNullable<ModelsState["download"]>;
   );
 }
 
+/** Engine modelu. Nabízí se jen u modelů, které umí i Stratu. */
+function EngineRow({ m, state, busy, act }: { m: ModelItem; state: ModelsState; busy: boolean; act: (request: { op: string; [k: string]: unknown }) => void }) {
+  const [ask, setAsk] = useState(false);
+  const [sure, setSure] = useState(false);
+  const e = m.engine;
+  if (!e || !m.installed || (!e.installed && e.chosen !== "strata")) return null;
+  const fallback = m.id === state.running && e.chosen === "strata" ? state.engine?.fallback : undefined;
+  const choose = (engine: string) => (engine === "strata" && !e.ready ? setAsk(true) : (setAsk(false), act({ op: "model_engine", id: m.id, engine })));
+  return (
+    <div className="mt-2 text-[13.5px]">
+      <label className="flex flex-wrap items-center gap-2 text-chalk-dim">
+        {tr("Engine")}
+        <select value={e.chosen} disabled={busy} onChange={(ev) => choose(ev.target.value)} className={`${input} max-w-[240px]`}>
+          <option value="auto">{tr("Automaticky (doporučeno)")}</option>
+          <option value="llama.cpp">llama.cpp</option>
+          <option value="strata">Strata</option>
+        </select>
+        {e.ready && e.chosen !== "strata" && (
+          <button type="button" disabled={busy} onBlur={() => setSure(false)} onClick={() => (sure ? (setSure(false), act({ op: "strata_remove", id: m.id })) : setSure(true))} className={`rounded-lg px-2 py-1 hover:bg-rock-800 ${sure ? "text-cinnabar" : ""}`}>
+            {sure ? tr("Opravdu smazat?") : tr("Smazat soubory pro Stratu ({0})", gb(e.bytes))}
+          </button>
+        )}
+      </label>
+      {ask && (
+        <div className="mt-2 max-w-[60ch] rounded-xl border border-rock-600 px-3 py-2">
+          <p>{tr("Strata potřebuje vlastní soubory. Golem je vyrobí z tohohle modelu, nic se nestahuje. Zaberou {0} a trvá to pár minut.", gb(e.bytes))}</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              className={primary}
+              onClick={() => {
+                setAsk(false);
+                act({ op: "model_engine", id: m.id, engine: "strata" });
+              }}
+            >
+              {tr("Připravit")}
+            </button>
+            <button type="button" className={quiet} onClick={() => setAsk(false)}>
+              {tr("Zrušit")}
+            </button>
+          </div>
+        </div>
+      )}
+      {fallback && <p className="mt-1 max-w-[60ch] text-brass">{tr("Strata se nespustila, model teď běží na llama.cpp: {0}", td(fallback))}</p>}
+    </div>
+  );
+}
+
 function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) {
   const { data, error, setData, reload } = usePanel<ModelsState>({ op: "models" }, 2000);
   const state = data?.download?.state;
@@ -349,7 +397,7 @@ function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) 
   const [sure, setSure] = useState<string | null>(null);
   const act = (request: { op: string; [k: string]: unknown }) =>
     panel<ModelsState>(request)
-      .then((d) => (setData(d), setNote(null)))
+      .then((d) => (setData(d), setNote(null), onInstalled()))
       .catch((e: Error) => setNote(e.message));
   if (!data) return error ? <p className="text-cinnabar">{error}</p> : null;
   const busy = data.download?.state === "running";
@@ -400,6 +448,7 @@ function Models({ save, onInstalled }: { save: Save; onInstalled: () => void }) 
                 </>
               }
               hint={about(m)}
+              note={<EngineRow m={m} state={data} busy={busy} act={act} />}
             >
               <span className="flex items-center gap-2">
                 {(m.installed || m.custom) && m.id !== data.selected && m.id !== data.running && remove(m)}
