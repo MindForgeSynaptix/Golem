@@ -110,10 +110,11 @@ pub fn language_note(text: &str, language: &str) -> Option<&'static str> {
     const EN: &[&str] = &[
         "the", "is", "are", "of", "this", "that", "for", "with", "from", "and", "it", "in", "on", "please", "you", "me", "my",
         "i", "we", "can", "could", "what", "how", "why", "make", "write", "want", "need", "find", "fix", "create", "show", "give",
+        "build", "design", "implement", "add", "generate", "develop",
     ];
     const ASKS_EN: &[&str] = &[
         "please", "you", "me", "my", "i", "we", "what", "how", "why", "make", "write", "want", "need", "find", "fix", "create",
-        "show", "give",
+        "show", "give", "build", "design", "implement", "add", "generate", "develop",
     ];
     const CS: &[&str] = &[
         "je", "se", "si", "na", "že", "co", "jak", "mi", "ten", "tohle", "toto", "prosím", "prosim", "udělej", "udelej", "oprav",
@@ -128,7 +129,9 @@ pub fn language_note(text: &str, language: &str) -> Option<&'static str> {
     let count = |list: &[&str]| words.iter().filter(|w| list.contains(w)).count();
     let accents = words.iter().any(|w| w.contains(['ě', 'š', 'č', 'ř', 'ž', 'ý', 'ů', 'ť', 'ď', 'ň']));
     let (en, cs) = (count(EN), count(CS));
-    if language != "en" && en >= 2 && en * 6 >= words.len() && cs == 0 && !accents && count(ASKS_EN) > 0 {
+    // zadání ve výčtu pojmů má běžných slov málo; výpis chyby na rozdíl od něj nezačíná prosbou
+    let dense = en * 6 >= words.len() || (en >= 4 && en * 12 >= words.len() && words.first().is_some_and(|w| ASKS_EN.contains(w)));
+    if language != "en" && en >= 2 && dense && cs == 0 && !accents && count(ASKS_EN) > 0 {
         return Some("<jazyk>The user writes in English. Write your final reply, and every document or guide for them, in English.</jazyk>");
     }
     if language != "cs" && cs + usize::from(accents) >= 2 && en == 0 {
@@ -166,6 +169,11 @@ mod tests {
         let en = |t: &str| language_note(t, "cs").is_some_and(|n| n.contains("in English"));
         assert!(en("Please make me a written guide from this video: https://youtu.be/x"));
         assert!(en("What is this project about?") && en("fix the bug in my game"));
+        // zadání hry z 2. 1. 2027: samé pojmy, na začátku jen pět běžných slov z 58
+        assert!(en("Create a tense, wave-based first-person survival shooter inspired by classic \"Zombie Mode\" (like Call of Duty Zombies and Counter-Strike Zombie Plague).\n\nCore Gameplay:\n- Round-Based Survival: Survive endless waves of increasingly fast and durable zombies inside a closed, atmospheric map (such as an abandoned bunker, train station, or factory).\n- Barricades & Map Progression: Board up broken windows"));
+        assert!(en("Build a 3D racing game with drifting, nitro, police chases"));
+        // stejně řídká angličtina ve výpisu, který prosbou nezačíná
+        assert_eq!(language_note("Traceback most recent call last: module loader failed while resolving package entry point, find spec returned None; retry skipped, cache entry stale, interpreter exited, worker restarted, queue drained, socket closed in handler for job of type render with status failed and code 137", "cs"), None);
         // čeština, vložená chyba, jméno programu
         for t in [
             "Udělej mi z tohohle videa návod: https://youtu.be/x",

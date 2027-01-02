@@ -408,7 +408,41 @@ pub struct LoopGuard {
     page_steps: std::collections::HashSet<String>,
 }
 
+/// Klíč všech příkazů, které jen vypíšou pevný text.
+const IDLE_KEY: &str = "shell:(jen výpis textu)";
+
+/// Příkaz, který jen vypíše pevný text (`echo "teď zavolám edit"`, `python -c "print('ok')"`). Nic nezjistí ani nezmění;
+/// Inkling jich 2. 1. 2027 poslal přes deset za sebou místo úpravy souboru, pokaždé s jiným textem.
+fn only_prints_text(command: &str) -> bool {
+    fn literal(s: &str) -> bool {
+        ['"', '\''].iter().any(|&q| {
+            s.len() >= 2
+                && s.strip_prefix(q)
+                    .and_then(|r| r.strip_suffix(q))
+                    .is_some_and(|r| !r.contains(q) && (q == '\'' || !r.contains(['$', '`', '%'])))
+        })
+    }
+    let (head, rest) = command.trim().split_once(char::is_whitespace).unwrap_or((command.trim(), ""));
+    let rest = rest.trim();
+    match head.to_lowercase().as_str() {
+        "echo" | "write-output" | "write-host" => {
+            literal(rest) || !rest.contains(['"', '\'', '$', '`', '%', '(', '@', '|', ';', '&', '<', '>', '\n'])
+        }
+        "python" | "python3" | "py" => rest
+            .strip_prefix("-c")
+            .map(str::trim)
+            .and_then(|r| r.strip_prefix('"')?.strip_suffix('"')?.trim().strip_prefix("print(")?.strip_suffix(')'))
+            .is_some_and(|arg| arg.starts_with('\'') && literal(arg)),
+        _ => false,
+    }
+}
+
 fn call_key(call: &ToolCall) -> String {
+    if call.name == "shell"
+        && call.arguments.get("command").and_then(|c| c.as_str()).is_some_and(only_prints_text)
+    {
+        return IDLE_KEY.into();
+    }
     format!("{}:{}", call.name, call.arguments)
 }
 
@@ -474,10 +508,14 @@ impl LoopGuard {
             self.calls.retain(|k, _| !is_page_call(k));
             self.recent.retain(|k| !is_page_call(k));
         }
+        let idle = key == IDLE_KEY;
         let n = self.calls.entry(key.clone()).or_insert(0);
         *n += 1;
         // stejná klávesa se při zkoušení hry mačká opakovaně, smyčka je to až po mnoha stiscích
         let n = if call.name == "browser_key" { *n / 5 } else { *n };
+        if idle && n >= g.same_call_stop {
+            return LoopVerdict::Stop(format!("{n}× příkaz, který jen vypsal text, a žádná změna souboru"));
+        }
         if n >= g.same_call_stop {
             return LoopVerdict::Stop(format!(
                 "nástroj {} volán {n}× se stejnými argumenty",
@@ -506,6 +544,13 @@ impl LoopGuard {
             return LoopVerdict::Warn(format!(
                 "[runtime] Tahle chyba se opakuje už {err_count}×. Stejný postup neopakuj: přečti \
                  chybu, ověř předpoklady (cesta, aktuální obsah souboru) a zkus jiný přístup."
+            ));
+        }
+        if idle && n >= g.same_call_warn {
+            return LoopVerdict::Warn(format!(
+                "[runtime] Už {n}× jsi pustil příkaz, který jen vypsal text. Nic nezjistí ani nezmění. Příští volání musí být \
+                 přímo nástroj, který potřebuješ: soubor upravíš přes `edit` nebo `write`, ne přes `shell`. Když je hotovo, \
+                 napiš závěrečnou odpověď."
             ));
         }
         if n >= g.same_call_warn {
@@ -742,6 +787,54 @@ mod tests {
         assert!(
             matches!(lg.observe(&g, &b, None), LoopVerdict::Warn(ref w) if w.contains("v kruhu"))
         );
+    }
+
+    /// Prázdné příkazy s pokaždé jiným textem jsou tatáž smyčka, i když mezi nimi model něco přečte.
+    #[test]
+    fn commands_that_only_print_text_are_one_loop() {
+        for c in [
+            "echo done",
+            "echo \"this is wrong; calling edit\"",
+            "Write-Output 'ok'",
+            "echo",
+            "python -c \"print('final check')\"",
+        ] {
+            assert!(only_prints_text(c), "{c}");
+        }
+        for c in [
+            "echo $env:PATH",
+            "echo \"$HOME\"",
+            "echo %TEMP%",
+            "echo ahoj > a.txt",
+            "echo a; python hra.py",
+            "echo (Get-Date)",
+            "echo \"a\" | Set-Content \"b\"",
+            "python -c \"import textutil; print('import ok')\"",
+            "python -c \"print(len('abc'))\"",
+            "python -c \"print('a' + str(f('b')))\"",
+            "python test.py",
+            "Get-Content a.py",
+        ] {
+            assert!(!only_prints_text(c), "{c}");
+        }
+        let g = Guards::default();
+        let mut lg = LoopGuard::default();
+        let sh = |c: String| call("shell", json!({"command": c}));
+        for i in 1..=5 {
+            let v = lg.observe(&g, &sh(format!("echo \"krok {i}\"")), None);
+            match i {
+                1 | 2 => assert_eq!(v, LoopVerdict::Ok),
+                3 | 4 => assert!(matches!(v, LoopVerdict::Warn(ref w) if w.contains("`edit`")), "{i} {v:?}"),
+                _ => assert!(matches!(v, LoopVerdict::Stop(_)), "{i} {v:?}"),
+            }
+            assert_eq!(lg.observe(&g, &sh(format!("python -m pytest t{i}.py")), None), LoopVerdict::Ok);
+        }
+        // po změně souboru se počítá znovu
+        let mut lg = LoopGuard::default();
+        for i in 0..9 {
+            assert_eq!(lg.observe(&g, &sh(format!("echo {i}")), None), LoopVerdict::Ok);
+            lg.progress();
+        }
     }
 
     /// Snímek nebo klik na [1] po jiném skriptu či stránce není opakování (27. 12. 2026 kvůli tomu
