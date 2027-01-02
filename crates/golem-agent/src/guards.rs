@@ -328,6 +328,34 @@ pub fn verify_note(unverified_file: Option<&str>, todos: &[TodoItem]) -> Option<
     Some(note)
 }
 
+/// Poznámka k nové zprávě, když předchozí úkol chatu neskončil (přerušený běh nebo otevřené kroky
+/// v `todo`). Bez ní se model k rozdělané práci z historie vracel sám, i když uživatel chtěl
+/// něco jiného. Jeden odstavec: `user_prompt_text` ho ze zprávy zase odřízne.
+pub fn leftover_note(interrupted: bool, todos: &[TodoItem]) -> Option<String> {
+    let open: Vec<&TodoItem> = todos
+        .iter()
+        .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+        .collect();
+    if !interrupted && open.is_empty() {
+        return None;
+    }
+    let mut note = String::from(
+        "[runtime] Předchozí úkol v tomhle chatu zůstal nedokončený. Když na něj zpráva níže navazuje \
+         (třeba „pokračuj“ nebo oprava postupu), pokračuj v něm. Když chce něco jiného, je to nový \
+         samostatný úkol: splň ho celý a stejně důkladně jako v novém chatu a k předchozímu úkolu se \
+         nevracej, ani vedle toho.",
+    );
+    if !open.is_empty() {
+        note.push_str(
+            " Seznam kroků je teď prázdný; když budeš pokračovat, zapiš ho znovu do `todo`. Zbývalo:",
+        );
+        for t in open.iter().take(12) {
+            note.push_str(&format!("\n- {}", t.text.replace('\n', " ")));
+        }
+    }
+    Some(note)
+}
+
 // ---------------------------------------------------------------- H: brána plánu
 
 /// Brána plánu před prvním zápisem kódového souboru: `Err(zpráva)` = zápis neprovést.
@@ -619,6 +647,17 @@ mod tests {
             "{n}"
         );
         assert!(verify_note(None, &todos).unwrap().contains("nedokončené"));
+    }
+
+    #[test]
+    fn leftover_note_only_for_unfinished_work() {
+        let item = |text: &str, status| TodoItem { text: text.into(), status };
+        let closed = [item("a", TodoStatus::Done), item("b", TodoStatus::Cancelled)];
+        assert!(leftover_note(false, &[]).is_none() && leftover_note(false, &closed).is_none());
+        let n = leftover_note(true, &closed).unwrap();
+        assert!(!n.contains("todo") && !n.contains("\n"), "{n}");
+        let n = leftover_note(false, &[item("a", TodoStatus::Done), item("c\n\nd", TodoStatus::Pending)]).unwrap();
+        assert!(n.contains("- c  d") && !n.contains("- a") && !n.contains("\n\n"), "{n}");
     }
 
     #[test]

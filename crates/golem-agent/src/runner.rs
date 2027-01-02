@@ -325,6 +325,13 @@ impl Session {
         }
     }
 
+    /// Poslední běh neskončil odpovědí (zastavený, spadlý, došly kroky)?
+    fn interrupted(&self) -> bool {
+        self.messages
+            .last()
+            .is_some_and(|m| m.role == Role::Tool || !m.tool_calls.is_empty())
+    }
+
     /// Po přerušení běhu: volání nástrojů bez výsledku dostanou výsledek „přerušeno“
     /// (šablona modelu vyžaduje ke každému tool call odpověď). Vrací počet doplněných.
     pub fn close_dangling_tool_calls(&mut self) -> usize {
@@ -676,6 +683,14 @@ impl AgentRuntime {
             )
             .await;
         let mut user_text = format!("{user_text}{}", hook_note(&prompt_hooks.context));
+        // nedokončený předchozí úkol: nová zpráva má přednost a staré kroky se k ní nepočítají
+        if prompt_hooks.deny.is_none()
+            && let Some(note) =
+                guards::leftover_note(session.interrupted(), &session.tool_ctx.todos)
+        {
+            user_text = format!("{note}\n\n{user_text}");
+            session.tool_ctx.todos.clear();
+        }
         // paměť: vzpomínky na konec zprávy (dynamický ocas – stabilní prefix a KV cache zůstanou)
         let mut recalled_ids: Vec<String> = vec![];
         let clean_prompt = user_prompt_text(&user_text);
@@ -2877,6 +2892,47 @@ mod tests {
         assert!(user_notes(&s).is_empty());
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(dir2);
+    }
+
+    /// Nedokončený úkol z dřívějška: nová zpráva dostane poznámku, kroky se vyprázdní a konec
+    /// běhu se na ně už neptá. Po dokončené práci se nic nepřidává.
+    #[tokio::test]
+    async fn unfinished_task_does_not_leak_into_the_next_one() {
+        let dir = temp("leftover");
+        let plan = |status: &str| json!({"items": [{"text": "stáhnout playlist", "status": status}]});
+        let turns = vec![
+            vec![call("t1", "todo", plan("in_progress")), Ok(Delta::Done)],
+            // nový úkol: zápis souboru, bez vlastního seznamu
+            vec![call("w", "write", json!({"path": "a.txt", "content": "x"})), Ok(Delta::Done)],
+            text_turn("Hotovo."),
+            text_turn("Není zač."),
+        ];
+        let (mut rt, _, store) = runtime(turns, &dir).await;
+        rt.tools.add(Arc::new(golem_tools::todo::TodoTool::new()));
+        let mut s = Session::new("systém".into(), ToolContext::new(&dir));
+        let mut c = cfg(PermissionMode::AcceptEdits);
+        let full = c.max_turns;
+        c.max_turns = 1;
+        rt.run(&mut s, "stáhni playlist", &c).await;
+        assert!(s.interrupted() && s.tool_ctx.todos.len() == 1);
+        c.max_turns = full;
+        let out = rt.run(&mut s, "ulož a.txt", &c).await;
+        assert_eq!((out.turns, out.stop), (2, StopReason::Completed));
+        assert!(s.tool_ctx.todos.is_empty());
+        rt.run(&mut s, "díky", &c).await;
+        let said: Vec<String> = store
+            .read_after(&s.id, 0, 1000)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == "message.user")
+            .map(|e| e.payload["text"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(said.len(), 3);
+        assert!(said[1].starts_with("[runtime] Předchozí úkol") && said[1].contains("- stáhnout playlist"), "{}", said[1]);
+        assert_eq!(user_prompt_text(&said[1]), "ulož a.txt");
+        assert_eq!((said[0].as_str(), said[2].as_str()), ("stáhni playlist", "díky"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Brána plánu: první zápis kódu bez `todo` se vrátí, s plánem projde.

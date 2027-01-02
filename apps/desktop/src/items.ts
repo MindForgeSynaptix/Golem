@@ -54,6 +54,24 @@ export function userPromptText(text: string): string {
   return prompt.startsWith("Plán je schválený") ? tr("✓ Plán schválen – proveď ho.") : prompt;
 }
 
+/** Kroky z nástroje `todo` k poslední zprávě uživatele; seznam dřívějšího úkolu se k nové nepočítá. */
+export function planSteps(items: Item[]): { text: string; status: string }[] {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const t = items[i];
+    if (t.kind === "user") {
+      // zpráva ve frontě ještě nezačala, platí dosavadní práce
+      if (t.pending) continue;
+      return [];
+    }
+    for (let k = t.steps.length - 1; k >= 0; k--) {
+      const s = t.steps[k];
+      const list = s.kind === "tool" && s.tool === "todo" && !s.agent ? (s.args as { items?: { text: string; status: string }[] })?.items : null;
+      if (Array.isArray(list)) return list;
+    }
+  }
+  return [];
+}
+
 function statusOf(text: string): ToolStatus {
   if (text.startsWith("ZAMÍTNUTO")) return "denied";
   if (text.startsWith("CHYBA")) return "failed";

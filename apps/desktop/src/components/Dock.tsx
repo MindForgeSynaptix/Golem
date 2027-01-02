@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { mediaUrl } from "../connection";
 import { panel, usePanel, type Connector, type Connectors, type ContextInfo, type FileChange, type MediaItem, type Processes } from "../panels";
+import { planSteps } from "../items";
 import { useGolem, type DockPanel } from "../store";
 import { BrowserView } from "./BrowserView";
 import { DiffLines } from "./Diff";
@@ -75,21 +76,10 @@ function Card({ id, action, children }: { id: DockPanel; action?: ReactNode; chi
 
 const Quiet = ({ children }: { children: ReactNode }) => <p className="text-rock-400">{children}</p>;
 
-/** Kroky, které si agent vede nástrojem `todo` (poslední stav v chatu). */
+/** Kroky, které si agent vede nástrojem `todo` (k poslední zprávě uživatele). */
 function PlanPanel() {
   const items = useGolem((s) => s.items);
-  const steps = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const t = items[i];
-      if (t.kind !== "turn") continue;
-      for (let k = t.steps.length - 1; k >= 0; k--) {
-        const s = t.steps[k];
-        const list = s.kind === "tool" && s.tool === "todo" && !s.agent ? (s.args as { items?: { text: string; status: string }[] })?.items : null;
-        if (Array.isArray(list)) return list;
-      }
-    }
-    return [];
-  }, [items]);
+  const steps = useMemo(() => planSteps(items), [items]);
   const done = steps.filter((s) => s.status === "done").length;
   return (
     <Card id="plan" action={steps.length > 0 && <span className="text-[13px] text-rock-400">{`${done} z ${steps.length}`}</span>}>
